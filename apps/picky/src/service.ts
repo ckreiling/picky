@@ -132,8 +132,14 @@ export const layerService = (options: ServiceOptions) => {
       if (!(yield* files.exists(`${webRoot}/index.html`))) return yield* new WebAppNotBuilt();
     }),
   );
+  const search =
+    options.mode === "fixture"
+      ? "The records are invented"
+      : options.catalog === undefined
+        ? "It searches Discogs"
+        : "It searches Discogs by fact and Pinecone by meaning";
   const Ready = Layer.effectDiscard(
-    Effect.logInfo(`Picky ${VERSION} is running in ${options.mode} mode at ${pageUrl(options)}`),
+    Effect.logInfo(`Picky ${VERSION} is running in ${options.mode} mode at ${pageUrl(options)}. ${search}`),
   );
   return Ready.pipe(
     Layer.provideMerge(

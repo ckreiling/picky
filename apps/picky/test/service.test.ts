@@ -175,7 +175,7 @@ describe("the service", () => {
       assert.include(dig.last?.problem, "Discogs is unavailable");
       assert.isNotNull(dig.nextTryAt);
       const search = yield* Effect.flip(client.searchCatalog({ query: "dub" }));
-      assert.deepInclude(search, { _tag: "UpstreamUnavailable", reason: "not-configured" });
+      assert.deepInclude(search, { _tag: "UpstreamUnavailable", reason: "connector-missing" });
       const ask = yield* Effect.flip(client.askAgent({ message: "Hi", requestId: "request-0001" }));
       assert.strictEqual(ask._tag, "InferenceDisabled");
       yield* stop;
@@ -202,7 +202,7 @@ describe("digging in live mode", () => {
       assert.isAtLeast(opened.remaining, 6);
       assert.strictEqual(sleeve.lane, "start");
       assert.isAbove(sleeve.release.videos.length, 0);
-      assert.isNotNull(opened.nextCoverUrl);
+      assert.isNotNull(opened.next?.coverUrl);
 
       yield* client.castVote({ albumKey: sleeve.albumKey, verdict: "like" });
       yield* client.digNow({ force: true, wait: true });
@@ -214,7 +214,7 @@ describe("digging in live mode", () => {
         if (next.lane === "close") {
           // A pick that says it follows a like has to name something both records have.
           assert.isTrue(next.evidence.some((fact) => fact.includes(sleeve.release.title)));
-          assert.isTrue(next.evidence.some((fact) => /^(?:Credited on both|Same|Shared)/.test(fact)));
+          assert.isTrue(next.evidence.some((fact) => /^(?:Here, |Same|Shared)/.test(fact)));
         }
         yield* client.castVote({ albumKey: next.albumKey, verdict: "pass" });
       }
@@ -251,12 +251,12 @@ describe("digging in live mode", () => {
       // The record on screen stays. The one behind it is what was asked for.
       assert.deepStrictEqual((yield* client.openCrate({})).sleeve, front);
       yield* client.castVote({ albumKey: front.albumKey, verdict: "pass" });
-      const { sleeve: asked, threads } = yield* client.openCrate({});
+      const { sleeve: asked, trails } = yield* client.openCrate({});
       assert(asked !== null);
       assert.deepInclude(asked.release, { country: "Italy", styles: ["Soundtrack"] });
       assert.include(asked.note, "Italian soundtracks");
 
-      const soundtrack = threads.find(({ thread }) => thread.id === "style:soundtrack")?.thread;
+      const soundtrack = trails.find(({ thread }) => thread.id === "style:soundtrack")?.thread;
       assert(soundtrack !== undefined);
       yield* client.steerDig({ text: null, scope: "crate" });
       yield* client.setThread({ thread: soundtrack, stance: "pause" });

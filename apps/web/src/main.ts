@@ -15,4 +15,7 @@ const Main = Layer.suspend(() => {
     : BrowserHost.mount(App, Router.props(AppRoute), container);
 }).pipe(Layer.provide([Api.layer, BrowserRouter.layerHash({ routes: AppRoute })]));
 
-Layer.launch(Main).pipe(Effect.runFork);
+// The names of hundreds of font pieces. The page shows up before they are here.
+const loadScripts = Effect.promise(() => import("./fonts.css")).pipe(Effect.ignoreCause);
+
+Effect.all([Layer.launch(Main), loadScripts], { concurrency: "unbounded" }).pipe(Effect.runFork);

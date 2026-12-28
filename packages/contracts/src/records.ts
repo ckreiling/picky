@@ -38,6 +38,10 @@ export const Credit = Schema.Struct({
 });
 export type Credit = typeof Credit.Type;
 
+/** An artist named on the front of a release, with the id that tells apart two of one name. */
+export const Leader = Schema.Struct({ artistId: PositiveInt, name: Schema.NonEmptyString });
+export type Leader = typeof Leader.Type;
+
 export const Release = Schema.Struct({
   source: ReleaseSource,
   artist: Schema.NonEmptyString,
@@ -46,16 +50,46 @@ export const Release = Schema.Struct({
   /** Where this pressing was released, not where the artist is from. */
   country: Schema.NullOr(Schema.String),
   label: Schema.NullOr(Schema.String),
+  /** Tells apart two labels of one name. Search results and older records do not have it. */
+  labelId: Schema.optionalKey(PositiveInt),
   catalogNumber: Schema.NullOr(Schema.String),
   pressing: Schema.NullOr(Schema.String),
   genres: Schema.Array(Schema.String),
   styles: Schema.Array(Schema.String),
   coverUrl: Schema.NullOr(Schema.String),
-  // Search results do not have these two. Records stored by older versions do not either.
+  // Search results do not have these. Records stored by older versions do not either.
   videos: Schema.Array(Video).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   credits: Schema.Array(Credit).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  leaders: Schema.Array(Leader).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 export type Release = typeof Release.Type;
+
+// A release keeps the words of its catalog. The helpers below say what they mean.
+
+const NOTHING = /^[^\p{L}\p{N}]*(?:none|unknown|n\/a|no label)?[^\p{L}\p{N}]*$/iu;
+
+/** The label, or `null` when the catalog only says that there is none. */
+export const labelOf = ({ label }: Pick<Release, "label">) =>
+  label === null || NOTHING.test(label) || /^not on label\b/i.test(label) ? null : label;
+
+/** The catalog number, or `null` when the catalog only says that there is none. */
+export const catalogNumberOf = ({ catalogNumber }: Pick<Release, "catalogNumber">) =>
+  catalogNumber === null || NOTHING.test(catalogNumber) ? null : catalogNumber;
+
+/**
+ * A name in each of its spellings. Discogs joins the same words in another
+ * language or script with an equals sign.
+ */
+export const spellingsOf = (name: string): readonly [string, ...ReadonlyArray<string>] => {
+  const [first = name, ...others] = name
+    .split(/\s+=\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+  return [first, ...others.filter((other, index) => other !== first && others.indexOf(other) === index)];
+};
+
+/** The first spelling of a name, for use inside a sentence. */
+export const shortName = (name: string) => spellingsOf(name)[0];
 
 /** Identifies an album across its pressings. Votes and queue slots use it. */
 export const AlbumKey = Schema.NonEmptyString.pipe(Schema.brand("AlbumKey"));
@@ -122,6 +156,9 @@ export type Reading = typeof Reading.Type;
 
 export const DirectionText = Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(300));
 
+/** How many votes a direction for the crate lasts. About one full crate. */
+export const CRATE_VOTES = 12;
+
 /** `crate` ends after the next few votes. `lasting` stays until it is changed. */
 export const DirectionScope = Schema.Literals(["crate", "lasting"]);
 export type DirectionScope = typeof DirectionScope.Type;
@@ -143,6 +180,15 @@ export const DigReport = Schema.Struct({
   added: Schema.Int,
   /** What went wrong, in a sentence, even when it still found something. */
   problem: Schema.NullOr(Schema.String),
+  /** The part of the search by meaning, or `null` when no such catalog is set up. */
+  meaning: Schema.NullOr(
+    Schema.Struct({
+      looked: Schema.Int,
+      added: Schema.Int,
+      /** Why it could not be used. The search by fact stood in for it. */
+      problem: Schema.NullOr(Schema.String),
+    }),
+  ).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 });
 export type DigReport = typeof DigReport.Type;
 
@@ -154,14 +200,36 @@ export const DigStatus = Schema.Struct({
 });
 export type DigStatus = typeof DigStatus.Type;
 
+/** A thread of one record: where it leads, and which likes it already runs through. */
+export const Trail = Schema.Struct({
+  thread: ThreadRef,
+  stance: Stance,
+  /** What a player is credited with here, such as "drums". `null` for other threads. */
+  role: Schema.NullOr(Schema.String),
+  /** Titles of other liked albums on the same thread, newest first. */
+  liked: Schema.Array(Schema.String),
+});
+export type Trail = typeof Trail.Type;
+
 export const Crate = Schema.Struct({
   mode: Mode,
   /** The next unreviewed sleeve, or `null` when the crate is finished or empty. */
   sleeve: Schema.NullOr(Sleeve),
-  /** The threads this sleeve belongs to, with what the listener said about each. */
-  threads: Schema.Array(Schema.Struct({ thread: ThreadRef, stance: Stance })),
-  /** The cover after this one, so the page can load it early. */
-  nextCoverUrl: Schema.NullOr(Schema.String),
+  /** The threads this sleeve belongs to. Those that lead back to a like come first. */
+  trails: Schema.Array(Trail),
+  /** The record after this one, so the page can load its cover early and say what comes. */
+  next: Schema.NullOr(
+    Schema.Struct({ artist: Schema.String, title: Schema.String, coverUrl: Schema.NullOr(Schema.String) }),
+  ),
+  /** How the crate answers the direction and the threads the listener asked for more of. */
+  steering: Schema.Struct({
+    following: Schema.Array(ThreadRef),
+    /** Whether the record on top fits. It may have been there before the listener asked. */
+    currentFits: Schema.Boolean,
+    nextFits: Schema.Boolean,
+    /** How many records behind the one on top fit. */
+    waiting: Schema.Int,
+  }),
   remaining: Schema.Int,
   total: Schema.Int,
   direction: Schema.NullOr(Direction),

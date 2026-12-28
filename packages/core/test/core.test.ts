@@ -43,6 +43,7 @@ describe("contracts", () => {
         "lookUpRelease",
         "castVote",
         "undoVote",
+        "setAside",
         "voteHistory",
         "listLikes",
         "readTaste",
@@ -62,9 +63,15 @@ describe("the fixture catalog", () => {
   it.effect("ranks by matching words and is honest about no match", () =>
     Effect.gen(function* () {
       const catalog = yield* ReleaseCatalog;
-      const [best] = yield* catalog.search("dub ambient France", 3);
-      assert.strictEqual(best?.title, "Night Ferry Dub");
-      assert.deepStrictEqual(yield* catalog.search("zzz", 3), []);
+      const { releases } = yield* catalog.search("dub ambient France", 3);
+      assert.strictEqual(releases[0]?.title, "Night Ferry Dub");
+      assert.deepStrictEqual((yield* catalog.search("zzz", 3)).releases, []);
+      // A direction whose words are on no record gets no answer, instead of a made-up one.
+      const find = (text: string) => catalog.find({ text, depth: "wanted", limit: 9 });
+      assert.deepStrictEqual((yield* find("celestial marimbas")).releases, []);
+      assert.deepStrictEqual((yield* find("🎷")).releases, []);
+      assert.strictEqual((yield* find("by Nadia Kessel")).releases[0]?.title, "Glasshouse");
+      assert.strictEqual((yield* find("night ferry")).releases[0]?.title, "Night Ferry Dub");
       assert.strictEqual((yield* Effect.flip(catalog.lookUp(ReleaseId.make(999))))._tag, "ReleaseNotFound");
     }).pipe(Effect.provide(FixtureCatalog)),
   );

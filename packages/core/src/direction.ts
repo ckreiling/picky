@@ -1,5 +1,7 @@
 import type { Reading } from "@picky/contracts";
 
+import { wordsOf } from "./threads.ts";
+
 // Turns a listener's words into search terms without a model. It knows the
 // Discogs names for styles and countries, decades, and how people say no. The
 // page shows what it understood, so a miss is visible instead of silent.
@@ -101,8 +103,12 @@ const recognise = (text: string) => {
     if (country === undefined) styles.push(...(names.get(phrase) ?? []));
     else countries.push(country);
   }
-  return { styles: unique(styles), countries: unique(countries) };
+  return { styles: unique(styles), countries: unique(countries), rest };
 };
+
+const DECADE =
+  /(?:(?<part>early|mid|late)[\s-]+)?(?:the\s+)?['’‘ʼ´`]?(?:(?<century>19|20))?(?<tens>\d)0['’‘ʼ´`]?s\b/gi;
+const YEAR = /\b(?:19[2-9]\d|20[0-3]\d)\b(?!['’‘ʼ´`]?s)/g;
 
 const yearsIn = (text: string): Reading["years"] => {
   const spans: Array<{ from: number; to: number }> = [];
@@ -113,9 +119,7 @@ const yearsIn = (text: string): Reading["years"] => {
     else spans.push({ from: start, to: start + 9 });
   };
   const words = text.toLowerCase();
-  for (const { groups } of words.matchAll(
-    /(?:(?<part>early|mid|late)[\s-]+)?(?:the\s+)?(?:(?<century>19|20))?(?<tens>\d)0'?s\b/g,
-  )) {
+  for (const { groups } of words.matchAll(DECADE)) {
     const tens = Number(groups?.["tens"]);
     const century = groups?.["century"] === undefined ? (tens <= 2 ? 20 : 19) : Number(groups["century"]);
     decade(century * 100 + tens * 10, groups?.["part"]);
@@ -124,7 +128,7 @@ const yearsIn = (text: string): Reading["years"] => {
     const found = new RegExp(`(?:(early|mid|late)[\\s-]+)?(?:the\\s+)?${word}\\b`).exec(words);
     if (found !== null) decade(start, found[1]);
   }
-  for (const [year] of words.matchAll(/\b(?:19[2-9]\d|20[0-3]\d)\b(?!'?s)/g)) {
+  for (const [year] of words.matchAll(YEAR)) {
     spans.push({ from: Number(year), to: Number(year) });
   }
   return spans.length === 0
@@ -137,9 +141,29 @@ const DEEP =
   /\b(?:(?:less|lesser)[ -](?:familiar|obvious|known|famous)|obscure|deep(?:er)? cuts?|rare(?! groove)|unknown|no big names|off the beaten (?:track|path))\b/gi;
 /** Words that point at nothing by themselves. A direction with only these has nothing to search for. */
 const FILLER =
-  /^(?:a|an|and|any|albums?|artists?|by|from|in|music|names?|of|ones?|or|picks?|please|records?|some|something|stuff|the|things?|tunes?|with)$/i;
+  /^(?:a|an|and|any|albums?|artists?|by|featuring|from|in|music|names?|of|on|ones?|or|picks?|please|records?|some|something|stuff|the|things?|tunes?|with)$/i;
+
+/** The words that can point at something, compared without case or accents. */
+export const wordsToFind = (text: string) => wordsOf(text).filter((word) => !FILLER.test(word));
+
+/** How people say what they do not want. No Wave is a style, so its "no" refuses nothing. */
 const REFUSAL =
-  /\b(?:no more|nothing|not so much|less|fewer|without|avoid|skip|except|not|no)\b(?<what>[^.,;!?]*?)(?=$|[.,;!?]|\b(?:but|more|just|only|please)\b)/gi;
+  /\b(?:no more|nothing|not so much|less|fewer|without|avoid|skip|except|not|no(?![\s-]+wave\b))\b(?<what>[^.,;!?]*?)(?=$|[.,;!?]|\b(?:but|more|just|only|please)\b)/gi;
+
+const DECADE_NAME = new RegExp(
+  `(?:\\b(?:early|mid|late)[\\s-]+)?(?:the\\s+)?\\b(?:${Object.keys(DECADES).join("|")})\\b`,
+  "gi",
+);
+
+/** Words that only say something about a time, when there is one. */
+const TIME_WORD = /^(?:after|around|before|between|circa|early|era|late|mid|since|till?|to|until)$/;
+
+/** Whether some words say more than styles, places and years, so that they may be a name. */
+export const mayBeName = (search: string) => {
+  const isDated = yearsIn(search) !== null;
+  const timeless = search.replace(DECADE, " ").replace(DECADE_NAME, " ").replace(YEAR, " ");
+  return wordsToFind(recognise(timeless).rest).some((word) => !isDated || !TIME_WORD.test(word));
+};
 
 /** Reads a direction. The search words leave out what the listener does not want. */
 export const readDirection = (text: string): Reading => {
@@ -154,7 +178,7 @@ export const readDirection = (text: string): Reading => {
     )
     .replace(/[\s.,;!?]+/g, " ")
     .trim();
-  const search = words.split(" ").every((word) => FILLER.test(word)) ? "" : words;
+  const search = wordsToFind(words).length === 0 ? "" : words;
   const { countries, styles } = recognise(search);
   const no = recognise(refused);
   return {

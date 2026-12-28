@@ -34,20 +34,34 @@ const failureOf = ({ reason }: HttpClientError.HttpClientError): CallFailure => 
   }
 };
 
+/** Makes a request wait for its turn. */
+export type InTurn = <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+
+const atOnce: InTurn = (self) => self;
+
 /**
  * Sends one read to a connector and decodes the answer.
  *
  * Every connector shares its limits: ten seconds an attempt, twenty-five in
- * all, two retries. Only call it with requests that are safe to repeat.
+ * all, two retries. Only call it with requests that are safe to repeat. Every
+ * attempt takes a turn. The wait for the first one is not part of the limits.
  */
 export const call = <S extends Schema.Constraint & { readonly DecodingServices: never }>(
   http: HttpClient.HttpClient,
   request: HttpClientRequest.HttpClientRequest,
   answer: S,
+  inTurn: InTurn = atOnce,
 ): Effect.Effect<S["Type"], CallFailure> => {
+  let attempts = 0;
   const client = http.pipe(
     HttpClient.filterStatusOk,
     HttpClient.timeout("10 seconds"),
+    HttpClient.transform((attempt) =>
+      Effect.suspend(() => {
+        attempts += 1;
+        return attempts === 1 ? attempt : inTurn(attempt);
+      }),
+    ),
     HttpClient.retryTransient({
       times: 2,
       schedule: Schedule.exponential("200 millis").pipe(
@@ -72,5 +86,6 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
     // Spans and trace headers would record the connector URL.
     Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
     Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+    inTurn,
   );
 };

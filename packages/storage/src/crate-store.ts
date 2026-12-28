@@ -5,12 +5,13 @@ import {
   Release,
   Sleeve,
   SleeveNotCurrent,
+  ThreadRef,
   Verdict,
   type Vote,
   VoteId,
   VoteNotLatest,
 } from "@picky/contracts";
-import { CrateStore, type Pick } from "@picky/core";
+import { CrateStore, type Pick, type Rewritten } from "@picky/core";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
@@ -27,17 +28,30 @@ export const SleeveRow = Schema.Struct({
   lane: Lane,
 });
 
-const Origin = Schema.Struct({
+// The defaults are for rows from before these keys existed.
+export const Origin = Schema.Struct({
   lane: Lane,
   query: Schema.String,
   seeds: Schema.Array(AlbumKey),
   score: Schema.Finite,
+  direction: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  thread: Schema.NullOr(ThreadRef).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  own: Schema.NullOr(Schema.Struct({ note: Schema.String, evidence: Schema.Array(Schema.String) })).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  byMeaning: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 
 const LikeRow = Schema.Struct({
   ...SleeveRow.fields,
   voteId: VoteId,
   likedAt: Schema.DateTimeUtcFromString,
+});
+
+const DatedRow = Schema.Struct({
+  ...SleeveRow.fields,
+  voteId: VoteId,
+  origin: Schema.NullOr(Schema.fromJsonString(Origin)),
 });
 
 const VoteRow = Schema.Struct({
@@ -121,7 +135,7 @@ const makeCrateStore = Effect.gen(function* () {
     );
 
   const current = Effect.gen(function* () {
-    const [sleeve = null, next] = yield* waiting(2);
+    const [sleeve = null] = yield* waiting(1);
     const [counts] = yield* sql`
       SELECT count(*) AS total,
         count(*) - (SELECT count(*) FROM votes WHERE retracted_at IS NULL) AS remaining
@@ -129,7 +143,6 @@ const makeCrateStore = Effect.gen(function* () {
     `.pipe(Effect.flatMap(decodeRows(CountsRow)));
     return {
       sleeve,
-      nextCoverUrl: next?.release.coverUrl ?? null,
       remaining: counts?.remaining ?? 0,
       total: counts?.total ?? 0,
     };
@@ -147,8 +160,7 @@ const makeCrateStore = Effect.gen(function* () {
         picks,
         Effect.fnUntraced(function* ({ origin, sleeve }) {
           const row = yield* Schema.encodeEffect(SleeveRow)(sleeve);
-          const from =
-            origin === null ? null : yield* Schema.encodeEffect(Schema.fromJsonString(Origin))(origin);
+          const from = yield* Schema.encodeEffect(Schema.fromJsonString(Origin))(origin);
           return yield* sql`
             INSERT INTO sleeves (album_key, release, note, evidence, lane, origin, added_at, rank)
             VALUES (
@@ -158,7 +170,7 @@ const makeCrateStore = Effect.gen(function* () {
             ON CONFLICT (album_key) DO UPDATE SET
               release = excluded.release, note = excluded.note, evidence = excluded.evidence,
               lane = excluded.lane, origin = excluded.origin, added_at = excluded.added_at,
-              rank = excluded.rank, removed_at = NULL
+              rank = excluded.rank, removed_at = NULL, aside_at = NULL
             WHERE removed_at IS NOT NULL
             RETURNING album_key AS "albumKey"
           `.pipe(Effect.flatMap(decodeRows(Schema.Struct({ albumKey: AlbumKey }))));
@@ -170,11 +182,52 @@ const makeCrateStore = Effect.gen(function* () {
     storageFailed("stock the crate"),
   );
 
+  const rewrite = Effect.fnUntraced(function* ({ albumKey, evidence, found, lane, note }: Rewritten) {
+    const facts = yield* Schema.encodeEffect(SleeveRow.fields.evidence)(evidence);
+    // What an older version did not keep, or kept only in the note that goes now, is kept from here on.
+    const origin = yield* Schema.encodeEffect(Schema.fromJsonString(Origin))({ ...found, score: 0 });
+    yield* sql`
+      UPDATE sleeves SET note = ${note}, evidence = ${facts}, lane = ${lane},
+        origin = json_set(${origin}, '$.score', coalesce(json_extract(origin, '$.score'), 0))
+      WHERE album_key = ${albumKey}
+    `;
+  });
+
+  const dated = sql`
+    SELECT vote_id AS "voteId", sleeves.album_key AS "albumKey", release, note, evidence, lane, origin
+    FROM votes JOIN sleeves ON sleeves.album_key = votes.album_key
+    WHERE is_dated = 1 AND retracted_at IS NULL AND verdict = 'like' ORDER BY vote_id
+  `.pipe(
+    Effect.flatMap(decodeRows(DatedRow)),
+    Effect.map((rows) => rows.map((row) => ({ ...row, isAside: false }))),
+    storageFailed("read the likes"),
+    Effect.withSpan("CrateStore.dated"),
+  );
+
+  const correct = Effect.fn("CrateStore.correct")(
+    function* (notes: ReadonlyArray<Rewritten>) {
+      yield* Effect.forEach(notes, rewrite, { discard: true });
+      yield* sql`UPDATE sleeves SET is_dated = 0`;
+    },
+    sql.withTransaction,
+    storageFailed("bring the likes up to date"),
+  );
+
   const arrange = Effect.fn("CrateStore.arrange")(
-    function* (order: ReadonlyArray<AlbumKey>, remove: ReadonlyArray<AlbumKey>) {
+    function* (
+      order: ReadonlyArray<AlbumKey>,
+      remove: ReadonlyArray<AlbumKey>,
+      notes: ReadonlyArray<Rewritten>,
+    ) {
       // Read again here: a vote may have moved the crate on since the caller looked.
       const [current, ...rest] = yield* waiting(-1);
       if (current === undefined) return;
+      const open = new Set([current, ...rest].map(({ albumKey }) => albumKey));
+      yield* Effect.forEach(
+        notes.filter(({ albumKey }) => open.has(albumKey)),
+        rewrite,
+        { discard: true },
+      );
       const movable = new Set(rest.map(({ albumKey }) => albumKey));
       yield* takeOut(remove.filter((albumKey) => movable.delete(albumKey)));
       // Undo brings back the record with the lowest rank, so every rank given
@@ -214,6 +267,21 @@ const makeCrateStore = Effect.gen(function* () {
     },
     sql.withTransaction,
     storageFailed("save the vote"),
+  );
+
+  const setAside = Effect.fn("CrateStore.setAside")(
+    function* (albumKey: AlbumKey) {
+      const sleeve = yield* front;
+      if (sleeve?.albumKey !== albumKey) return yield* new SleeveNotCurrent({ albumKey });
+      yield* sql`
+        UPDATE sleeves SET aside_at = ${DateTime.formatIso(yield* DateTime.now)},
+          rank = (SELECT max(rank) + 1 FROM sleeves)
+        WHERE album_key = ${albumKey}
+      `;
+      return { albumKey };
+    },
+    sql.withTransaction,
+    storageFailed("set the record aside"),
   );
 
   const undoVote = Effect.fn("CrateStore.undoVote")(
@@ -273,7 +341,10 @@ const makeCrateStore = Effect.gen(function* () {
     current,
     stock,
     arrange,
+    dated,
+    correct,
     castVote,
+    setAside,
     undoVote,
     history,
     likes,

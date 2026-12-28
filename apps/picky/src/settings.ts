@@ -62,24 +62,33 @@ const allowPaidInference = Flag.Boolean("allow-paid-inference").pipe(
 );
 
 const catalogIndex = Flag.String("catalog-index").pipe(
-  Flag.withDescription("Pinecone index for live search, or PICKY_CATALOG_INDEX"),
+  Flag.withDescription("Pinecone index for search by meaning, or PICKY_CATALOG_INDEX"),
   Flag.withFallbackConfig(Config.String("PICKY_CATALOG_INDEX")),
   Flag.optional,
 );
 
 const catalogNamespace = Flag.String("catalog-namespace").pipe(
-  Flag.withDescription("Namespace in that index, or PICKY_CATALOG_NAMESPACE"),
+  Flag.withDescription("Namespace in that index, if not its default one, or PICKY_CATALOG_NAMESPACE"),
   Flag.withFallbackConfig(Config.String("PICKY_CATALOG_NAMESPACE")),
   Flag.optional,
 );
 
 export const catalogFlags = { catalogIndex, catalogNamespace };
 
+/** What Pinecone calls the namespace of an index that has only one. */
+const DEFAULT_NAMESPACE = "__default__";
+
+/** Where to search by meaning. Without an index there is no such place, and Discogs is enough. */
 export const catalogLocation = (flags: {
   readonly catalogIndex: Option.Option<string>;
   readonly catalogNamespace: Option.Option<string>;
 }): CatalogLocation | undefined =>
-  Option.getOrUndefined(Option.all({ index: flags.catalogIndex, namespace: flags.catalogNamespace }));
+  Option.getOrUndefined(
+    Option.map(flags.catalogIndex, (index) => ({
+      index,
+      namespace: Option.getOrElse(flags.catalogNamespace, () => DEFAULT_NAMESPACE),
+    })),
+  );
 
 export const dataFlags = { mode, dataDirectory };
 

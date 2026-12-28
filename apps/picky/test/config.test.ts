@@ -1,10 +1,10 @@
 import { BunServices } from "@effect/platform-bun";
 import { assert, describe, it } from "@effect/vitest";
-import { ConfigProvider, Effect, FileSystem, Layer } from "effect";
+import { ConfigProvider, Effect, FileSystem, Layer, Option } from "effect";
 import { Command } from "effect/cli";
 
 import { ConfigFileLayer } from "../src/config-file.ts";
-import { type Address, addressFlags, clientUrl } from "../src/settings.ts";
+import { type Address, addressFlags, catalogLocation, clientUrl } from "../src/settings.ts";
 
 /** Parses the shared flags as every command does, with this file and environment. */
 const resolve = (options: {
@@ -53,6 +53,15 @@ describe("settings", () => {
       assert.strictEqual(missing._tag, "ConfigFileInvalid");
     }),
   );
+
+  it("take an index alone for its default namespace, and no index for Discogs alone", () => {
+    const none = Option.none<string>();
+    assert.isUndefined(catalogLocation({ catalogIndex: none, catalogNamespace: Option.some("records") }));
+    assert.deepStrictEqual(catalogLocation({ catalogIndex: Option.some("vinyl"), catalogNamespace: none }), {
+      index: "vinyl",
+      namespace: "__default__",
+    });
+  });
 
   it("reach a wildcard address on this machine", () => {
     assert.strictEqual(clientUrl({ host: "0.0.0.0", port: 8080 }), "http://127.0.0.1:8080");

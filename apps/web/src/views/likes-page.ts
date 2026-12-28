@@ -10,12 +10,15 @@ import { modal } from "./dialog.ts";
 import { evidenceList, pressingOf } from "./facts.ts";
 import { listenLinks, VideoPanel, WatchButton } from "./listen.ts";
 import { cover } from "./sleeve.ts";
+import { firstSize, spellings } from "../ui/names.ts";
 
 const LikesPageMessage = UiSchema.TaggedEnum({
   OpenedLike: { voteId: VoteId },
   ClosedLike: {},
   OpenedVideo: {},
   ClosedVideo: {},
+  FoundBroken: { youtubeId: Schema.String },
+  ForgotBroken: {},
 });
 
 export const LikesPageNoDeps = Html.component({
@@ -23,17 +26,21 @@ export const LikesPageNoDeps = Html.component({
   model: Schema.Struct({
     selected: Schema.NullOr(VoteId),
     watching: Schema.Boolean,
+    /** Videos that turned out not to play here. */
+    broken: Schema.Array(Schema.String),
   }),
   message: LikesPageMessage,
   queries: { likes: { query: LikesQuery, args: () => ({}) } },
 }).make({
-  init: () => ({ selected: null, watching: false }),
+  init: () => ({ selected: null, watching: false, broken: [] }),
   update: {
-    OpenedLike: (_, { voteId }) => ({ selected: voteId, watching: false }),
-    ClosedLike: () => ({ selected: null, watching: false }),
+    OpenedLike: ($, { voteId }) => $.evolve({ selected: voteId, watching: false }),
+    ClosedLike: ($) => $.evolve({ selected: null, watching: false }),
     OpenedVideo: ($) => $.evolve({ watching: true }),
     ClosedVideo: ($) =>
       $.evolve({ watching: false }).run(HtmlCommand.focus(WatchButton, () => Component.noop)),
+    FoundBroken: ($, { youtubeId }) => $.evolve({ broken: [...$.model.broken, youtubeId] }),
+    ForgotBroken: ($) => $.evolve({ broken: [] }),
   },
   view: (h, model) => {
     const loaded = Option.getOrUndefined(AsyncResult.value(h.queries.likes));
@@ -46,12 +53,16 @@ export const LikesPageNoDeps = Html.component({
         model.watching
           ? VideoPanel(h, {
               key: "video",
-              props: { release },
-              onEmit: { Closed: () => LikesPageMessage.ClosedVideo() },
+              props: { release, broken: model.broken },
+              onEmit: {
+                Closed: () => LikesPageMessage.ClosedVideo(),
+                Failed: ({ youtubeId }) => LikesPageMessage.FoundBroken({ youtubeId }),
+                Forgot: () => LikesPageMessage.ForgotBroken(),
+              },
             })
           : h.div.key("cover").class("chosen-cover").children(cover(h, release)),
-        h.h2.key("title").children(release.title),
-        h.p.key("artist").class("artist").children(release.artist),
+        h.h2.key("title").class(firstSize(release.title)).children(spellings(h, release.title)),
+        h.p.key("artist").class("artist").children(spellings(h, release.artist)),
         h.p.key("spec").class("mono spec").children(pressingOf(release)),
         listenLinks(h, {
           release,
@@ -102,8 +113,8 @@ export const LikesPageNoDeps = Html.component({
                     .on("click", LikesPageMessage.OpenedLike({ voteId }))
                     .children(
                       cover(h, sleeve.release),
-                      h.strong(sleeve.release.title),
-                      h.span(sleeve.release.artist),
+                      h.strong.children(spellings(h, sleeve.release.title)),
+                      h.span.children(spellings(h, sleeve.release.artist)),
                     ),
                 ),
               ),

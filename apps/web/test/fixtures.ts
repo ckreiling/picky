@@ -38,6 +38,7 @@ export const sleeveOf = (id: number, title: string): Sleeve => ({
       { youtubeId: "bbbbbbbbbbb", title: "Side B", seconds: null },
     ],
     credits: [],
+    leaders: [],
   },
   note: `A note about ${title}.`,
   evidence: ["Style: Dub"],
@@ -47,11 +48,19 @@ export const sleeveOf = (id: number, title: string): Sleeve => ({
 const sleeves = [sleeveOf(1, "First"), sleeveOf(2, "Second")];
 const dub = { id: "style:dub", kind: "style", name: "Dub" } as const;
 
+export const drummer = { id: "player:7", kind: "player", name: "Ada Null" } as const;
+
+const trailsAt = (stance: Stance): Crate["trails"] => [
+  { thread: dub, stance, role: null, liked: [] },
+  { thread: drummer, stance: "auto", role: "drums", liked: ["Zeroth", "Minus One"] },
+];
+
 export const crateAt = (position: number, changes: Partial<Crate> = {}): Crate => ({
   mode: "live",
   sleeve: sleeves[position] ?? null,
-  threads: [{ thread: dub, stance: "auto" }],
-  nextCoverUrl: null,
+  trails: trailsAt("auto"),
+  next: null,
+  steering: { following: [], currentFits: false, nextFits: false, waiting: 0 },
   remaining: sleeves.length - position,
   total: sleeves.length,
   direction: null,
@@ -67,6 +76,7 @@ export const FakeService = Layer.effect(
     let stance: Stance = "auto";
     let direction: Direction | null = null;
     let owned = 0;
+    let aside = 0;
     const count = (verdict: Vote["verdict"]) => votes.filter((vote) => vote.verdict === verdict).length;
     const likes = (): ReadonlyArray<Like> =>
       votes.flatMap(({ verdict, voteId }, position) => {
@@ -86,7 +96,22 @@ export const FakeService = Layer.effect(
       Effect.provide(
         PickyRpcs.toLayer({
           openCrate: () =>
-            Effect.sync(() => crateAt(votes.length, { direction, threads: [{ thread: dub, stance }] })),
+            Effect.sync(() => {
+              const position = votes.length + aside;
+              const next = sleeves[position + 1]?.release;
+              return crateAt(position, {
+                direction,
+                trails: trailsAt(stance),
+                next: next === undefined ? null : { artist: next.artist, title: next.title, coverUrl: null },
+                steering: {
+                  following: stance === "more" ? [dub] : [],
+                  // Only the second record is what a direction asks for.
+                  currentFits: position === 1,
+                  nextFits: position === 0,
+                  waiting: position === 0 ? 1 : 0,
+                },
+              });
+            }),
           voteHistory: () =>
             Effect.sync(() => ({
               liked: count("like"),
@@ -107,6 +132,11 @@ export const FakeService = Layer.effect(
               return vote;
             }),
           undoVote: () => Effect.sync(() => ({ albumKey: votes.pop()?.albumKey ?? AlbumKey.make("none") })),
+          setAside: ({ albumKey }) =>
+            Effect.sync(() => {
+              aside += 1;
+              return { albumKey };
+            }),
           listLikes: () => Effect.sync(() => ({ mode: "live" as const, likes: likes().toReversed() })),
           readTaste: () => Effect.sync(taste),
           setThread: (change) =>
@@ -114,7 +144,7 @@ export const FakeService = Layer.effect(
               ({ stance } = change);
               return change;
             }),
-          steerDig: ({ scope, text }) =>
+          steerDig: ({ scope, text, votesLeft }) =>
             Effect.sync(() => {
               direction =
                 text === null
@@ -130,7 +160,7 @@ export const FakeService = Layer.effect(
                         avoid: ["Disco"],
                         deep: false,
                       },
-                      votesLeft: scope === "crate" ? 12 : null,
+                      votesLeft: scope === "crate" ? (votesLeft ?? 12) : null,
                     };
               return { direction };
             }),

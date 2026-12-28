@@ -1,8 +1,10 @@
 import { albumKeyOf, type Credit, type Release, ReleaseId, ReleaseNotFound } from "@picky/contracts";
 import { Array, Effect, Layer, Order } from "effect";
 
+import { wordsToFind } from "./direction.ts";
 import type { CatalogQuery } from "./plan.ts";
 import { type Pick, ReleaseCatalog } from "./ports.ts";
+import { wordsOf } from "./threads.ts";
 
 // Invented records for offline development, tests and CI. No artist, label or
 // catalog number here refers to a real one.
@@ -28,6 +30,12 @@ const playedOn: Readonly<Record<number, ReadonlyArray<keyof typeof players>>> = 
   16: ["carrow"], 18: ["oduya", "carrow"], 21: ["tamaki", "brandt"],
 }; // prettier-ignore
 
+/** Ids of the invented artists. A leader who also plays for others keeps the player's id. */
+const leaderOf = (id: number, artist: string) => {
+  const known = Object.values(players).find(({ name }) => artist.startsWith(name));
+  return { artistId: known?.artistId ?? 1000 + id, name: known?.name ?? artist };
+};
+
 const creditsOf = (id: number): ReadonlyArray<Credit> =>
   (playedOn[id] ?? []).map((name) => {
     const { artistId, name: spelled, role } = players[name];
@@ -36,7 +44,7 @@ const creditsOf = (id: number): ReadonlyArray<Credit> =>
 
 const record = (
   id: number,
-  release: Omit<Release, "coverUrl" | "credits" | "source" | "videos">,
+  release: Omit<Release, "coverUrl" | "credits" | "leaders" | "source" | "videos">,
   note: string,
   evidence: ReadonlyArray<string>,
 ): FixtureRecord => ({
@@ -46,6 +54,7 @@ const record = (
     // There is nothing to hear on a record that does not exist.
     videos: [],
     credits: creditsOf(id),
+    leaders: [leaderOf(id, release.artist)],
     ...release,
   },
   note,
@@ -66,7 +75,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Jazz"],
       styles: ["Fusion", "Jazz-Funk"],
     },
-    "A place to start: a small group, an electric piano and a rhythm section that is in no hurry.",
+    "A small group, an electric piano and a rhythm section that is in no hurry.",
     ["Style: Fusion", "Style: Jazz-Funk"],
   ),
   record(
@@ -82,7 +91,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Electronic", "Reggae"],
       styles: ["Dub", "Ambient"],
     },
-    "Shares nothing with the last sleeve except the hour of the night. Filed under dub and ambient.",
+    "For the last hour of the night. Filed under dub and ambient.",
     ["Style: Dub", "Style: Ambient"],
   ),
   record(
@@ -114,7 +123,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Electronic"],
       styles: ["Minimal", "New Wave"],
     },
-    "The odd one out in this crate, on purpose. Minimal synth from the same years as Night Ferry Dub.",
+    "A telephone, a drum machine and a lot of empty space. Filed under minimal and new wave.",
     ["Style: Minimal", "Year: 1983"],
   ),
   record(
@@ -130,7 +139,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Blues", "Rock"],
       styles: ["Blues Rock", "Psychedelic Rock"],
     },
-    "The oldest record here, and the only mono pressing.",
+    "A mono pressing from 1969. Filed under blues rock and psychedelic rock.",
     ["Year: 1969", "Pressing: LP, Mono"],
   ),
   record(
@@ -146,7 +155,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Jazz", "Latin"],
       styles: ["Bossa Nova", "MPB"],
     },
-    "A bright last sleeve, two years before the Lantern Quartet and an ocean away.",
+    "For the middle of the day. Filed under bossa nova and MPB.",
     ["Style: Bossa Nova", "Year: 1976"],
   ),
 ];
@@ -208,18 +217,35 @@ const catalog: ReadonlyArray<Release> = [
   ),
 ];
 
-/** The crate a fixture service starts with. */
+/** The crate a fixture service starts with. Its notes were written by hand. */
 export const fixturePicks: ReadonlyArray<Pick> = records.map(({ evidence, note, release }) => ({
   sleeve: { albumKey: albumKeyOf(release.source), release, note, evidence, lane: "start" },
-  origin: null,
+  origin: {
+    lane: "start",
+    query: "",
+    seeds: [],
+    score: 0,
+    direction: null,
+    thread: null,
+    own: { note, evidence },
+    byMeaning: false,
+  },
 }));
+
+/** What is written by hand about an invented record now. A stored one may be from an older version. */
+export const handwritten = ({ source: { releaseId } }: Release) =>
+  fixturePicks.find(({ sleeve }) => sleeve.release.source.releaseId === releaseId)?.origin.own ?? null;
 
 export const fixtureSleeves = fixturePicks.map(({ sleeve }) => sleeve);
 
-const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-
-const searchableWords = ({ artist, country, genres, label, styles, title, year }: Release) =>
-  new Set(words([artist, title, label, country, year, ...genres, ...styles].join(" ")));
+const searchableWords = ({ artist, country, credits, genres, label, styles, title, year }: Release) =>
+  new Set(
+    wordsOf(
+      [artist, title, label, country, year, ...genres, ...styles, ...credits.map(({ name }) => name)].join(
+        " ",
+      ),
+    ),
+  );
 
 const fits = (release: Release, query: CatalogQuery) =>
   (query.styles === undefined || release.styles.some((style) => query.styles?.includes(style))) &&
@@ -230,9 +256,13 @@ const fits = (release: Release, query: CatalogQuery) =>
     (release.year !== null && release.year >= query.years.from && release.year <= query.years.to)) &&
   (query.credit === undefined || release.credits.some(({ artistId }) => artistId === query.credit?.artistId));
 
+/** Whether a query names facts. Discogs then goes by those, and by the words only without them. */
+const hasFacts = ({ artist, country, credit, label, styles, years }: CatalogQuery) =>
+  [artist, country, credit, label, styles, years].some((fact) => fact !== undefined);
+
 /** The releases with the most words of the text, best first. Deterministic and offline. */
 const rank = (releases: ReadonlyArray<Release>, text: string) => {
-  const wanted = words(text);
+  const wanted = wordsToFind(text);
   return Array.sortWith(
     releases.map((release) => {
       const known = searchableWords(release);
@@ -243,25 +273,36 @@ const rank = (releases: ReadonlyArray<Release>, text: string) => {
   );
 };
 
+const finds = (ranked: ReturnType<typeof rank>) => ({
+  releases: ranked.map(({ release }) => release),
+  byMeaning: false,
+  trouble: null,
+});
+
 /** Searches the invented records. */
 export const FixtureCatalog = Layer.succeed(
   ReleaseCatalog,
   ReleaseCatalog.of({
+    hasMeaning: false,
     search: (query, limit) =>
       Effect.sync(() =>
-        rank(catalog, query)
-          .filter(({ score }) => score > 0)
-          .slice(0, limit)
-          .map(({ release }) => release),
+        finds(
+          rank(catalog, query)
+            .filter(({ score }) => score > 0)
+            .slice(0, limit),
+        ),
       ),
     find: (query) =>
       Effect.sync(() =>
-        rank(
-          catalog.filter((release) => fits(release, query)),
-          query.text,
-        )
-          .slice(0, query.limit)
-          .map(({ release }) => release),
+        finds(
+          rank(
+            catalog.filter((release) => fits(release, query)),
+            query.text,
+          )
+            // A record without the words is no answer to them.
+            .filter(({ score }) => hasFacts(query) || (score > 0 && score === wordsToFind(query.text).length))
+            .slice(0, query.limit),
+        ),
       ),
     lookUp: (releaseId) =>
       Effect.suspend(() => {

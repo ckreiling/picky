@@ -1,23 +1,38 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   albumKeyOf,
+  CRATE_VOTES,
   type Credit,
   type Direction,
-  type Lane,
   type Release,
   ReleaseId,
-  type Sleeve,
   type ThreadRef,
   type Verdict,
   VoteId,
 } from "@picky/contracts";
 
 import { readCollection } from "../src/collection.ts";
-import { arrangeCrate, chooseCandidates, isAsSearched, isVinylAlbum } from "../src/crate-order.ts";
+import {
+  arrangeCrate,
+  chooseCandidates,
+  correctNotes,
+  isAsSearched,
+  isVinylAlbum,
+} from "../src/crate-order.ts";
 import { readDirection } from "../src/direction.ts";
-import { writeNote } from "../src/notes.ts";
+import { fixturePicks } from "../src/fixture.ts";
+import { type Found, writeNote } from "../src/notes.ts";
 import { planDig, type SearchPath } from "../src/plan.ts";
-import { judgementOf, knownAlbums, type Listener, threadsFor } from "../src/taste.ts";
+import {
+  judgementOf,
+  knownAlbums,
+  type Listener,
+  settleStances,
+  threadsFor,
+  trailsOf,
+  type Waiting,
+} from "../src/taste.ts";
+import { instrumentOf, isOn, isPlayer, peopleOf, threadsOf } from "../src/threads.ts";
 
 const player = (artistId: number, name: string, role = "Drums"): Credit => ({
   artistId,
@@ -40,16 +55,33 @@ const release = (id: number, changes: Partial<Release> = {}): Release => ({
   coverUrl: null,
   videos: [],
   credits: [],
+  leaders: [],
   ...changes,
 });
 
-const sleeve = (record: Release, lane: Lane = "close"): Sleeve => ({
-  albumKey: albumKeyOf(record.source),
-  release: record,
-  note: "",
-  evidence: [],
-  lane,
+const foundBy = (changes: Partial<Found> = {}): Found => ({
+  lane: "close",
+  query: "fusion",
+  seeds: [],
+  direction: null,
+  thread: null,
+  own: null,
+  byMeaning: false,
+  ...changes,
 });
+
+const sleeve = (record: Release, changes: Partial<Found> = {}, isAside = false): Waiting => {
+  const found = foundBy(changes);
+  return {
+    albumKey: albumKeyOf(record.source),
+    release: record,
+    note: "",
+    evidence: [],
+    lane: found.lane,
+    origin: { ...found, score: 0 },
+    isAside,
+  };
+};
 
 const judged = (verdict: Verdict, record: Release, voteId = 1) => ({
   voteId: VoteId.make(voteId),
@@ -122,6 +154,34 @@ describe("a direction in plain words", () => {
   });
 });
 
+describe("a style with a refusal in its name", () => {
+  it("is asked for, and can still be refused", () => {
+    for (const text of ["No Wave from Japan", "no-wave, japanese"]) {
+      assert.deepInclude(readDirection(text), { styles: ["No Wave"], countries: ["Japan"], avoid: [] }, text);
+    }
+    assert.deepInclude(readDirection("Japanese punk, no No Wave"), { styles: ["Punk"], avoid: ["No Wave"] });
+    assert.deepInclude(readDirection("punk but no new wave"), { styles: ["Punk"], avoid: ["New Wave"] });
+  });
+});
+
+describe("a decade", () => {
+  it("is read in each of its spellings", () => {
+    for (const text of [
+      "late 70s",
+      "late '70s",
+      "late ’70s",
+      "late 70’s",
+      "late-1970s",
+      "the late seventies",
+    ]) {
+      assert.deepStrictEqual(readDirection(text).years, { from: 1976, to: 1979 }, text);
+    }
+    for (const mark of ["'", "’", "‘", "ʼ", "´", "`"])
+      for (const text of [`late ${mark}70s`, `late 70${mark}s`, `late 1970${mark}s`])
+        assert.deepStrictEqual(readDirection(text).years, { from: 1976, to: 1979 }, text);
+  });
+});
+
 describe("ranking", () => {
   it("prefers what was liked, and moves with what the listener says about a thread", () => {
     const votes = [judged("like", release(1, { styles: ["Dub"] }))];
@@ -167,6 +227,65 @@ describe("ranking", () => {
     assert.deepStrictEqual(remove, []);
   });
 
+  it("puts what answers a direction before what is only on a followed thread, however strong", () => {
+    const kite: ThreadRef = { id: "label:paper kite", kind: "label", name: "Paper Kite" };
+    const ada: ThreadRef = { id: "player:7", kind: "player", name: "Ada Example" };
+    const front = release(1, { styles: ["Folk"] });
+    const followed = release(2, {
+      styles: ["Folk"],
+      label: "Paper Kite",
+      credits: [player(7, "Ada Example")],
+    });
+    const plain = release(3, { styles: ["Folk"] });
+    const dubs = [release(4, { styles: ["Dub"] }), release(5, { styles: ["Dub"] })];
+    const waiting = [front, followed, plain, ...dubs].map((record) => sleeve(record));
+    const stances = [kite, ada].map((thread) => ({ thread, stance: "more" as const }));
+    const asked = listener({ waiting, stances, direction: direct("dub") });
+    const keys = arrangeCrate(asked, judgementOf(asked)).order;
+    assert.sameMembers(
+      keys.slice(0, 2),
+      dubs.map(({ source }) => albumKeyOf(source)),
+    );
+    assert.strictEqual(keys[2], albumKeyOf(followed.source));
+
+    // Without a direction, following is what was asked for, also against a style that is liked a lot.
+    const votes = [20, 21, 22, 23].map((id) => judged("like", release(id, { styles: ["Folk"] }), id));
+    const lone = release(6, { styles: ["Techno"], label: "Paper Kite", country: "Peru" });
+    const following = listener({
+      votes,
+      waiting: [front, plain, lone].map((record) => sleeve(record)),
+      stances: [{ thread: kite, stance: "more" }],
+    });
+    assert.strictEqual(arrangeCrate(following, judgementOf(following)).order[0], albumKeyOf(lone.source));
+  });
+
+  it("says anew why the record on screen is there when it answers a request, and again when that ends", () => {
+    const front = sleeve(release(1, { styles: ["Dub"], country: "Jamaica" }), { lane: "start" });
+    const asked = listener({ waiting: [front], direction: direct("Jamaican dub") });
+    const [asAnswer] = arrangeCrate(asked, judgementOf(asked)).notes;
+    assert(asAnswer !== undefined);
+    assert.strictEqual(asAnswer.lane, "asked");
+    assert.include(asAnswer.note, "Dub released in Jamaica, as you asked");
+
+    const cleared = listener({ waiting: [{ ...front, ...asAnswer }] });
+    const [asBefore] = arrangeCrate(cleared, judgementOf(cleared)).notes;
+    assert.strictEqual(asBefore?.lane, "start");
+    // Without a request in play, a note that is being read does not change.
+    const plain = listener({ waiting: [front] });
+    assert.deepStrictEqual(arrangeCrate(plain, judgementOf(plain)).notes, []);
+  });
+
+  it("puts what the listener set aside last, and one more by a liked artist behind a discovery", () => {
+    const votes = [judged("like", release(1, { artist: "Same", leaders: [{ artistId: 5, name: "Same" }] }))];
+    const again = release(3, { artist: "Same", leaders: [{ artistId: 5, name: "Same" }] });
+    const waiting = [sleeve(release(2)), sleeve(release(5), {}, true), sleeve(again), sleeve(release(4))];
+    const wants = listener({ votes, waiting });
+    assert.deepStrictEqual(
+      arrangeCrate(wants, judgementOf(wants)).order,
+      [release(4), again, release(5)].map(({ source }) => albumKeyOf(source)),
+    );
+  });
+
   it("takes out what the listener now refuses or owns", () => {
     const waiting = [
       release(1),
@@ -181,6 +300,364 @@ describe("ranking", () => {
     const { order, remove } = arrangeCrate(told, judgementOf(told));
     assert.deepStrictEqual(order, []);
     assert.strictEqual(remove.length, 2);
+  });
+});
+
+describe("a request that rules out what is already there", () => {
+  const both = release(1, { styles: ["Fusion", "Disco"] });
+
+  it("is not answered by a record that has what it leaves out", () => {
+    const asked = listener({ direction: direct("Japanese fusion, no disco") });
+    const judgement = judgementOf(asked);
+    assert.isFalse(judgement.fits(sleeve(both)));
+    assert.isTrue(judgement.fits(sleeve(release(2))));
+    const { note } = writeNote(both, foundBy(), asked, judgement);
+    assert.match(note, /^This was here before you asked to leave out records like it\./);
+  });
+
+  it("keeps a record that the listener set aside", () => {
+    const waiting = [sleeve(release(2)), sleeve(both, {}, true), sleeve(release(3, { styles: ["Disco"] }))];
+    const asked = listener({ waiting, direction: direct("Japanese fusion, no disco") });
+    const { order, remove } = arrangeCrate(asked, judgementOf(asked));
+    assert.deepStrictEqual(order, [albumKeyOf(both.source)]);
+    assert.strictEqual(remove.length, 1);
+  });
+
+  it("says something else again once the request is gone, also on the record being read", () => {
+    const asked = listener({ direction: direct("Japanese fusion, no disco") });
+    const ruledOut = writeNote(both, foundBy(), asked, judgementOf(asked));
+    const cleared = listener({ waiting: [{ ...sleeve(both), ...ruledOut }] });
+    const [rewritten] = arrangeCrate(cleared, judgementOf(cleared)).notes;
+    assert.isDefined(rewritten);
+    assert.notInclude(rewritten?.note ?? "", "before you asked");
+  });
+});
+
+const leads = (changes: Partial<Release>, name: string) =>
+  peopleOf(release(1, { credits: [player(7, name)], ...changes })).find(({ artistId }) => artistId === 7)
+    ?.leads;
+
+describe("whose name is on the cover", () => {
+  it("is not someone whose name is only part of another", () => {
+    assert.isFalse(leads({ artist: "Joanna", leaders: [{ artistId: 8, name: "Joanna" }] }, "Ann"));
+    assert.isFalse(leads({ artist: "Ann Example", leaders: [] }, "Ann"));
+    // Two people can have one name. The ids tell them apart.
+    assert.isFalse(leads({ artist: "Ann", leaders: [{ artistId: 8, name: "Ann" }] }, "Ann"));
+  });
+
+  it("is the leader, one of several, or someone a band is called after", () => {
+    assert.isTrue(leads({ artist: "Ann", leaders: [{ artistId: 7, name: "Ann" }] }, "Ann"));
+    assert.isTrue(leads({ artist: "Joanna & Ann", leaders: [] }, "Ann"));
+    const trio = { artistId: 8, name: "Ada Example Trio" };
+    assert.isTrue(leads({ artist: trio.name, leaders: [trio] }, "Ada Example"));
+  });
+});
+
+const answerTo = (text: string, record: Release) => {
+  const asked = listener({ waiting: [sleeve(record)], direction: direct(text) });
+  const judgement = judgementOf(asked);
+  const [front] = asked.waiting;
+  return front !== undefined && judgement.fits(front)
+    ? (arrangeCrate(asked, judgement).notes[0]?.note ?? "")
+    : undefined;
+};
+
+describe("a request for a name", () => {
+  const record = release(1, {
+    artist: "The Lantern Quartet = 灯四重奏",
+    title: "Été at Sea",
+    label: "Paper Kite",
+    credits: [player(7, "Ada Example", "Congas")],
+  });
+
+  it("is answered by a record that was already there, which says where the name is", () => {
+    assert.match(answerTo("The Lantern Quartet", record) ?? "", /This one is by The Lantern Quartet\./);
+    assert.match(answerTo("灯四重奏", record) ?? "", /This one is by/);
+    assert.match(answerTo("ete at sea", record) ?? "", /This one is called Été at Sea\./);
+    assert.match(answerTo("records on Paper Kite", record) ?? "", /This one is on Paper Kite\./);
+    assert.match(answerTo("Ada Example", record) ?? "", /Here Ada Example is credited with congas/);
+    assert.match(answerTo("Lantern Quartet Été at Sea", record) ?? "", /This is Été at Sea by The Lantern/);
+  });
+
+  it("puts more by the artist who was asked for next, instead of keeping them apart", () => {
+    const by = [1, 2, 3].map((id) => sleeve(release(id, { artist: "Can", styles: ["Krautrock"] })));
+    const other = sleeve(release(4));
+    const [front, ...more] = by;
+    assert.isDefined(front);
+    const waiting = front === undefined ? [] : [front, other, ...more];
+    const asked = listener({ waiting, direction: direct("Can") });
+    const { order } = arrangeCrate(asked, judgementOf(asked));
+    assert.deepStrictEqual(
+      order,
+      [...more, other].map(({ albumKey }) => albumKey),
+    );
+  });
+
+  it("takes a year or a place for what it is, whatever a title says", () => {
+    const real = sleeve(release(2, { year: 1978, country: "Japan" }));
+    const live = sleeve(release(3, { title: "Live in 1978", artist: "Japan", year: 2022, country: "UK" }));
+    for (const text of ["records from 1978", "records from Japan"]) {
+      const judgement = judgementOf(listener({ direction: direct(text) }));
+      assert.isTrue(judgement.fits(real));
+      assert.isFalse(judgement.fits(live));
+    }
+  });
+
+  it("finds a title that is a number, but not a year", () => {
+    assert.match(answerTo("21", release(1, { title: "21" })) ?? "", /This one is called 21\./);
+    for (const title of [
+      "The 70s",
+      "Late ’70s",
+      "late '70s",
+      "The ‘70s",
+      "Mid to Late 70s",
+      "Late Seventies",
+      "The Early Seventies",
+      "Late 70's",
+      "1975",
+    ]) {
+      assert.isUndefined(answerTo(title, release(1, { title, year: 1999 })), title);
+    }
+  });
+
+  it("finds a title with a style in it, before what is only in that style", () => {
+    const theme = release(1, { title: "Copper Kettle Theme", styles: ["Jazz-Funk"] });
+    assert.match(answerTo("Copper Kettle Theme", theme) ?? "", /This one is called Copper Kettle Theme\./);
+    const ferry = sleeve(release(2, { title: "Night Ferry Dub", styles: ["Dub"] }));
+    const dub = sleeve(release(3, { title: "Other", styles: ["Dub"] }));
+    const asked = listener({
+      waiting: [sleeve(release(4)), dub, ferry],
+      direction: direct("Night Ferry Dub"),
+    });
+    assert.strictEqual(arrangeCrate(asked, judgementOf(asked)).order[0], ferry.albumKey);
+    assert.isTrue(planDig(asked, judgementOf(asked)).some(({ isName }) => isName === true));
+    // A plain style stays a style, whatever a title says.
+    assert.match(answerTo("dub", ferry.release) ?? "", /^Dub, as you asked\./);
+  });
+
+  it("is not answered by a part of the name, or by words that name nothing", () => {
+    assert.isUndefined(answerTo("Lantern Orchestra", record));
+    assert.isUndefined(answerTo("🎷", record));
+    assert.strictEqual(readDirection("🎷").search, "");
+  });
+});
+
+const joanna = (id: number, artistId: number, labelId: number) =>
+  release(id, {
+    artist: "Joanna",
+    leaders: [{ artistId, name: "Joanna" }],
+    label: "Sunshine",
+    labelId,
+    styles: [`Style ${id}`],
+  });
+
+const oldStance = (kind: "artist" | "label", name: string) => ({
+  thread: { id: `${kind}:${name.toLowerCase()}`, kind, name },
+  stance: "more" as const,
+});
+
+describe("two of one name", () => {
+  const mine = joanna(1, 1, 10);
+  const [followed, label] = threadsOf(mine).filter(({ kind }) => kind === "artist" || kind === "label");
+
+  it("are told apart by id, and matched by name where there is none", () => {
+    for (const thread of [followed, label]) {
+      assert.isDefined(thread);
+      if (thread === undefined) continue;
+      assert.isTrue(isOn(joanna(2, 1, 10), thread));
+      assert.isFalse(isOn(joanna(2, 2, 20), thread));
+      const { labelId: _, ...searched } = joanna(2, 2, 20);
+      assert.isTrue(isOn({ ...searched, leaders: [] }, thread));
+    }
+    const told = listener({ votes: [judged("like", mine)] });
+    assert.notInclude(writeNote(joanna(2, 2, 20), foundBy(), told, judgementOf(told)).note, "same label");
+  });
+
+  it("take over what an older version kept under the name, unless both are liked", () => {
+    const stances = [oldStance("artist", "Joanna"), oldStance("label", "none")];
+    const one = settleStances(stances, [judged("like", mine)]);
+    assert.deepStrictEqual(
+      one.map(({ thread }) => thread),
+      followed === undefined ? [] : [followed],
+    );
+    const both = [judged("like", mine), judged("like", joanna(2, 2, 20), 2)];
+    assert.strictEqual(settleStances(stances, both)[0]?.thread.id, "artist:joanna");
+  });
+
+  it("leave a choice alone when the other one is passed", () => {
+    const stances = [oldStance("artist", "Joanna")];
+    const other = judged("pass", joanna(2, 2, 20), 2);
+    assert.strictEqual(settleStances(stances, [other])[0]?.thread.id, "artist:joanna");
+    assert.deepStrictEqual(settleStances(stances, [other, judged("like", mine)])[0]?.thread, followed);
+  });
+
+  it("offer the choice that was made on a record that only has the name", () => {
+    assert(label !== undefined && followed !== undefined);
+    const stances = [label, followed].map((thread) => ({ thread, stance: "more" as const }));
+    const told = listener({ stances });
+    const { labelId: _, ...older } = joanna(3, 1, 10);
+    const trails = trailsOf({ ...older, leaders: [] }, told, judgementOf(told));
+    for (const thread of [label, followed]) {
+      assert.deepInclude(trails.find((trail) => trail.thread.kind === thread.kind) ?? {}, {
+        thread,
+        stance: "more",
+      });
+    }
+  });
+
+  it("do not hide each other from a search, which has no ids", () => {
+    const other = threadsOf(joanna(2, 2, 20)).find(({ kind }) => kind === "artist");
+    assert(followed !== undefined && other !== undefined);
+    const paused = { thread: other, stance: "pause" as const };
+    const { labelId: _, ...rest } = joanna(3, 1, 10);
+    const searched = { ...rest, leaders: [] };
+    assert.isTrue(judgementOf(listener({ stances: [paused] })).isUnwanted(searched));
+    const judgement = judgementOf(listener({ stances: [paused, { thread: followed, stance: "more" }] }));
+    assert.isFalse(judgement.isUnwanted(searched));
+    assert.isTrue(judgement.isUnwanted(joanna(4, 2, 20)));
+    assert.isFalse(judgement.isUnwanted(joanna(5, 1, 10)));
+  });
+
+  it("count what is owned for the one that is liked", () => {
+    const owned = [{ releaseId: 9, artist: "Joanna", title: "Owned", label: null }];
+    const threads = threadsFor(listener({ owned, votes: [judged("like", mine)] }));
+    assert.deepInclude(
+      threads.find(({ thread }) => thread.kind === "artist"),
+      { liked: 1, owned: 1 },
+    );
+  });
+});
+
+describe("what an older version stored", () => {
+  it("is put right in the note of a like too, from what was liked before it", () => {
+    const seed = release(1, { title: "Seed", label: "none", styles: ["Dub"] });
+    const liked = release(2, { label: "none", styles: ["Dub"] });
+    const votes = [judged("like", release(3), 3), judged("like", liked, 2), judged("like", seed, 1)];
+    const old = {
+      ...sleeve(liked, { query: "label: none, Dub" }),
+      note: "none put out Seed.",
+      voteId: VoteId.make(2),
+    };
+    // What it was found for is told as it was, whether or not that is still asked for.
+    const asked = { ...sleeve(liked, { lane: "asked", direction: "dub" }), voteId: VoteId.make(1) };
+    assert.match(correctNotes([asked], listener({ votes }))[0]?.note ?? "", /^You asked for “dub”\./);
+    // The version before this one wrote that only in the evidence.
+    const evidence = ["Your direction: dub", "Matches: Dub"];
+    const before = { ...sleeve(liked, { lane: "asked" }), evidence, voteId: VoteId.make(1) };
+    assert.match(correctNotes([before], listener({ votes }))[0]?.note ?? "", /^You asked for “dub”\./);
+    const followed = { ...before, evidence: ["You follow: Dub"] };
+    assert.match(correctNotes([followed], listener({ votes }))[0]?.note ?? "", /^You follow Dub\./);
+    const joint = { ...liked, artist: "Ada, Bea" };
+    const byOne = { ...before, release: joint, evidence: ["You follow: Ada"] };
+    const [ofAda] = correctNotes([byOne], listener({ votes }));
+    assert.match(ofAda?.note ?? "", /^You follow Ada\./);
+    assert.deepInclude(ofAda?.found.thread, { kind: "artist", name: "Ada" });
+    const [note] = correctNotes([old], listener({ votes }));
+    assert.match(note?.note ?? "", /^You liked Seed\. This one shares Dub/);
+    assert.notMatch([note?.note, ...(note?.evidence ?? [])].join(" "), /none/);
+  });
+
+  it("does not bring back the catalog's word for no label", () => {
+    const thread = { id: "label:none", kind: "label", name: "none" } as const;
+    for (const query of ["label: none", "label: none, Fusion"]) {
+      const waiting = [sleeve(release(1), { lane: "asked", query, thread })];
+      const told = listener({ waiting });
+      const [note] = arrangeCrate(told, judgementOf(told), "unread").notes;
+      assert.isDefined(note);
+      assert.notMatch([note?.note, ...(note?.evidence ?? [])].join(" "), /(?::|for) none/);
+    }
+  });
+
+  it("does not keep a handwritten note that was replaced since", () => {
+    const [pick] = fixturePicks;
+    assert(pick !== undefined);
+    const own = { note: "The oldest record here.", evidence: [] };
+    const waiting = [{ ...pick.sleeve, ...own, origin: { ...pick.origin, own }, isAside: false }];
+    const told = listener({ waiting });
+    const [note] = arrangeCrate(told, judgementOf(told), "unread").notes;
+    assert.strictEqual(note?.note, pick.sleeve.note);
+  });
+});
+
+describe("a role", () => {
+  it("is playing only by what stands outside the brackets", () => {
+    const plays = (role: string) => isPlayer(player(7, "Ada Example", role));
+    for (const role of ["Engineer [Drums, Bass]", "Vocal Arranger", "Horns Arranged By"]) {
+      assert.isFalse(plays(role), role);
+    }
+    const role = "Engineer [Drums], Synthesizer [Moog, ARP], Producer";
+    assert.isTrue(plays(role));
+    assert.strictEqual(instrumentOf(player(7, "Ada Example", role)), "synthesizer");
+  });
+});
+
+describe("where a record was released", () => {
+  it("is not said to be where it was pressed", () => {
+    const told = listener();
+    const { note } = writeNote(release(1, { country: "Worldwide" }), foundBy(), told, judgementOf(told));
+    assert.match(note, /1978 worldwide release/);
+    assert.notMatch(note, /press/);
+  });
+});
+
+describe("credits for nobody in particular", () => {
+  it("connect nothing", () => {
+    const nobody = { credits: [player(355, "Unknown Artist")] };
+    const told = listener({ votes: [judged("like", release(1, { ...nobody, title: "Seed" }))] });
+    const next = release(2, { ...nobody, styles: ["Folk"] });
+    assert.isEmpty(peopleOf(next).filter(({ artistId }) => artistId === 355));
+    assert.notMatch(writeNote(next, foundBy(), told, judgementOf(told)).note, /Seed|Unknown/);
+  });
+});
+
+describe("a direction next to a thread that is followed", () => {
+  it("is not answered by the thread alone", () => {
+    const kite = release(1, { label: "Kite" });
+    const thread = threadsOf(kite).find(({ kind }) => kind === "label");
+    assert(thread !== undefined);
+    const stances = [{ thread, stance: "more" as const }];
+    const directed = judgementOf(listener({ stances, direction: direct("dub") }));
+    assert.isFalse(directed.answers(sleeve(kite)));
+    assert.isTrue(directed.answers(sleeve(release(2, { styles: ["Dub"] }))));
+    // It is still wanted, and leaving something out does not change what is looked for.
+    assert.isTrue(directed.fits(sleeve(kite)));
+    assert.isTrue(judgementOf(listener({ stances })).answers(sleeve(kite)));
+    assert.isTrue(judgementOf(listener({ stances, direction: direct("no dub") })).answers(sleeve(kite)));
+  });
+});
+
+describe("two who lead a record together", () => {
+  const ada = { artistId: 1, name: "Ada" };
+  const solo = release(1, { artist: "Ada", leaders: [ada] });
+  const both = release(2, { artist: "Ada, Bea", leaders: [ada, { artistId: 2, name: "Bea" }] });
+
+  it("are not both said to be on a record by one of them", () => {
+    const told = listener({ votes: [judged("like", solo)] });
+    const { evidence, note } = writeNote(both, foundBy(), told, judgementOf(told));
+    assert.match(note, /another one by Ada, here with Bea/);
+    assert.include(evidence, "Same artist: Ada");
+    const trail = trailsOf(both, told, judgementOf(told)).find(({ thread }) => thread.kind === "artist");
+    assert.deepStrictEqual(trail?.liked, []);
+  });
+});
+
+const credited = (role: string) => release(2, { credits: [player(7, "Ada Example", role)] });
+
+describe("a find that connects to nothing", () => {
+  it("is not taken when the musician only engineered it", () => {
+    const credit = { artistId: 7, name: "Ada Example" };
+    const byPlayer: SearchPath = { ...path, query: { ...path.query, credit } };
+    assert.isFalse(isAsSearched(credited("Engineer"), byPlayer));
+    assert.isTrue(isAsSearched(credited("Congas"), byPlayer));
+  });
+
+  it("says which like the search began at, not that it is from the opening crate", () => {
+    const seed = release(1, { title: "Seed", styles: ["Folk"] });
+    const told = listener({ votes: [judged("like", seed)] });
+    const found = foundBy({ seeds: [albumKeyOf(seed.source)] });
+    const note = writeNote(release(2), found, told, judgementOf(told));
+    assert.match(note.note, /^A search that began at Seed, which you liked, led here/);
+    assert.strictEqual(note.lane, "close");
   });
 });
 
@@ -206,6 +683,26 @@ describe("choosing what to look at", () => {
       chosen.map((candidate) => candidate.release.title),
       ["Album 2", "Album 4"],
     );
+  });
+
+  it("follows a musician away from the leader, however a search spells that leader", () => {
+    const votes = [judged("like", release(1, { artist: "Masayoshi Takanaka" }))];
+    const line = [
+      release(2, { artist: "Masayoshi Takanaka = 高中正義" }),
+      release(3, { artist: "Takanaka = 高中正義" }),
+      release(4, { artist: "高中正義" }),
+      release(5, { artist: "Hiroshi Sato" }),
+    ];
+    const credit = { artistId: 7, name: "Ada Example" };
+    const byPlayer: SearchPath = { ...path, query: { ...path.query, credit } };
+    const told = listener({ votes });
+    const choose = (by: SearchPath) =>
+      chooseCandidates([{ path: by, releases: line }], told, judgementOf(told), 9).map(
+        (chosen) => chosen.release.source.releaseId,
+      );
+    assert.deepStrictEqual(choose(byPlayer), [ReleaseId.make(5)]);
+    // Other paths may bring one more by the leader, and not three.
+    assert.strictEqual(choose(path).length, 2);
   });
 
   it("takes only vinyl, and only what a followed thread is about", () => {
@@ -242,15 +739,20 @@ describe("choosing what to look at", () => {
   });
 });
 
+const noteFor = (liked: Release, next: Release) => {
+  const votes = listener({ votes: [judged("like", liked)] });
+  return writeNote(next, foundBy(), votes, judgementOf(votes)).note;
+};
+
 describe("notes", () => {
   it("names a shared player with the credit that proves it, and what it relies on", () => {
     const liked = release(1, { title: "Seed", credits: [player(7, "Ada Example")] });
     const next = release(2, { credits: [player(7, "Ada Example", "Percussion")], styles: ["Folk"] });
     const votes = listener({ votes: [judged("like", liked)] });
-    const note = writeNote(next, path, votes, judgementOf(votes));
+    const note = writeNote(next, foundBy(), votes, judgementOf(votes));
     assert.include(note.note, "Ada Example");
     assert.include(note.note, "Seed");
-    assert.isTrue(note.evidence.some((fact) => fact.includes("here for Percussion")));
+    assert.isTrue(note.evidence.some((fact) => fact.includes("Here, Ada Example: Percussion")));
     assert.deepStrictEqual(note.seeds, [albumKeyOf(liked.source)]);
   });
 
@@ -258,7 +760,7 @@ describe("notes", () => {
     const engineer = player(7, "Ada Example", "Recorded By");
     const votes = listener({ votes: [judged("like", release(1, { credits: [engineer], title: "Seed" }))] });
     const other = release(2, { credits: [engineer], styles: ["Folk"], country: "France" });
-    const note = writeNote(other, path, votes, judgementOf(votes));
+    const note = writeNote(other, foundBy(), votes, judgementOf(votes));
     assert.notInclude(note.note, "Ada Example");
     assert.notInclude(note.note, "Seed");
     assert.deepStrictEqual(note.seeds, []);
@@ -266,15 +768,80 @@ describe("notes", () => {
 
   it("says when a find does not match the direction outright", () => {
     const asked = listener({ direction: direct("Italian soundtracks") });
-    const searched: SearchPath = { ...path, lane: "asked" };
+    const searched = foundBy({ lane: "asked", direction: "Italian soundtracks" });
     const judgement = judgementOf(asked);
     const italian = release(1, {
       country: "Italy",
       styles: ["Funk", "Jazz-Funk", "Jazz-Rock", "Soundtrack"],
     });
     // The style that was asked for is named even when Discogs lists it last.
-    assert.include(writeNote(italian, searched, asked, judgement).note, "filed under Soundtrack");
-    assert.include(writeNote(release(2), searched, asked, judgement).note, "do not say so outright");
+    assert.include(
+      writeNote(italian, searched, asked, judgement).note,
+      "Soundtrack released in Italy, as you asked. A 1978 release, also filed under Funk and Jazz-Funk.",
+    );
+    const unknown = release(2, { country: null });
+    assert.include(writeNote(unknown, searched, asked, judgement).note, "do not say so outright");
+    assert.isTrue(judgement.isFoundFor(unknown, "Italian soundtracks"));
+    // One that is known to be from elsewhere is not passed off as an answer, whatever found it.
+    const elsewhere = release(3, { country: "Brazil" });
+    const said = writeNote(elsewhere, searched, asked, judgement);
+    assert.include(said.note, "but it is from another time or place");
+    assert.notInclude(said.evidence.join(), "no longer ask");
+    assert.isFalse(judgement.isFoundFor(elsewhere, "Italian soundtracks"));
+  });
+
+  it("repeats a fresh direction once, then puts what is special first and the answer after it", () => {
+    const seed = release(1, { title: "Seed", styles: ["Dub"], credits: [player(7, "Ada Example")] });
+    const dub = release(2, { styles: ["Dub"], country: "Jamaica", credits: [player(7, "Ada Example")] });
+    const noteAfter = (votesLeft: number) => {
+      const asked = listener({
+        votes: [judged("like", seed)],
+        direction: { ...direct("Jamaican dub"), scope: "crate", votesLeft },
+      });
+      return writeNote(dub, foundBy({ lane: "start" }), asked, judgementOf(asked));
+    };
+    assert.match(
+      noteAfter(CRATE_VOTES).note,
+      /^You asked for “Jamaican dub”\. This is Dub, released in Jamaica/,
+    );
+    const later = noteAfter(CRATE_VOTES - 2);
+    assert.strictEqual(later.lane, "asked");
+    assert.match(
+      later.note,
+      /^Ada Example \(drums\) is on Seed, .* It is Dub released in Jamaica, as you asked\./,
+    );
+    assert.include(later.evidence, "Your direction: Jamaican dub");
+    // Following someone on it is one more thing the listener asked for.
+    const both = listener({
+      stances: [{ thread: { id: "player:7", kind: "player", name: "Ada Example" }, stance: "more" }],
+      direction: direct("Jamaican dub"),
+    });
+    assert.strictEqual(
+      writeNote(dub, foundBy(), both, judgementOf(both)).note,
+      "You follow Ada Example. Here Ada Example is credited with drums, on a record by Artist 2. It is Dub released in Jamaica, as you asked.",
+    );
+  });
+
+  it("follows a sideman to their own record, and a leader to someone else's", () => {
+    const ada = { artistId: 7, name: "Ada Example" };
+    const hers = release(1, { artist: "Ada Example", title: "Solo", leaders: [ada], styles: ["Folk"] });
+    const guest = release(2, { title: "Guest", credits: [player(7, "Ada Example")] });
+    assert.include(
+      noteFor(guest, hers),
+      "Ada Example (drums) is on Guest, which you liked. This one has Ada Example’s name on the cover.",
+    );
+    assert.include(
+      noteFor(hers, guest),
+      "Ada Example made Solo, which you liked. Here Ada Example is credited",
+    );
+  });
+
+  it("does not take a missing label for a connection", () => {
+    for (const label of ["Not On Label", "Not On Label (Ada Self-released)", "none"]) {
+      const votes = listener({ votes: [judged("like", release(1, { label, styles: ["Folk"] }))] });
+      const { evidence } = writeNote(release(2, { label }), foundBy(), votes, judgementOf(votes));
+      assert.isFalse(evidence.some((fact) => fact.startsWith("Same label")));
+    }
   });
 });
 
@@ -287,6 +854,34 @@ describe("threads", () => {
       threadsFor(listener({ votes: votes.slice(0, count) })).find(({ thread }) => thread.id === "player:7");
     assert.isUndefined(ada(1));
     assert.deepInclude(ada(2), { liked: 2, stance: "auto", albums: ["Album 1", "Album 2"] });
+  });
+
+  it("do not take the catalog's words for no label as a label, in a collection either", () => {
+    const owned = ["none", "None", "Not On Label"].map((label, id) => ({
+      releaseId: id,
+      artist: `Artist ${id}`,
+      title: `Title ${id}`,
+      label,
+    }));
+    assert.deepStrictEqual(threadsFor(listener({ owned })), []);
+  });
+});
+
+describe("the threads of one record", () => {
+  it("start with those that run through other likes, with their titles", () => {
+    const votes = [
+      judged("like", release(2, { title: "Newer", credits: [player(7, "Ada Example")] }), 2),
+      judged("like", release(1, { title: "Older", credits: [player(7, "Ada Example")] }), 1),
+    ];
+    const next = release(3, {
+      label: "Not On Label",
+      styles: ["Folk"],
+      credits: [player(8, "Bo Example", "Bass"), player(7, "Ada Example", "Percussion")],
+    });
+    const told = listener({ votes });
+    const [first, ...others] = trailsOf(next, told, judgementOf(told));
+    assert.deepInclude(first, { role: "percussion", liked: ["Newer", "Older"], stance: "auto" });
+    assert.isFalse(others.some(({ thread }) => thread.kind === "label"));
   });
 });
 

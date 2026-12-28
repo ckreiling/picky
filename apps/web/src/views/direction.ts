@@ -14,7 +14,9 @@ export const readingText = ({ avoid, countries, deep, search, styles, years }: R
     wanted.length > 0
       ? `Looking for ${wanted.join(" · ")}`
       : search === ""
-        ? ""
+        ? avoid.length === 0
+          ? "Nothing to look for in these words"
+          : ""
         : `Searching the catalog for “${search}”`;
   const avoiding = avoid.length === 0 ? "" : `Leaving out ${list(avoid)}`;
   return [looking, avoiding].filter((part) => part !== "").join(". ");

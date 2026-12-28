@@ -4,33 +4,178 @@ import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
-import { WatchForFailure } from "../src/ui/player.ts";
+import { readReport, WatchPlayer } from "../src/ui/player.ts";
 import { readingText } from "../src/views/direction.ts";
 import { LikesPage } from "../src/views/likes-page.ts";
-import { VideoPanel } from "../src/views/listen.ts";
+import { VideoPanel, VideoPanelEvents } from "../src/views/listen.ts";
 import { TastePage } from "../src/views/taste-page.ts";
 import { Api } from "../src/services/api.ts";
 import { FakeService, sleeveOf } from "./fixtures.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 
+const panel = (broken: ReadonlyArray<string>, ids?: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const { release } = sleeveOf(1, "First");
+    const videos = ids?.map((youtubeId) => ({ youtubeId, title: youtubeId, seconds: null }));
+    const s = yield* HtmlScene.make(VideoPanel, {
+      release: videos === undefined ? release : { ...release, videos },
+      broken,
+    });
+    s.resolve(HtmlCommand.Focus, { found: true });
+    return s;
+  });
+
 describe("VideoPanel", () => {
-  it.effect("moves past a video that does not play, and stops when none does", () =>
+  const choice = HtmlLocator.role("combobox");
+  const status = HtmlLocator.role("status");
+  const [first, second] = ["aaaaaaaaaaa", "bbbbbbbbbbb"] as const;
+
+  it.effect("moves past a dead video, says so, and stops when none is left", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(VideoPanel, { release: sleeveOf(1, "First").release });
-      s.resolve(HtmlCommand.Focus, { found: true });
-      const choice = HtmlLocator.role("combobox");
-      s.mounted(WatchForFailure, { youtubeId: "aaaaaaaaaaa" }).expect(choice).toHaveValue("1");
-      s.mounted(WatchForFailure, { youtubeId: "bbbbbbbbbbb" }).expect(choice).toHaveValue("1");
+      const s = yield* panel([]);
+      s.mounted(WatchPlayer, { youtubeId: first, state: "failed" }).expect(choice).toHaveValue("1");
+      s.emitted(VideoPanelEvents.Failed({ youtubeId: first }));
+      s.expect(status).toHaveText("Skipped a video that does not play here. Starting the player…");
+      s.mounted(WatchPlayer, { youtubeId: second, state: "playing" });
+      s.expect(status).toHaveText("Skipped a video that does not play here.");
+      s.expect(button("Try again")).toBeAbsent();
+    }),
+  );
+
+  it.effect("starts at a video that is not known to be dead", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([first]);
+      s.expect(choice).toHaveValue("1");
+      s.mounted(WatchPlayer, { youtubeId: second, state: "failed" }).expect(choice).toHaveValue("1");
+      s.emitted(VideoPanelEvents.Failed({ youtubeId: second }));
       s.expect(Locator.text("None of these play here", { exact: false })).toExist();
-      s.expect(Locator.text("Search YouTube ↗")).toExist();
+      s.click(button("Try again")).expect(status).toHaveText("Starting the player…");
+      s.emitted(VideoPanelEvents.Forgot()).expectMount(WatchPlayer({ youtubeId: second }));
+    }),
+  );
+
+  it.effect("stops at the second video that YouTube holds back, and offers the ways out", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([]);
+      // One of them may only be private, so the next gets a try.
+      s.mounted(WatchPlayer, { youtubeId: first, state: "gated" }).expect(choice).toHaveValue("1");
+      s.mounted(WatchPlayer, { youtubeId: second, state: "gated" }).expect(choice).toHaveValue("1");
+      s.expect(Locator.text("may want a sign-in", { exact: false })).toExist();
+      s.expect(Locator.text("Open on YouTube ↗")).toExist().expect(button("Try again")).toExist();
+    }),
+  );
+
+  it.effect("plays the next one when a video ends", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([]);
+      s.mounted(WatchPlayer, { youtubeId: first, state: "ended" }).expect(choice).toHaveValue("1");
+      s.mounted(WatchPlayer, { youtubeId: second, state: "ended" }).expect(choice).toHaveValue("1");
+      s.expect(status).toHaveText("That was the last one.");
     }),
   );
 });
 
+const read = (message: object) => readReport(JSON.stringify(message));
+
+describe("VideoPanel, after a video was heard", () => {
+  it.effect("does not go back to it when the next one is held back", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([]);
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "ended" });
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "gated" });
+      s.expect(HtmlLocator.role("combobox")).toHaveValue("1").expect(button("Try again")).toExist();
+    }),
+  );
+
+  it.effect("nor when the next one is dead, and does not say that none plays", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([]);
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "ended" });
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "failed" });
+      s.emitted(VideoPanelEvents.Failed({ youtubeId: "bbbbbbbbbbb" }));
+      s.expect(HtmlLocator.role("status")).toHaveText(
+        "This video does not play here. YouTube itself may still have it.",
+      );
+    }),
+  );
+
+  it.effect("nor to one that was held back, however it came around", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([], ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]);
+      const picker = HtmlLocator.role("combobox");
+      s.expectMount(WatchPlayer({ youtubeId: "aaaaaaaaaaa" })).change(picker, "1");
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "ended" }).expect(picker).toHaveValue("2");
+      s.mounted(WatchPlayer, { youtubeId: "ccccccccccc", state: "gated" }).expect(picker).toHaveValue("0");
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "ended" }).expect(picker).toHaveValue("0");
+      s.expect(HtmlLocator.role("status")).toHaveText("That was the last one.");
+    }),
+  );
+
+  it.effect("remembers both when the listener picks one by hand", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([], ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]);
+      const picker = HtmlLocator.role("combobox");
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "ended" });
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "gated" }).expect(picker).toHaveValue("2");
+      s.mounted(WatchPlayer, { youtubeId: "ccccccccccc", state: "playing" });
+      s.click(button("Try the next video")).expect(picker).toHaveValue("3");
+      s.mounted(WatchPlayer, { youtubeId: "ddddddddddd", state: "gated" }).expect(picker).toHaveValue("3");
+      s.expect(button("Try again")).toExist();
+      // Trying again forgets what was held back, and still not what was heard.
+      s.click(button("Try again")).emitted(VideoPanelEvents.Forgot());
+      s.mounted(WatchPlayer, { youtubeId: "ddddddddddd", state: "gated" }).expect(picker).toHaveValue("1");
+      s.expectMount(WatchPlayer({ youtubeId: "bbbbbbbbbbb" }));
+    }),
+  );
+
+  it.effect("nor to one that played, whatever it did after that", () =>
+    Effect.gen(function* () {
+      const picker = HtmlLocator.role("combobox");
+      const buffered = yield* panel([]);
+      buffered.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "playing" });
+      buffered.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "starting" });
+      buffered.click(button("Try the next video")).expect(picker).toHaveValue("1");
+      buffered.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "failed" });
+      buffered.emitted(VideoPanelEvents.Failed({ youtubeId: "bbbbbbbbbbb" }));
+      buffered.expect(picker).toHaveValue("1").expect(button("Try again")).toExist();
+    }),
+  );
+
+  it.effect("tries the rest when a dead one came between two that were held back", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([], ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]);
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "gated" });
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "failed" });
+      s.emitted(VideoPanelEvents.Failed({ youtubeId: "bbbbbbbbbbb" }));
+      s.mounted(WatchPlayer, { youtubeId: "ccccccccccc", state: "gated" });
+      s.expect(HtmlLocator.role("combobox")).toHaveValue("3");
+      s.expectMount(WatchPlayer({ youtubeId: "ddddddddddd" }));
+    }),
+  );
+});
+
+describe("readReport", () => {
+  it("understands what YouTube's player says, and nothing else", () => {
+    assert.deepStrictEqual(read({ event: "onError", info: 150 }), { state: undefined, refusal: "failed" });
+    assert.deepStrictEqual(read({ event: "infoDelivery", info: { playerState: 1 } }), {
+      state: "playing",
+      refusal: undefined,
+    });
+    assert.deepStrictEqual(
+      read({ event: "infoDelivery", info: { playerState: -1, videoData: { errorCode: "auth" } } }),
+      { state: "waiting", refusal: "gated" },
+    );
+    assert.deepStrictEqual(read({ event: "onStateChange", info: 0 }), { state: "ended", refusal: undefined });
+    assert.isUndefined(readReport("hello"));
+    assert.isUndefined(readReport({ event: "onError" }));
+  });
+});
+
 describe("readingText", () => {
   it("shows the words themselves when it recognised nothing in them", () => {
-    const nothing = { styles: [], countries: [], years: null, avoid: [], deep: false };
+    const nothing = { search: "", styles: [], countries: [], years: null, avoid: [], deep: false };
+    assert.strictEqual(readingText(nothing), "Nothing to look for in these words");
     assert.strictEqual(readingText({ ...nothing, search: "moss" }), "Searching the catalog for “moss”");
   });
 });

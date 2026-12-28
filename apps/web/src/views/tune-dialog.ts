@@ -20,16 +20,18 @@ const TuneMessage = UiSchema.TaggedEnum({
   TypedText: { text: Schema.String },
   ChoseScope: { scope: DirectionScope },
   ChosePreset: { text: Schema.String },
+  RequestedEdit: { direction: Direction },
   Submitted: {},
   Cleared: {},
   Closed: {},
-  Steered: { direction: Schema.NullOr(Direction) },
+  Steered: { direction: Schema.NullOr(Direction), before: Schema.NullOr(Direction) },
   Failed: { reason: Schema.String },
 });
 
 export const TuneEvents = UiSchema.TaggedEnum({
   Closed: {},
-  Steered: { notice: Schema.String },
+  /** `before` is the direction it replaced, so that the change can be undone. */
+  Steered: { notice: Schema.String, before: Schema.NullOr(Direction) },
 });
 
 const fresh = { text: "", scope: "crate", problem: null } as const;
@@ -49,29 +51,30 @@ export const TuneDialog = Html.component({
   .make({
     init: () => fresh,
     update: ($, message) => {
-      const steer = (text: string | null) =>
-        $.evolve({ problem: null }).run(
+      const steer = (text: string | null) => {
+        const before = $.props.direction;
+        return $.evolve({ problem: null }).run(
           SteerDig.make({ text, scope: $.model.scope }).pipe(
             Command.match({
-              onSuccess: ({ direction }) => TuneMessage.Steered({ direction }),
+              onSuccess: ({ direction }) => TuneMessage.Steered({ direction, before }),
               onFailure: (error) => TuneMessage.Failed({ reason: failureText(error) }),
             }),
           ),
         );
+      };
       return TuneMessage.match(message, {
         TypedText: ({ text }) => $.evolve({ text }),
         ChoseScope: ({ scope }) => $.evolve({ scope }),
         ChosePreset: ({ text }) => steer(text),
+        RequestedEdit: ({ direction: { scope, text } }) => $.evolve({ text, scope }),
         Submitted: () => ($.model.text.trim() === "" ? $.model : steer($.model.text.trim())),
         Cleared: () => steer(null),
         Closed: () => $.set(fresh).emit(TuneEvents.Closed()),
-        Steered: ({ direction }) =>
+        Steered: ({ before, direction }) =>
           $.set(fresh).emit(
             TuneEvents.Steered({
-              notice:
-                direction === null
-                  ? "Back to a little of everything."
-                  : "Digging that way. It starts with the next record.",
+              notice: direction === null ? "Back to a little of everything." : "Turned that way.",
+              before,
             }),
           ),
         Failed: ({ reason }) => $.evolve({ problem: reason }),
@@ -102,12 +105,21 @@ export const TuneDialog = Html.component({
               .children(
                 h.strong(`“${direction.text}”`),
                 h.span(`${readingText(direction.reading)}. ${lastingText(direction)}.`),
-                h.button
-                  .attr("type", "button")
-                  .class("link")
-                  .disabled(busy)
-                  .on("click", TuneMessage.Cleared())
-                  .children("Clear it"),
+                h.div
+                  .class("tune-ways")
+                  .children(
+                    h.button
+                      .attr("type", "button")
+                      .class("link")
+                      .on("click", TuneMessage.RequestedEdit({ direction }))
+                      .children("Edit it"),
+                    h.button
+                      .attr("type", "button")
+                      .class("link")
+                      .disabled(busy)
+                      .on("click", TuneMessage.Cleared())
+                      .children("Clear it"),
+                  ),
               ),
           h.form
             .key("form")

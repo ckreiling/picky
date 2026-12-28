@@ -1,4 +1,12 @@
-import type { Crate, DigReport, Direction, Release, Taste } from "@picky/contracts";
+import {
+  catalogNumberOf,
+  type Crate,
+  type DigReport,
+  type Direction,
+  labelOf,
+  type Release,
+  type Taste,
+} from "@picky/contracts";
 import { Console, Effect, Schema } from "effect";
 
 /** Prints a value as its contract writes it, for scripts. */
@@ -20,7 +28,7 @@ const known = (parts: ReadonlyArray<string | number | null>) =>
 export const describeRelease = (release: Release) =>
   [
     `${release.artist} — ${release.title}`,
-    `  ${known([release.year, release.country, release.label, release.catalogNumber])}`,
+    `  ${known([release.year, release.country, labelOf(release), catalogNumberOf(release)])}`,
     `  ${known([release.pressing, release.styles.join(", "), releaseIdText(release)])}`,
   ].join("\n");
 
@@ -37,10 +45,19 @@ export const describeCrate = ({ dig, mode, remaining, sleeve, total }: Crate) =>
   return `${modeNote(mode)}${describeRelease(sleeve.release)}\n  ${sleeve.note}\n${remaining} of ${total} left`;
 };
 
+/** What the search by meaning did for a dig, when one is set up. */
+const describeMeaning = ({ meaning }: DigReport) => {
+  if (meaning === null) return "";
+  if (meaning.problem !== null) return `\nDiscogs stood in for the search by meaning. ${meaning.problem}`;
+  return meaning.looked === 0
+    ? "\nThe search by meaning brought nothing to this dig."
+    : `\nBy meaning, in Pinecone: ${meaning.looked} of them, ${meaning.added} added.`;
+};
+
 export const describeDig = (report: DigReport | null, remaining: number) => {
   if (report === null) return `The crate has ${remaining} records waiting, so there was no need to dig.`;
   const problem = report.problem === null ? "" : `\n${report.problem}`;
-  return `Looked at ${report.looked} releases and added ${report.added}. ${remaining} waiting.${problem}`;
+  return `Looked at ${report.looked} releases and added ${report.added}. ${remaining} waiting.${describeMeaning(report)}${problem}`;
 };
 
 export const describeDirection = (direction: Direction | null) => {

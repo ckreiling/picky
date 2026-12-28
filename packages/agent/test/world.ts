@@ -9,7 +9,6 @@ export const layerWorld = (mode: Mode, sleeve: Sleeve | null) =>
       schemaVersion: 1,
       current: Effect.succeed({
         sleeve,
-        nextCoverUrl: null,
         remaining: sleeve === null ? 0 : 6,
         total: sleeve === null ? 0 : 6,
       }),
@@ -17,7 +16,10 @@ export const layerWorld = (mode: Mode, sleeve: Sleeve | null) =>
       likes: Effect.die("not expected"),
       stock: () => Effect.die("not expected"),
       arrange: () => Effect.die("not expected"),
+      dated: Effect.die("not expected"),
+      correct: () => Effect.die("not expected"),
       castVote: () => Effect.die("not expected"),
+      setAside: () => Effect.die("not expected"),
       undoVote: () => Effect.die("not expected"),
     }),
     Layer.succeed(ListenerStore, {

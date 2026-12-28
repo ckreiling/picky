@@ -15,6 +15,7 @@ const RpcHandlers = PickyRpcs.toLayer({
   lookUpRelease: Capabilities.lookUpRelease.run,
   castVote: Capabilities.castVote.run,
   undoVote: Capabilities.undoVote.run,
+  setAside: Capabilities.setAside.run,
   voteHistory: Capabilities.voteHistory.run,
   listLikes: Capabilities.listLikes.run,
   readTaste: Capabilities.readTaste.run,

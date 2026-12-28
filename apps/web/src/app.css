@@ -1,6 +1,8 @@
 @import "@fontsource-variable/dm-sans/wght.css";
 @import "@fontsource/archivo-black/latin.css";
 @import "@fontsource/archivo-black/latin-ext.css";
+@import "@fontsource/courier-prime/latin-700.css";
+@import "@fontsource/courier-prime/latin-ext-700.css";
 
 :root {
   color-scheme: light;
@@ -11,9 +13,20 @@
   --rust: #9e3a1c;
   --dim: #625f54;
   --line: #d9d5c7;
-  --bold: "Archivo Black", "Arial Black", "Arial", sans-serif;
-  --sans: "DM Sans Variable", "Helvetica Neue", "Arial", sans-serif;
-  --mono: "Courier New", "Courier", ui-monospace, monospace;
+
+  /* Every other script a name can be in. They are in the bundle: see fonts.css. */
+  --scripts:
+    "Noto Sans Variable", "Noto Sans JP Variable", "Noto Sans KR Variable", "Noto Sans SC Variable",
+    "Noto Sans Arabic Variable", "Noto Sans Hebrew Variable", "Noto Sans Thai Variable",
+    "Noto Sans Georgian Variable", "Noto Sans Armenian Variable", "Noto Sans Ethiopic Variable",
+    "Noto Sans Devanagari Variable", "Noto Sans Bengali Variable", "Noto Sans Tamil Variable",
+    "Noto Sans Gurmukhi Variable", "Noto Sans Gujarati Variable", "Noto Sans Oriya Variable",
+    "Noto Sans Telugu Variable", "Noto Sans Kannada Variable", "Noto Sans Malayalam Variable",
+    "Noto Sans Sinhala Variable", "Noto Sans Khmer Variable", "Noto Sans Lao Variable",
+    "Noto Sans Myanmar Variable", "Noto Sans Thaana Variable", sans-serif;
+  --bold: "Archivo Black", var(--scripts);
+  --sans: "DM Sans Variable", var(--scripts);
+  --mono: "Courier Prime", var(--scripts);
   -webkit-text-size-adjust: 100%;
 }
 
@@ -28,6 +41,8 @@ body {
   font: 16px/1.5 var(--sans);
   color: var(--ink);
   background: var(--paper);
+  /* Names come in every length, and some without a space to break at. */
+  overflow-wrap: break-word;
   overflow-x: clip;
 }
 
@@ -41,11 +56,19 @@ fieldset {
   margin: 0;
 }
 
+/* Archivo Black has one weight. The number is for the other scripts, which must not look thin next to it. */
+h1,
+h2,
+h3,
+.cover-title {
+  font-weight: 900;
+  font-synthesis: none;
+}
+
 h1,
 h2,
 h3 {
   font-family: var(--bold);
-  font-weight: 400;
   line-height: 1.04;
   letter-spacing: -0.05em;
 }
@@ -319,29 +342,88 @@ main {
   background: var(--orange);
 }
 
-.direction {
+.news {
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-  margin-top: 14px;
+  gap: 2px 16px;
+  align-items: baseline;
+  min-height: 24px;
+  margin-top: 8px;
   font-size: 14px;
-  color: var(--dim);
 }
 
-.direction strong {
-  color: var(--ink);
+.news .mono {
+  flex: none;
+}
+
+.news .notice {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.steering {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.4;
+  background: #ffe9dd;
+  border-radius: 12px;
+}
+
+.direction,
+.answer {
+  display: flex;
+  gap: 6px 16px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.direction p,
+.answer p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.direction .link {
+  flex: none;
+}
+
+.answer {
+  align-items: center;
+}
+
+.answer .outlined {
+  flex: none;
+  padding: 7px 14px;
+  font-size: 13px;
+}
+
+.following {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.following .icon {
+  width: 13px;
+  height: 13px;
 }
 
 .stage {
   display: grid;
   grid-template-columns: 54% 41%;
   gap: 5%;
-  align-items: center;
-  margin: clamp(28px, 5.5vh, 64px) 0 clamp(22px, 4vh, 44px);
+  align-items: start;
+  margin: clamp(22px, 4.4vh, 52px) 0 clamp(22px, 4vh, 44px);
 }
 
+/* The sleeve stays in view while the listener reads on about it. */
 .artboard {
-  position: relative;
+  position: sticky;
+  top: 18px;
   padding: 2% 0 2% 2%;
   user-select: none;
   isolation: isolate;
@@ -548,8 +630,19 @@ main {
 }
 
 .cover-title {
-  font: clamp(17px, 10cqi, 46px) / 0.97 var(--bold);
+  font-family: var(--bold);
+  font-size: clamp(17px, 10cqi, 46px);
+  line-height: 1.02;
   letter-spacing: -0.04em;
+}
+
+.cover-title.long,
+.cover-title.longer {
+  font-size: clamp(15px, 8cqi, 36px);
+}
+
+.cover-title.longest {
+  font-size: clamp(12px, 5.6cqi, 25px);
 }
 
 .cover-0 {
@@ -631,12 +724,63 @@ main {
   overflow-wrap: anywhere;
 }
 
+.details h2.long {
+  font-size: clamp(32px, 3.9vw, 52px);
+}
+
+.details h2.longer {
+  font-size: clamp(27px, 3vw, 40px);
+}
+
+.details h2.longest {
+  font-size: clamp(22px, 2.3vw, 31px);
+  line-height: 1.08;
+}
+
+/* A name in one more language or script goes under the first, on the same side whatever way it reads. */
+.spelling {
+  display: block;
+  text-align: left;
+}
+
+/* Joined letters must not be pulled apart or pushed together. */
+.spelling:dir(rtl),
+.cover-title:dir(rtl) {
+  letter-spacing: 0;
+}
+
+.details .other,
+.dialog-body h2 .other {
+  margin-top: 0.3em;
+  font: 700 clamp(17px, 1.8vw, 24px) / 1.25 var(--sans);
+  letter-spacing: 0;
+}
+
+.details .artist .other,
+.dialog-body .artist .other,
+.grid .other {
+  margin-top: 2px;
+  font: 500 0.8em/1.3 var(--sans);
+  letter-spacing: 0;
+}
+
+.details .other.longest {
+  font-size: 16px;
+}
+
 .artist {
   margin-top: 10px;
   font-size: clamp(20px, 2vw, 27px);
   font-weight: 560;
   line-height: 1.2;
   letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+
+.artist.longer,
+.artist.longest {
+  font-size: 18px;
+  letter-spacing: -0.02em;
 }
 
 .chips {
@@ -646,13 +790,14 @@ main {
 }
 
 .details > .chips {
-  margin: 14px 0 21px;
+  margin: 14px 0 12px;
 }
 
 .chip {
   display: inline-flex;
   gap: 7px;
   align-items: center;
+  max-width: 100%;
   min-height: 30px;
   padding: 3px 9px;
   font-size: 13px;
@@ -661,6 +806,16 @@ main {
   background: #f1ede0;
   border: 1px solid #cdc8b9;
   border-radius: 6px;
+}
+
+.chip > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chip > .icon,
+.chip > .chip-mark {
+  flex: none;
 }
 
 .chip-mark {
@@ -709,6 +864,7 @@ main {
 
 .evidence-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   padding: 4px 0 6px;
 }
@@ -728,9 +884,65 @@ main {
   content: "— ";
 }
 
+/* Ways on: the people and the label behind a record */
+
+.holes {
+  margin-top: 16px;
+}
+
+.holes h3 {
+  margin-bottom: 6px;
+}
+
+.holes ul {
+  border-bottom: 1px solid var(--line);
+}
+
+.hole {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 0;
+  line-height: 1.3;
+  text-align: left;
+  border-top: 1px solid var(--line);
+}
+
+.hole-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hole strong {
+  display: block;
+  font-size: 15px;
+}
+
+.hole-why {
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.hole .chip-mark {
+  flex: none;
+  padding: 4px 11px;
+  font-size: 13px;
+  border: 1px solid currentcolor;
+  border-radius: 20px;
+}
+
+.hole[aria-pressed="true"] .chip-mark {
+  color: var(--paper);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
 .listen {
   gap: 22px;
-  margin: 18px 0;
+  margin: 12px 0;
   font-size: 14px;
   font-weight: 700;
 }
@@ -747,8 +959,34 @@ main {
   color: var(--dim);
 }
 
+.listen-count {
+  padding: 0 7px;
+  font-size: 12px;
+  background: #ebe7d9;
+  border-radius: 20px;
+}
+
+/* The verdict is always at hand. */
 .actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   gap: 12px;
+  padding: 12px 0;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+
+/* What scrolls under the buttons fades out, so no line of text touches them. */
+.actions::before {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 1px);
+  left: 0;
+  height: 22px;
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(to top, var(--paper), transparent);
 }
 
 .verdict {
@@ -791,6 +1029,10 @@ main {
     border-color: var(--ink);
   }
 
+  .hole:hover strong {
+    text-decoration: underline;
+  }
+
   .listen > :hover,
   .video-bar > :hover {
     text-decoration: underline;
@@ -811,13 +1053,10 @@ main {
   letter-spacing: 0;
 }
 
-.notice {
-  min-height: 22px;
-}
-
-.notice span {
+/* On the pages without a line for news it floats at the bottom, clear of the header. */
+.floating .notice span {
   position: fixed;
-  top: 100px;
+  bottom: max(24px, env(safe-area-inset-bottom));
   left: 50%;
   z-index: 3;
   width: max-content;
@@ -831,17 +1070,17 @@ main {
   background: var(--ink);
   border-radius: 24px;
   transform: translateX(-50%);
-  animation: notice 3.4s ease forwards;
+  animation: notice 4.2s ease forwards;
 }
 
 @keyframes notice {
   0% {
     opacity: 0;
-    transform: translate(-50%, -8px);
+    transform: translate(-50%, 8px);
   }
 
   6%,
-  85% {
+  88% {
     opacity: 1;
     transform: translateX(-50%);
   }
@@ -935,9 +1174,27 @@ main {
 }
 
 .video-note {
+  min-height: 27px;
   padding-top: 8px;
   font-size: 13px;
+  line-height: 1.4;
   color: var(--dim);
+}
+
+.stuck {
+  color: var(--ink);
+}
+
+.video-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 0 4px;
+}
+
+.video-ways .outlined {
+  padding: 7px 14px;
+  font-size: 13px;
 }
 
 .video-bar {
@@ -1030,7 +1287,7 @@ main {
   font-size: 18px;
 }
 
-.grid span {
+.grid button > span {
   color: var(--dim);
 }
 
@@ -1231,6 +1488,12 @@ dialog::backdrop {
   font-size: 14px;
   background: #ffe3d5;
   border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.tune-ways {
+  display: flex;
+  gap: 18px;
 }
 
 .presets button {
@@ -1274,10 +1537,13 @@ dialog::backdrop {
     display: flex;
     flex-direction: column;
     gap: 26px;
+    align-items: center;
     margin: 26px 0 12px;
   }
 
   .artboard {
+    position: relative;
+    top: 0;
     width: min(88%, 470px);
     padding-left: 0;
   }
@@ -1291,23 +1557,15 @@ dialog::backdrop {
     width: min(100%, 490px);
   }
 
-  .details {
-    display: flex;
-    flex-direction: column;
-  }
-
-  /* Listening comes first where the note would push it off the screen. */
   .details > .listen {
-    order: 1;
     margin: 0 0 14px;
   }
 
-  .details > .note {
-    order: 2;
-    margin-bottom: 16px;
+  .details {
+    margin-bottom: 22px;
   }
 
-  .details h2 {
+  .details h2:not(.long, .longer, .longest) {
     font-size: 41px;
   }
 
@@ -1371,11 +1629,20 @@ dialog::backdrop {
     font-size: 23px;
   }
 
-  /* The count goes under the title, so the button stays inside the page. */
-  .section-title {
+  .top:has(.section-title .mono) .section-title {
     flex-direction: column;
     gap: 3px;
     align-items: flex-start;
+  }
+
+  .news {
+    margin-top: 5px;
+    font-size: 13px;
+  }
+
+  .steering {
+    padding: 10px 13px;
+    font-size: 13px;
   }
 
   .top .outlined {
@@ -1409,9 +1676,20 @@ dialog::backdrop {
     margin-bottom: 6px;
   }
 
-  .details h2 {
+  .details h2:not(.long, .longer, .longest) {
     font-size: clamp(28px, 8vw, 41px);
-    text-wrap: initial;
+  }
+
+  .details h2.long {
+    font-size: clamp(25px, 7.4vw, 36px);
+  }
+
+  .details h2.longer {
+    font-size: clamp(21px, 6vw, 29px);
+  }
+
+  .details h2.longest {
+    font-size: clamp(18px, 4.9vw, 24px);
   }
 
   .artist {
@@ -1440,12 +1718,8 @@ dialog::backdrop {
   }
 
   .actions {
-    position: sticky;
-    bottom: 0;
-    z-index: 2;
     gap: 8px;
-    padding: 8px 0 max(8px, env(safe-area-inset-bottom));
-    background: var(--paper);
+    padding: 9px 0 max(9px, env(safe-area-inset-bottom));
   }
 
   .verdict {
@@ -1455,10 +1729,6 @@ dialog::backdrop {
 
   .dig-line {
     padding-top: 14px;
-  }
-
-  .notice span {
-    top: 70px;
   }
 
   dialog {
@@ -1482,7 +1752,7 @@ dialog::backdrop {
 
 @media (prefers-reduced-motion: reduce) {
   /* Without the fade it would never leave, so it stays in the page instead. */
-  .notice span {
+  .floating .notice span {
     position: static;
     display: block;
     margin: 0 auto 14px;

@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import { assert, describe, it } from "@effect/vitest";
 import { VoteId } from "@picky/contracts";
-import { CrateStore, fixturePicks, fixtureSleeves, ListenerStore } from "@picky/core";
+import { correctNotes, CrateStore, fixturePicks, fixtureSleeves, ListenerStore } from "@picky/core";
 import { Effect, Exit, FileSystem } from "effect";
 import { SqlClient } from "effect/sql";
 
@@ -156,6 +156,14 @@ describe("CrateStore", () => {
           assert.deepInclude(sleeve, { albumKey: second.albumKey, note: "Old note", lane: "start" });
           assert.deepStrictEqual(sleeve?.release.videos, []);
           assert.strictEqual((yield* store.likes)[0]?.sleeve.albumKey, first.albumKey);
+          // The like has a note from an older version, until it is written again.
+          const [dated] = yield* store.dated;
+          assert.strictEqual(dated?.albumKey, first.albumKey);
+          const [corrected] = correctNotes(yield* store.dated, yield* (yield* ListenerStore).listener);
+          assert(corrected !== undefined);
+          yield* store.correct([corrected]);
+          assert.strictEqual((yield* store.likes)[0]?.sleeve.note, first.note);
+          assert.isEmpty(yield* store.dated);
         }),
       );
     }).pipe(Effect.provide(BunServices.layer)),
@@ -170,7 +178,7 @@ describe("CrateStore", () => {
         assert(third !== undefined && fourth !== undefined);
         const vote = yield* store.castVote(first.albumKey, "pass");
         // The caller may be behind: the second record is on screen by now.
-        yield* store.arrange([fourth.albumKey, second.albumKey, third.albumKey], [second.albumKey]);
+        yield* store.arrange([fourth.albumKey, second.albumKey, third.albumKey], [second.albumKey], []);
         assert.strictEqual((yield* store.current).sleeve?.albumKey, second.albumKey);
         yield* store.undoVote(vote.voteId);
         assert.strictEqual((yield* store.current).sleeve?.albumKey, first.albumKey);
@@ -181,17 +189,41 @@ describe("CrateStore", () => {
     ),
   );
 
+  it.effect("puts a record at the back without a vote, and undo still finds the last one", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const store = yield* CrateStore;
+        const listeners = yield* ListenerStore;
+        yield* store.stock(fixturePicks.slice(0, 3));
+        const vote = yield* store.castVote(first.albumKey, "pass");
+        yield* store.setAside(second.albumKey);
+        assert.strictEqual((yield* Effect.flip(store.setAside(second.albumKey)))._tag, "SleeveNotCurrent");
+        const { waiting } = yield* listeners.listener;
+        assert.deepStrictEqual(
+          waiting.map(({ albumKey, isAside }) => [albumKey, isAside]),
+          [
+            [fixtureSleeves[2]?.albumKey, false],
+            [second.albumKey, true],
+          ],
+        );
+        assert.strictEqual((yield* store.history).passed, 1);
+        yield* store.undoVote(vote.voteId);
+        assert.strictEqual((yield* store.current).sleeve?.albumKey, first.albumKey);
+      }),
+    ),
+  );
+
   it.effect("takes back the picks that relied on a like that was undone", () =>
     inMemory(
       Effect.gen(function* () {
         const store = yield* CrateStore;
         const [a, b, c, d] = fixturePicks;
         assert(a !== undefined && b !== undefined && c !== undefined && d !== undefined);
-        const origin = { lane: "close", query: "dub", seeds: [a.sleeve.albumKey], score: 1 } as const;
+        const origin = { ...c.origin, lane: "close", seeds: [a.sleeve.albumKey], own: null } as const;
         yield* store.stock([a, b, { ...c, origin }, d]);
         const vote = yield* store.castVote(a.sleeve.albumKey, "like");
         // A pick that was judged and brought back is history, but it still leaves the crate.
-        yield* store.arrange([c.sleeve.albumKey], []);
+        yield* store.arrange([c.sleeve.albumKey], [], []);
         yield* store.castVote(b.sleeve.albumKey, "pass");
         const judged = yield* store.castVote(c.sleeve.albumKey, "like");
         yield* store.undoVote(judged.voteId);
@@ -240,6 +272,17 @@ describe("ListenerStore", () => {
         assert.strictEqual((yield* direction)?.votesLeft, 11);
         yield* store.undoVote(vote.voteId);
         assert.strictEqual((yield* direction)?.votesLeft, 12);
+        // Taking back a clear, and then the vote before it, gives that vote back as well.
+        const again = yield* store.castVote(first.albumKey, "pass");
+        yield* listeners.steer(null);
+        yield* listeners.steer({ text: "dub", scope: "crate", reading, votesLeft: 11 });
+        assert.strictEqual((yield* direction)?.votesLeft, 11);
+        yield* store.undoVote(again.voteId);
+        assert.strictEqual((yield* direction)?.votesLeft, 12);
+        // One that comes back after a detour has the votes it had left, and goes on from there.
+        yield* listeners.steer({ text: "dub", scope: "crate", reading, votesLeft: 3 });
+        yield* store.castVote(first.albumKey, "pass");
+        assert.strictEqual((yield* direction)?.votesLeft, 2);
         yield* listeners.steer({ text: "dub", scope: "lasting", reading });
         assert.deepInclude(yield* direction, { votesLeft: null, scope: "lasting" });
         yield* listeners.steer(null);
@@ -248,7 +291,21 @@ describe("ListenerStore", () => {
     ),
   );
 
-  it.effect("keeps one stance per thread, and replaces the owned records as a whole", () =>
+  it.effect("reads the words of a direction again, however an older version understood them", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const listeners = yield* ListenerStore;
+        const stale = { ...reading, years: { from: 1970, to: 1979 } };
+        for (const scope of ["crate", "lasting"] as const) {
+          yield* listeners.steer({ text: "Late ’70s dub", scope, reading: stale });
+          const { direction } = yield* listeners.listener;
+          assert.deepStrictEqual(direction?.reading.years, { from: 1976, to: 1979 });
+        }
+      }),
+    ),
+  );
+
+  it.effect("keeps one stance per thread", () =>
     inMemory(
       Effect.gen(function* () {
         const listeners = yield* ListenerStore;
@@ -258,6 +315,43 @@ describe("ListenerStore", () => {
         assert.deepStrictEqual((yield* listeners.listener).stances, [{ thread, stance: "less" }]);
         yield* listeners.setStance(thread, "auto");
         assert.deepStrictEqual((yield* listeners.listener).stances, []);
+
+        // An older version knew artists by name only. Letting go of one lets go of that too.
+        yield* listeners.setStance({ id: "artist:joanna", kind: "artist", name: "Joanna" }, "more");
+        yield* listeners.setStance({ id: "artist#7", kind: "artist", name: "Joanna" }, "auto");
+        assert.deepStrictEqual((yield* listeners.listener).stances, []);
+      }),
+    ),
+  );
+
+  it.effect("keeps an older choice by name when another of that name is followed too", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const store = yield* CrateStore;
+        const listeners = yield* ListenerStore;
+        const [pick] = fixturePicks;
+        assert(pick !== undefined);
+        const { sleeve } = pick;
+        const release = { ...sleeve.release, artist: "Joanna", leaders: [{ artistId: 10, name: "Joanna" }] };
+        yield* store.stock([{ ...pick, sleeve: { ...sleeve, release } }]);
+        yield* listeners.setStance({ id: "artist:joanna", kind: "artist", name: "Joanna" }, "more");
+        yield* store.castVote(sleeve.albumKey, "like");
+        const other = { id: "artist#20", kind: "artist", name: "Joanna" } as const;
+        const followed = listeners.listener.pipe(
+          Effect.map(({ stances }) => stances.map(({ thread }) => thread.id).toSorted()),
+        );
+        yield* listeners.setStance(other, "more");
+        assert.deepStrictEqual(yield* followed, ["artist#10", "artist#20"]);
+        yield* listeners.setStance(other, "auto");
+        assert.deepStrictEqual(yield* followed, ["artist#10"]);
+      }),
+    ),
+  );
+
+  it.effect("replaces the owned records as a whole", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const listeners = yield* ListenerStore;
 
         yield* listeners.replaceOwned([owned(1), owned(2)]);
         assert.strictEqual(yield* listeners.replaceOwned([owned(3)]), 2);

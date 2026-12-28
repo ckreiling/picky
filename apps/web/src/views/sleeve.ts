@@ -1,5 +1,7 @@
-import type { Release } from "@picky/contracts";
+import { type Release, spellingsOf } from "@picky/contracts";
 import type { Html } from "effect/ui/html";
+
+import { sizeOf } from "../ui/names.ts";
 
 const COLOURS = 5;
 
@@ -14,22 +16,26 @@ const colourOf = (text: string) =>
  * The front of a sleeve. A drawn one lies under the photo, so a record without
  * a photo, or with one that does not load, still has a cover.
  */
-export const cover = <M>(h: Html.H<M>, release: Release) =>
-  h.div
+export const cover = <M>(h: Html.H<M>, release: Release) => {
+  const [title] = spellingsOf(release.title);
+  const [artist] = spellingsOf(release.artist);
+  return h.div
     .class("cover")
     .attr("aria-hidden", "true")
     .children(
-      h.div
-        .class(`cover-drawn cover-${colourOf(release.artist + release.title)}`)
-        .children(
-          h.span.class("cover-artist").children(release.artist),
-          h.span.class("cover-title").children(release.title),
-        ),
+      h.div.class(`cover-drawn cover-${colourOf(release.artist + release.title)}`).children(
+        h.span.class("cover-artist").attr("dir", "auto").children(artist),
+        h.span
+          .class(`cover-title ${sizeOf(title)}`)
+          .attr("dir", "auto")
+          .children(title),
+      ),
       release.coverUrl !== null &&
         h.img
           .key(release.coverUrl)
           .attrs({ src: release.coverUrl, alt: "", referrerpolicy: "no-referrer", draggable: "false" }),
     );
+};
 
 export const vinyl = <M>(h: Html.H<M>) =>
   h.div.class("vinyl").attr("aria-hidden", "true").children(h.div.class("vinyl-label").children("PICKY"));

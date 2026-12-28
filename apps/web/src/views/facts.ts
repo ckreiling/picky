@@ -1,15 +1,24 @@
-import type { Lane, Release, Sleeve, Stance, ThreadRef } from "@picky/contracts";
+import {
+  catalogNumberOf,
+  labelOf,
+  type Lane,
+  type Release,
+  type Sleeve,
+  type Stance,
+  type ThreadRef,
+} from "@picky/contracts";
 import type { Html } from "effect/ui/html";
 
 export const joined = (parts: ReadonlyArray<string | number | null>) =>
   parts.filter((part) => part !== null && part !== "").join("  ·  ");
 
-export const pressingOf = ({ catalogNumber, country, label, year }: Release) =>
-  joined([country, year, label, catalogNumber]);
+/** What is known about the pressing. The catalog's own words for "nothing" are left out. */
+export const pressingOf = (release: Release) =>
+  joined([release.country, release.year, labelOf(release), catalogNumberOf(release)]);
 
 /** Where the idea for a record came from, in the listener's terms. */
 export const laneText: Record<Lane, string> = {
-  start: "A place to start",
+  start: "From the opening crate",
   asked: "You asked",
   close: "Close to a like",
   "side-step": "A side step",
@@ -36,9 +45,11 @@ export const stanceNotice = ({ name }: ThreadRef, stance: Stance) =>
 
 /** The reasons behind a note, and where they can be checked. */
 export const evidenceList = <M>(h: Html.H<M>, { evidence }: Sleeve) =>
-  h.ul.class("evidence-list").children(evidence.map((fact) => h.li.key(fact).children(fact)));
+  h.ul
+    .class("evidence-list")
+    .children(evidence.map((fact) => h.li.key(fact).attr("dir", "auto").children(fact)));
 
-/** Says what just happened, for a moment on screen and at once to a screen reader. */
+/** Says what just happened, on screen and to a screen reader. */
 export const notice = <M>(h: Html.H<M>, text: string) =>
   h.p
     .class("notice")
