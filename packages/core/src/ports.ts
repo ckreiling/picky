@@ -27,7 +27,7 @@ import type {
 } from "@picky/contracts";
 import { Context, type DateTime, type Effect } from "effect";
 
-import type { Rewritten } from "./crate-order.ts";
+import type { Dated, Rewritten } from "./crate-order.ts";
 import type { CatalogQuery, Origin } from "./plan.ts";
 import type { Listener, OwnedRecord } from "./taste.ts";
 
@@ -61,6 +61,10 @@ export class CrateStore extends Context.Service<
       remove: ReadonlyArray<AlbumKey>,
       notes: ReadonlyArray<Rewritten>,
     ): Effect.Effect<void, StorageFailed>;
+    /** The liked records whose notes an older version wrote, as they were when they were still waiting. */
+    readonly dated: Effect.Effect<ReadonlyArray<Dated>, StorageFailed>;
+    /** Replaces the notes of liked records. After this they are up to date. */
+    correct(notes: ReadonlyArray<Rewritten>): Effect.Effect<void, StorageFailed>;
     /** Puts the current record behind all others, without a vote. */
     setAside(
       albumKey: AlbumKey,
@@ -114,7 +118,12 @@ export class Digger extends Context.Service<
      * a pause. A dig that was planned before it adds nothing more. Then sorts
      * the crate, and digs in the background: always, or if the crate runs low.
      */
-    retune<A, E>(change: Effect.Effect<A, E>, dig: "always" | "if-low"): Effect.Effect<A, E | StorageFailed>;
+    retune<A, E>(
+      change: Effect.Effect<A, E>,
+      dig: "always" | "if-low",
+      /** Whether the record in front now is the one the listener was reading. */
+      front?: "read" | "unread",
+    ): Effect.Effect<A, E | StorageFailed>;
     /** Starts a dig in the background now, however full the crate is. */
     readonly start: Effect.Effect<void>;
     /** Digs now and waits for the end. `null` means the crate was full enough. */

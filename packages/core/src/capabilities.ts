@@ -77,7 +77,7 @@ export const undoVote = implement(
   Effect.fnUntraced(function* ({ voteId }) {
     const store = yield* CrateStore;
     const digger = yield* Digger;
-    return yield* digger.retune(store.undoVote(voteId), "if-low");
+    return yield* digger.retune(store.undoVote(voteId), "if-low", "unread");
   }),
 );
 

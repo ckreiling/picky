@@ -26,6 +26,7 @@ import {
   arrangeCrate,
   type Candidate,
   chooseCandidates,
+  correctNotes,
   isAsSearched,
   isBackAtTheLeader,
   isComplete,
@@ -460,7 +461,13 @@ const make = Effect.gen(function* () {
 
   // The notes may be from an earlier version, or from just before a crash. Nobody is reading one yet.
   yield* change
-    .withPermit(arrange("unread"))
+    .withPermit(
+      Effect.gen(function* () {
+        const dated = yield* crate.dated;
+        if (dated.length > 0) yield* crate.correct(correctNotes(dated, yield* listeners.listener));
+        yield* arrange("unread");
+      }),
+    )
     .pipe(Effect.catch((failure) => Effect.logWarning("The crate was not sorted at the start", failure)));
   yield* wake;
   yield* Effect.forkScoped(Effect.forever(work));
@@ -491,7 +498,7 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.uninterruptible),
       ),
     start: Ref.set(asked, true).pipe(Effect.andThen(wake)),
-    retune: (work, dig) =>
+    retune: (work, dig, front) =>
       change.withPermit(
         Effect.gen(function* () {
           yield* Ref.update(taste, (version) => version + 1);
@@ -503,7 +510,7 @@ const make = Effect.gen(function* () {
             yield* Ref.update(pause, (current) => (current?.failed === true ? current : null));
             yield* Ref.update(streak, (last) => (last.failed ? last : { failed: false, length: 0 }));
           }
-          yield* arrange().pipe(Effect.ensuring(wake));
+          yield* arrange(front).pipe(Effect.ensuring(wake));
           return result;
         }).pipe(Effect.uninterruptible),
       ),

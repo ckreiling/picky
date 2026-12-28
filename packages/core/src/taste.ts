@@ -208,7 +208,7 @@ export const judgementOf = (listener: Listener): Judgement => {
     // Only the name is known, so the newest choice about that name is the best guess.
     listener.stances.find((spoken) => nameIdOf(spoken.thread) === thread.id);
   const stanceOf = (thread: ThreadRef) => spokenOf(thread)?.stance ?? "auto";
-  // The words can also be the name of something.
+  // The words can also be the name of something. "Records from 1978" is not: it is a year, whatever a title says.
   const sought = wordsToFind(reading?.search ?? "");
   const isMaybeName = mayBeName(reading?.search ?? "");
   const hasFacts = (release: Release) => {
@@ -221,9 +221,7 @@ export const judgementOf = (listener: Listener): Judgement => {
       inYears(release, years)
     );
   };
-  // "Dub" is a style before it is a word in a title.
-  const named = (release: Release) =>
-    isMaybeName || !hasFacts(release) ? whereNamed(release, sought) : undefined;
+  const named = (release: Release) => (isMaybeName ? whereNamed(release, sought) : undefined);
 
   const leaning = (thread: ThreadRef) => {
     const { liked = 0, owned = 0, passed = 0 } = lookIn(tallies, identified(thread)) ?? {};

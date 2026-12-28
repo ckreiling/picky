@@ -12,7 +12,13 @@ import {
 } from "@picky/contracts";
 
 import { readCollection } from "../src/collection.ts";
-import { arrangeCrate, chooseCandidates, isAsSearched, isVinylAlbum } from "../src/crate-order.ts";
+import {
+  arrangeCrate,
+  chooseCandidates,
+  correctNotes,
+  isAsSearched,
+  isVinylAlbum,
+} from "../src/crate-order.ts";
 import { readDirection } from "../src/direction.ts";
 import { fixturePicks } from "../src/fixture.ts";
 import { type Found, writeNote } from "../src/notes.ts";
@@ -26,7 +32,7 @@ import {
   trailsOf,
   type Waiting,
 } from "../src/taste.ts";
-import { isOn, peopleOf, threadsOf } from "../src/threads.ts";
+import { instrumentOf, isOn, isPlayer, peopleOf, threadsOf } from "../src/threads.ts";
 
 const player = (artistId: number, name: string, role = "Drums"): Credit => ({
   artistId,
@@ -199,7 +205,7 @@ describe("ranking", () => {
     const [asAnswer] = arrangeCrate(asked, judgementOf(asked)).notes;
     assert(asAnswer !== undefined);
     assert.strictEqual(asAnswer.lane, "asked");
-    assert.include(asAnswer.note, "Dub from Jamaica, as you asked");
+    assert.include(asAnswer.note, "Dub released in Jamaica, as you asked");
 
     const cleared = listener({ waiting: [{ ...front, ...asAnswer }] });
     const [asBefore] = arrangeCrate(cleared, judgementOf(cleared)).notes;
@@ -327,6 +333,16 @@ describe("a request for a name", () => {
     );
   });
 
+  it("takes a year or a place for what it is, whatever a title says", () => {
+    const real = sleeve(release(2, { year: 1978, country: "Japan" }));
+    const live = sleeve(release(3, { title: "Live in 1978", artist: "Japan", year: 2022, country: "UK" }));
+    for (const text of ["records from 1978", "records from Japan"]) {
+      const judgement = judgementOf(listener({ direction: direct(text) }));
+      assert.isTrue(judgement.fits(real));
+      assert.isFalse(judgement.fits(live));
+    }
+  });
+
   it("finds a title with a style in it, before what is only in that style", () => {
     const theme = release(1, { title: "Copper Kettle Theme", styles: ["Jazz-Funk"] });
     assert.match(answerTo("Copper Kettle Theme", theme) ?? "", /This one is called Copper Kettle Theme\./);
@@ -436,6 +452,20 @@ describe("two of one name", () => {
 });
 
 describe("what an older version stored", () => {
+  it("is put right in the note of a like too, from what was liked before it", () => {
+    const seed = release(1, { title: "Seed", label: "none", styles: ["Dub"] });
+    const liked = release(2, { label: "none", styles: ["Dub"] });
+    const votes = [judged("like", release(3), 3), judged("like", liked, 2), judged("like", seed, 1)];
+    const old = {
+      ...sleeve(liked, { query: "label: none, Dub" }),
+      note: "none put out Seed.",
+      voteId: VoteId.make(2),
+    };
+    const [note] = correctNotes([old], listener({ votes }));
+    assert.match(note?.note ?? "", /^You liked Seed\. This one shares Dub/);
+    assert.notMatch([note?.note, ...(note?.evidence ?? [])].join(" "), /none/);
+  });
+
   it("does not bring back the catalog's word for no label", () => {
     const thread = { id: "label:none", kind: "label", name: "none" } as const;
     for (const query of ["label: none", "label: none, Fusion"]) {
@@ -455,6 +485,27 @@ describe("what an older version stored", () => {
     const told = listener({ waiting });
     const [note] = arrangeCrate(told, judgementOf(told), "unread").notes;
     assert.strictEqual(note?.note, pick.sleeve.note);
+  });
+});
+
+describe("a role", () => {
+  it("is playing only by what stands outside the brackets", () => {
+    const plays = (role: string) => isPlayer(player(7, "Ada Example", role));
+    for (const role of ["Engineer [Drums, Bass]", "Vocal Arranger", "Horns Arranged By"]) {
+      assert.isFalse(plays(role), role);
+    }
+    const role = "Engineer [Drums], Synthesizer [Moog, ARP], Producer";
+    assert.isTrue(plays(role));
+    assert.strictEqual(instrumentOf(player(7, "Ada Example", role)), "synthesizer");
+  });
+});
+
+describe("where a record was released", () => {
+  it("is not said to be where it was pressed", () => {
+    const told = listener();
+    const { note } = writeNote(release(1, { country: "Worldwide" }), foundBy(), told, judgementOf(told));
+    assert.match(note, /1978 worldwide release/);
+    assert.notMatch(note, /press/);
   });
 });
 
@@ -609,7 +660,7 @@ describe("notes", () => {
     // The style that was asked for is named even when Discogs lists it last.
     assert.include(
       writeNote(italian, searched, asked, judgement).note,
-      "Soundtrack from Italy, as you asked. A 1978 pressing, also filed under Funk and Jazz-Funk.",
+      "Soundtrack released in Italy, as you asked. A 1978 release, also filed under Funk and Jazz-Funk.",
     );
     assert.include(writeNote(release(2), searched, asked, judgement).note, "do not say so outright");
   });
@@ -626,11 +677,14 @@ describe("notes", () => {
     };
     assert.match(
       noteAfter(CRATE_VOTES).note,
-      /^You asked for “Jamaican dub”\. This is Dub, pressed in Jamaica/,
+      /^You asked for “Jamaican dub”\. This is Dub, released in Jamaica/,
     );
     const later = noteAfter(CRATE_VOTES - 2);
     assert.strictEqual(later.lane, "asked");
-    assert.match(later.note, /^Ada Example \(drums\) is on Seed, .* It is Dub from Jamaica, as you asked\./);
+    assert.match(
+      later.note,
+      /^Ada Example \(drums\) is on Seed, .* It is Dub released in Jamaica, as you asked\./,
+    );
     assert.include(later.evidence, "Your direction: Jamaican dub");
     // Following someone on it is one more thing the listener asked for.
     const both = listener({
@@ -639,7 +693,7 @@ describe("notes", () => {
     });
     assert.strictEqual(
       writeNote(dub, foundBy(), both, judgementOf(both)).note,
-      "You follow Ada Example. Here Ada Example is credited with drums, on a record by Artist 2. It is Dub from Jamaica, as you asked.",
+      "You follow Ada Example. Here Ada Example is credited with drums, on a record by Artist 2. It is Dub released in Jamaica, as you asked.",
     );
   });
 

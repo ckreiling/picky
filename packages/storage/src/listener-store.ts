@@ -137,6 +137,16 @@ const makeListenerStore = Effect.gen(function* () {
   const setStance = Effect.fn("ListenerStore.setStance")(
     function* (thread: ThreadRef, stance: Stance) {
       // Older versions kept what was said about an artist or a label under its name.
+      // When a like shows which one was meant, the choice moves there, so this one cannot take its place.
+      const { votes } = yield* listener;
+      const kept = yield* sql`
+      SELECT thread_id AS id, kind, name, stance FROM stances WHERE thread_id = ${nameIdOf(thread)}
+    `.pipe(Effect.flatMap(decodeRows(StanceRow)));
+      for (const { stance: said, ...written } of kept) {
+        const [settled] = settleStances([{ thread: written, stance: said }], votes);
+        if (settled === undefined || settled.thread.id === written.id) continue;
+        yield* sql`UPDATE OR IGNORE stances SET thread_id = ${settled.thread.id} WHERE thread_id = ${written.id}`;
+      }
       yield* sql`DELETE FROM stances WHERE thread_id = ${nameIdOf(thread)}`;
       if (stance === "auto") {
         yield* sql`DELETE FROM stances WHERE thread_id = ${thread.id}`;

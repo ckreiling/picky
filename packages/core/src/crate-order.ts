@@ -1,9 +1,16 @@
-import { type AlbumKey, type Lane, labelOf, type Release } from "@picky/contracts";
+import { type AlbumKey, type Lane, labelOf, type Release, type VoteId } from "@picky/contracts";
 
 import { handwritten } from "./fixture.ts";
 import { type Found, type Note, writeNote } from "./notes.ts";
 import type { SearchPath } from "./plan.ts";
-import { type Judgement, knownAlbums, type Listener, ownedAlbums, type Waiting } from "./taste.ts";
+import {
+  type Judgement,
+  judgementOf,
+  knownAlbums,
+  type Listener,
+  ownedAlbums,
+  type Waiting,
+} from "./taste.ts";
 import { isOn, isSameArtist, isSameLabel, isVarious, makeLeaderKeys, peopleOf } from "./threads.ts";
 
 /** Waiting records past this many are let go. A later dig can find them again. */
@@ -60,6 +67,25 @@ export interface Rewritten extends Pick<Note, "evidence" | "lane" | "note"> {
   /** The words a record came with, so a later note can go back to them. */
   readonly found: Found;
 }
+
+/** A liked record with a note from an older version. */
+export interface Dated extends Waiting {
+  readonly voteId: VoteId;
+}
+
+/** Writes notes of liked records again, from what the listener had liked before each of them. */
+export const correctNotes = (dated: ReadonlyArray<Dated>, listener: Listener): ReadonlyArray<Rewritten> =>
+  dated.map((sleeve) => {
+    const then: Listener = {
+      ...listener,
+      votes: listener.votes.filter(({ voteId }) => voteId < sleeve.voteId),
+      stances: [],
+      direction: null,
+    };
+    const found = foundOf(sleeve);
+    const { evidence, lane, note } = writeNote(sleeve.release, found, then, judgementOf(then));
+    return { albumKey: sleeve.albumKey, evidence, lane, note, found };
+  });
 
 const isSame = (sleeve: Waiting, { evidence, lane, note }: Note) =>
   sleeve.note === note &&

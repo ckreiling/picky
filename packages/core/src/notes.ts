@@ -19,6 +19,7 @@ import {
   peopleOf,
   type Named,
   type Person,
+  personOn,
   playerIdOf,
   playersOf,
   sharedLeaders,
@@ -68,11 +69,14 @@ const filedUnder = (release: Release) => {
 };
 
 const placeName = (country: string) =>
-  /^(?:US|UK|USSR|Netherlands|Philippines)$/.test(country) ? `the ${country}` : country;
+  /^(?:USA?|UK|USSR|Netherlands|Philippines)\b/.test(country) ? `the ${country}` : country;
 
-const pressing = ({ country, year }: Release) => {
-  if (country === null) return year === null ? "" : `${year} pressing`;
-  const from = `pressing from ${placeName(country)}`;
+/** Discogs has the place a record was released for, which is not always where it was made. */
+const releasedIn = (country: string) => (country === "Worldwide" ? "worldwide" : `in ${placeName(country)}`);
+
+const edition = ({ country, year }: Release) => {
+  if (country === null) return year === null ? "" : `${year} release`;
+  const from = country === "Worldwide" ? "worldwide release" : `release from ${placeName(country)}`;
   return year === null ? from : `${year} ${from}`;
 };
 
@@ -151,7 +155,7 @@ const SAME_ARTIST = 2.4;
 const tiesByPeople = (release: Release, likes: ReadonlyArray<Judged>): ReadonlyArray<Tie> => {
   const links = peopleOf(release).flatMap((here) => {
     const there = likes.flatMap((liked) => {
-      const person = peopleOf(liked.release).find(({ artistId }) => artistId === here.artistId);
+      const person = personOn(liked.release, here.artistId);
       return person === undefined ? [] : [{ liked, person }];
     });
     const [latest] = there;
@@ -229,7 +233,7 @@ const tieByLabel = (release: Release, likes: ReadonlyArray<Judged>): ReadonlyArr
   ];
 };
 
-/** How far apart two pressings are, such as "2 years later". */
+/** How far apart two releases are, such as "2 years later". */
 const apart = (release: Release, liked: Release) => {
   if (release.year === null || liked.year === null) return "";
   const gap = release.year - liked.year;
@@ -249,14 +253,19 @@ const tieByArtist = (release: Release, liked: Judged): Tie => {
     strength: SAME_ARTIST,
     text: `You liked ${titleOf(liked.release)}. This is another one by ${who}${
       isJoint ? `, here with ${list(others.map(({ name }) => name))}` : ""
-    }${gap === "" ? "" : `, pressed ${gap}`}.`,
+    }${gap === "" ? "" : `, released ${gap}`}.`,
     rest: join(sentence(filedUnder(release)), whoPlays(release)),
     evidence: [likedFact(liked), `Same artist: ${isJoint ? list(shared) : release.artist}`],
     seeds: [liked.albumKey],
   };
 };
 
-const tieByStyles = (release: Release, liked: Judged, likes: ReadonlyArray<Judged>): ReadonlyArray<Tie> => {
+const tieByStyles = (
+  release: Release,
+  liked: Judged,
+  /** How many liked records have each style. */
+  runs: ReadonlyMap<string, number>,
+): ReadonlyArray<Tie> => {
   const styles = stylesOf(release).filter((style) => stylesOf(liked.release).includes(style));
   const [style] = styles;
   if (style === undefined) return [];
@@ -266,11 +275,11 @@ const tieByStyles = (release: Release, liked: Judged, likes: ReadonlyArray<Judge
   const others = stylesOf(release)
     .filter((other) => !styles.includes(other))
     .slice(0, 2);
-  const run = likes.filter((other) => stylesOf(other.release).includes(style)).length;
+  const run = runs.get(style) ?? 0;
   const place =
     country === null
-      ? gap === "" ? "" : `pressed ${gap}`
-      : `${isSameCountry ? "was also pressed" : "was pressed"} in ${placeName(country)}${gap === "" ? "" : ` ${gap}`}`; // prettier-ignore
+      ? gap === "" ? "" : `was released ${gap}`
+      : `${isSameCountry ? "was also released" : "was released"} ${releasedIn(country)}${gap === "" ? "" : ` ${gap}`}`; // prettier-ignore
   const clauses = [
     `shares ${list(styles.slice(0, 2))}`,
     place,
@@ -293,7 +302,7 @@ const tieByStyles = (release: Release, liked: Judged, likes: ReadonlyArray<Judge
       evidence: [
         likedFact(liked),
         `Shared styles: ${styles.join(", ")}`,
-        ...(isSameCountry && country !== null ? [`Both pressed in ${placeName(country)}`] : []),
+        ...(isSameCountry && country !== null ? [`Both released ${releasedIn(country)}`] : []),
       ],
       seeds: [liked.albumKey],
     },
@@ -307,6 +316,10 @@ const TIRED = 0.5;
 const bestTie = (release: Release, { votes }: Listener, told: Told): Tie | undefined => {
   const likes = votes.filter(({ verdict }) => verdict === "like");
   const others = likes.filter((liked) => !isSameArtist(release, liked.release));
+  const runs = new Map<string, number>();
+  for (const liked of likes) {
+    for (const style of new Set(stylesOf(liked.release))) runs.set(style, (runs.get(style) ?? 0) + 1);
+  }
   const worth = ({ about, strength }: Tie) => strength - (told.get(about) ?? 0) * TIRED;
   return (
     [
@@ -316,7 +329,7 @@ const bestTie = (release: Release, { votes }: Listener, told: Told): Tie | undef
         .filter((liked) => isSameArtist(release, liked.release))
         .slice(0, 1)
         .map((liked) => tieByArtist(release, liked)),
-      ...others.flatMap((liked) => tieByStyles(release, liked, likes)),
+      ...others.flatMap((liked) => tieByStyles(release, liked, runs)),
     ]
       // The votes are newest first, and sorting keeps that order for equal worth.
       .toSorted((a, b) => worth(b) - worth(a))[0]
@@ -379,7 +392,7 @@ const answersDirection = (
     .filter((style) => !matched.includes(style))
     .slice(0, 2);
   const [what, also] = matched.length > 0 ? [matched, others] : [others, []];
-  const where = release.country === null ? "" : ` in ${placeName(release.country)}`;
+  const where = release.country === null ? "" : ` ${releasedIn(release.country)}`;
   const when = release.year === null ? "" : ` in ${release.year}`;
   const facts = [
     ...matched,
@@ -393,20 +406,21 @@ const answersDirection = (
       `You asked for ${quote(text)}.`,
       sentence(
         `this is ${what.length === 0 ? "a record" : list(what)}`,
-        where + when + onLabel(release) === "" ? "" : `pressed${where}${when}${onLabel(release)}`,
+        where + when + onLabel(release) === "" ? "" : `released${where}${when}${onLabel(release)}`,
         also.length === 0 ? "" : `also filed under ${list(also)}`,
       ),
     );
     return enrich(plain("direction", full, evidence), release, tie);
   }
   const place = release.country !== null && countries.includes(release.country) ? release.country : null;
+  const isDated = years !== null && release.year !== null;
   const answer = `${matched.length === 0 ? "a record" : list(matched.slice(0, 3))}${
-    place === null ? "" : ` from ${placeName(place)}`
-  }${years === null || release.year === null ? "" : ` in ${release.year}`}`;
+    place === null && !isDated ? "" : " released"
+  }${place === null ? "" : ` ${releasedIn(place)}`}${isDated ? ` in ${release.year}` : ""}`;
   const filed = also.length > 0 || matched.length > 0 ? also : others;
   const details = sentence(
     years === null && release.year !== null
-      ? `a ${release.year} pressing${onLabel(release)}`
+      ? `a ${release.year} release${onLabel(release)}`
       : onLabel(release).trim(),
     filed.length === 0 ? "" : `${matched.length === 0 ? "" : "also "}filed under ${list(filed)}`,
   );
@@ -451,7 +465,7 @@ const answersName = (release: Release, { direction }: Listener, named: Named, ti
   return enrich(
     plain(
       "direction",
-      join(`You asked for ${quote(asked)}.`, text, sentence(pressing(release), filedUnder(release))),
+      join(`You asked for ${quote(asked)}.`, text, sentence(edition(release), filedUnder(release))),
       [`Your direction: ${asked}`, `Matches: ${fact}`],
     ),
     release,
@@ -478,21 +492,19 @@ const onFollowed = (release: Release, thread: ThreadRef, { votes }: Listener): B
   }
   const what =
     kind === "label" && !isVarious(release) ? `This one on the label is by ${artistOf(release)}.` : "";
-  return plain(about, join(`You follow ${name}.`, what, sentence(pressing(release), filedUnder(release))), [
+  return plain(about, join(`You follow ${name}.`, what, sentence(edition(release), filedUnder(release))), [
     `You follow: ${name}`,
   ]);
 };
 
 const opening = (release: Release, hasLikes: boolean): Body => {
-  const [style] = stylesOf(release);
-  const place = release.country === null ? "" : ` from ${placeName(release.country)}`;
-  const scene = style === undefined ? "this one" : `${style}${place}`;
+  const [scene = "this one"] = stylesOf(release);
   return plain(
     "opening",
     hasLikes
       ? join(
           `Still here from the opening crate. Nothing you have liked points to ${scene} yet.`,
-          sentence(pressing(release), filedUnder(release)),
+          sentence(edition(release), filedUnder(release)),
           whoPlays(release),
         )
       : join(
@@ -501,7 +513,7 @@ const opening = (release: Release, hasLikes: boolean): Body => {
             `Before I know your taste, a door into ${scene}.`,
             `Somewhere to begin: ${scene}.`,
           ]),
-          sentence(pressing(release), filedUnder(release)),
+          sentence(edition(release), filedUnder(release)),
           whoPlays(release),
           "Like it or pass, and the next picks will follow.",
         ),
@@ -540,7 +552,7 @@ export const writeNote = (
         "ruled-out",
         join(
           "This was here before you asked to leave out records like it.",
-          sentence(pressing(release), filedUnder(release)),
+          sentence(edition(release), filedUnder(release)),
           whoPlays(release),
         ),
         ["You asked to leave out records like this"],
@@ -567,7 +579,7 @@ export const writeNote = (
             byMeaning
               ? `The catalog puts this near ${text}, though its tags do not say so outright.`
               : `${catalog} lists this for ${text}, though its tags do not say so outright.`,
-            sentence(pressing(release), filedUnder(release)),
+            sentence(edition(release), filedUnder(release)),
           ),
           [`Your direction: ${direction}`],
         ),
@@ -582,7 +594,7 @@ export const writeNote = (
       enrich(
         plain(
           `thread:${thread.id}`,
-          join(`Exploring around ${thread.name}.`, sentence(pressing(release), filedUnder(release))),
+          join(`Exploring around ${thread.name}.`, sentence(edition(release), filedUnder(release))),
           [`You asked to explore: ${thread.name}`],
         ),
         release,
@@ -604,7 +616,7 @@ export const writeNote = (
         "earlier",
         join(
           `Found earlier, when you asked for ${what === "" ? "something else" : what}.`,
-          sentence(pressing(release), filedUnder(release)),
+          sentence(edition(release), filedUnder(release)),
           whoPlays(release),
         ),
         ["You no longer ask for this, and none of your likes leads here"],
@@ -623,7 +635,7 @@ export const writeNote = (
         `album:${seed.albumKey}`,
         join(
           `${led}, though they share no player, label or style.`,
-          sentence(pressing(release), filedUnder(release)),
+          sentence(edition(release), filedUnder(release)),
           whoPlays(release),
         ),
         [likedFact(seed)],
@@ -645,7 +657,7 @@ export const writeNote = (
                 "Far from your likes on purpose.",
               ])
             : "A wildcard, to see if the door is open.",
-          sentence(pressing(release), filedUnder(release)),
+          sentence(edition(release), filedUnder(release)),
           whoPlays(release),
         ),
         [hasLikes ? "A wildcard: none of your likes led here" : "A wildcard: nothing you said led here"],

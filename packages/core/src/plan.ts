@@ -248,7 +248,7 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
   const places = countries.length === 0 ? [undefined] : countries;
   return [
     // As a name. "Copper Kettle Theme" has a style in it, but it is a title.
-    ...(!known || mayBeName(search)
+    ...(mayBeName(search)
       ? [
           {
             lane: "asked",

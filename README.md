@@ -132,12 +132,12 @@ Votes and the agent's conversation are SQLite files in `~/.local/share/picky`, w
 ## Limits
 
 - **Picky digs only while the service runs**, and only when the crate runs low, you ask, or you change your taste. There is no nightly dig.
-- **Tuning understands styles, places, years and words to leave out.** It uses a list of words, not a model. It looks for anything else as a name or plain text, and tells you so. With a style and a name in one request, such as “dub by” someone, it looks for the style.
+- **Tuning understands styles, places, years and words to leave out.** It uses a list of words, not a model. It looks for anything else as a name or plain text, and tells you so. With a style and a name in one request, such as “dub by” someone, it looks for the style. A request with only styles, places and years is never taken for a title.
 - **The live agent has had one short test.** The model answered a greeting through OpenCode Go. Its use of Picky's tools is tested only offline.
 - **YouTube decides what plays.** From some networks, such as a server's, it asks for a sign-in that an embedded player cannot give. Picky can only tell you and link to the video.
 - **Players, artists and labels are told apart by their Discogs id.** Your collection export and records from older versions only have names, so there two of one name count as one.
 - **Discogs allows 60 requests a minute** for the whole account. Picky uses at most 54. If something else uses the rest, a dig ends early and says so.
-- **Release years are pressing years.** Discogs dates the pressing, which can be later than the album.
+- **Years and countries are those of the release.** Discogs says when and where this edition came out, which can be later than the album and is not always where the artist is from.
 - **There are no sandboxed tools yet.** [The architecture](docs/architecture.md#where-the-next-parts-go) says where they fit.
 
 ## Contributing

@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import { assert, describe, it } from "@effect/vitest";
 import { VoteId } from "@picky/contracts";
-import { CrateStore, fixturePicks, fixtureSleeves, ListenerStore } from "@picky/core";
+import { correctNotes, CrateStore, fixturePicks, fixtureSleeves, ListenerStore } from "@picky/core";
 import { Effect, Exit, FileSystem } from "effect";
 import { SqlClient } from "effect/sql";
 
@@ -156,6 +156,14 @@ describe("CrateStore", () => {
           assert.deepInclude(sleeve, { albumKey: second.albumKey, note: "Old note", lane: "start" });
           assert.deepStrictEqual(sleeve?.release.videos, []);
           assert.strictEqual((yield* store.likes)[0]?.sleeve.albumKey, first.albumKey);
+          // The like has a note from an older version, until it is written again.
+          const [dated] = yield* store.dated;
+          assert.strictEqual(dated?.albumKey, first.albumKey);
+          const [corrected] = correctNotes(yield* store.dated, yield* (yield* ListenerStore).listener);
+          assert(corrected !== undefined);
+          yield* store.correct([corrected]);
+          assert.strictEqual((yield* store.likes)[0]?.sleeve.note, first.note);
+          assert.isEmpty(yield* store.dated);
         }),
       );
     }).pipe(Effect.provide(BunServices.layer)),
@@ -283,7 +291,7 @@ describe("ListenerStore", () => {
     ),
   );
 
-  it.effect("keeps one stance per thread, and replaces the owned records as a whole", () =>
+  it.effect("keeps one stance per thread", () =>
     inMemory(
       Effect.gen(function* () {
         const listeners = yield* ListenerStore;
@@ -298,6 +306,38 @@ describe("ListenerStore", () => {
         yield* listeners.setStance({ id: "artist:joanna", kind: "artist", name: "Joanna" }, "more");
         yield* listeners.setStance({ id: "artist#7", kind: "artist", name: "Joanna" }, "auto");
         assert.deepStrictEqual((yield* listeners.listener).stances, []);
+      }),
+    ),
+  );
+
+  it.effect("keeps an older choice by name when another of that name is followed too", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const store = yield* CrateStore;
+        const listeners = yield* ListenerStore;
+        const [pick] = fixturePicks;
+        assert(pick !== undefined);
+        const { sleeve } = pick;
+        const release = { ...sleeve.release, artist: "Joanna", leaders: [{ artistId: 10, name: "Joanna" }] };
+        yield* store.stock([{ ...pick, sleeve: { ...sleeve, release } }]);
+        yield* listeners.setStance({ id: "artist:joanna", kind: "artist", name: "Joanna" }, "more");
+        yield* store.castVote(sleeve.albumKey, "like");
+        const other = { id: "artist#20", kind: "artist", name: "Joanna" } as const;
+        const followed = listeners.listener.pipe(
+          Effect.map(({ stances }) => stances.map(({ thread }) => thread.id).toSorted()),
+        );
+        yield* listeners.setStance(other, "more");
+        assert.deepStrictEqual(yield* followed, ["artist#10", "artist#20"]);
+        yield* listeners.setStance(other, "auto");
+        assert.deepStrictEqual(yield* followed, ["artist#10"]);
+      }),
+    ),
+  );
+
+  it.effect("replaces the owned records as a whole", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const listeners = yield* ListenerStore;
 
         yield* listeners.replaceOwned([owned(1), owned(2)]);
         assert.strictEqual(yield* listeners.replaceOwned([owned(3)]), 2);

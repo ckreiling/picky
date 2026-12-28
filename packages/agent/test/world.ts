@@ -16,6 +16,8 @@ export const layerWorld = (mode: Mode, sleeve: Sleeve | null) =>
       likes: Effect.die("not expected"),
       stock: () => Effect.die("not expected"),
       arrange: () => Effect.die("not expected"),
+      dated: Effect.die("not expected"),
+      correct: () => Effect.die("not expected"),
       castVote: () => Effect.die("not expected"),
       setAside: () => Effect.die("not expected"),
       undoVote: () => Effect.die("not expected"),

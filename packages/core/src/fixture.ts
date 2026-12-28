@@ -238,8 +238,14 @@ export const handwritten = ({ source: { releaseId } }: Release) =>
 
 export const fixtureSleeves = fixturePicks.map(({ sleeve }) => sleeve);
 
-const searchableWords = ({ artist, country, genres, label, styles, title, year }: Release) =>
-  new Set(wordsOf([artist, title, label, country, year, ...genres, ...styles].join(" ")));
+const searchableWords = ({ artist, country, credits, genres, label, styles, title, year }: Release) =>
+  new Set(
+    wordsOf(
+      [artist, title, label, country, year, ...genres, ...styles, ...credits.map(({ name }) => name)].join(
+        " ",
+      ),
+    ),
+  );
 
 const fits = (release: Release, query: CatalogQuery) =>
   (query.styles === undefined || release.styles.some((style) => query.styles?.includes(style))) &&

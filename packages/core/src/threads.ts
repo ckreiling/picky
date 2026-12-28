@@ -10,20 +10,24 @@ import {
 const PLAYS =
   /\b(?:accordion|bandoneon|banjo|bass|berimbau|bongos?|cello|clarinet|clavinet|congas?|contrabass|cuica|drums?|featuring|flute|fl[uü]gelhorn|guitars?|harmonica|harp|horn|kalimba|keyboards?|koto|mandolin|marimba|oboe|organ|percussion|performer|piano|sax(?:ophone)?|shakuhachi|sitar|soloist|synthesi[sz]er|synth|tabla|timbales|trombone|trumpet|tuba|vibraphone|viola|violin|vocals?|voice|whistle)\b/i;
 const DOES_NOT_PLAY =
-  /\b(?:arranged|artwork|composed|conductor|cover|design|directed|edited|engineer|executive|layout|liner|lyrics|mastered|mixed|photography|produced|producer|programmed by|recorded|supervised|technician|written)\b/i;
+  /\b(?:arrang\w+|artwork|coach|compos\w+|conduct\w+|cover|design\w*|direct\w+|edited|editor|engineer\w*|executive|layout|liner|lyrics|mastered|mix\w*|photography|produc\w+|programmed by|recorded|recording|supervis\w+|tech|technician|tuner|written)\b/i;
+
+/**
+ * The parts of a role that are playing or singing. Discogs joins several roles
+ * with commas, and puts details in brackets: "Engineer [Drums, Bass]" plays nothing.
+ */
+const playedIn = (role: string) =>
+  role
+    .replace(/\[[^\]]*\]/g, "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => PLAYS.test(part) && !DOES_NOT_PLAY.test(part));
 
 /** Whether a credit is for playing or singing, not for engineering, writing or artwork. */
-export const isPlayer = ({ role }: Credit) =>
-  // Discogs joins several roles with commas. One that plays is enough.
-  role.split(",").some((part) => PLAYS.test(part) && !DOES_NOT_PLAY.test(part));
+export const isPlayer = ({ role }: Credit) => playedIn(role).length > 0;
 
 /** The first instrument of a credit, such as "drums", without its detail in brackets. */
-export const instrumentOf = ({ role }: Credit) => {
-  const parts = role.split(",").map((part) => part.replace(/\[[^\]]*\]/g, "").trim());
-  return (parts.find((part) => PLAYS.test(part) && !DOES_NOT_PLAY.test(part)) ?? parts[0] ?? role)
-    .toLowerCase()
-    .trim();
-};
+export const instrumentOf = ({ role }: Credit) => (playedIn(role)[0] ?? role).toLowerCase();
 
 const VARIOUS = /^(?:various|unknown artist|no artist)$/i;
 
@@ -60,8 +64,20 @@ const isNamedOn = ({ artist, leaders }: Release, name: string) => {
   );
 };
 
+/** Keeps what was worked out about a release. Sorting asks the same about every like for every record. */
+const remembered = <A>(work: (release: Release) => A) => {
+  const known = new WeakMap<Release, { readonly value: A }>();
+  return (release: Release): A => {
+    const kept = known.get(release);
+    if (kept !== undefined) return kept.value;
+    const value = work(release);
+    known.set(release, { value });
+    return value;
+  };
+};
+
 /** Everyone who plays on a record, each once. */
-export const peopleOf = (release: Release): ReadonlyArray<Person> => {
+export const peopleOf = remembered((release): ReadonlyArray<Person> => {
   const people = new Map<number, Person>();
   for (const { artistId, name } of isVarious(release) ? [] : release.leaders) {
     people.set(artistId, { artistId, name, leads: true, credit: null });
@@ -79,11 +95,19 @@ export const peopleOf = (release: Release): ReadonlyArray<Person> => {
     });
   }
   return [...people.values()];
-};
+});
+
+const peopleById = remembered(
+  (release) => new Map(peopleOf(release).map((person) => [person.artistId, person])),
+);
+
+/** Someone on a record, by their id. */
+export const personOn = (release: Release, artistId: number) => peopleById(release).get(artistId);
 
 /** The players on a record, without the artist whose name is on the cover. */
-export const playersOf = (release: Release): ReadonlyArray<Credit> =>
-  peopleOf(release).flatMap(({ credit, leads }) => (credit === null || leads ? [] : [credit]));
+export const playersOf = remembered((release): ReadonlyArray<Credit> =>
+  peopleOf(release).flatMap(({ credit, leads }) => (credit === null || leads ? [] : [credit])),
+);
 
 const RHYTHM = /\b(?:bass|drums?|percussion|congas?)\b/i;
 const LEAD =
@@ -91,8 +115,13 @@ const LEAD =
 const SECTION = /\b(?:backing|chorus|choir|strings?|viola|violin|cello|contrabass)\b/i;
 
 /** How much a player shapes a record, as far as a role can tell. A string section says little. */
-export const weightOf = ({ role, tracks }: Credit) =>
-  (SECTION.test(role) ? 0 : RHYTHM.test(role) ? 3 : LEAD.test(role) ? 2 : 1) + (tracks === null ? 0.5 : 0);
+export const weightOf = ({ role, tracks }: Credit) => {
+  const played = playedIn(role).join(", ");
+  return (
+    (SECTION.test(played) ? 0 : RHYTHM.test(played) ? 3 : LEAD.test(played) ? 2 : 1) +
+    (tracks === null ? 0.5 : 0)
+  );
+};
 
 /** Genres stand in when nobody filled in a style. */
 export const stylesOf = ({ genres, styles }: Release) => (styles.length > 0 ? styles : genres);
@@ -145,7 +174,7 @@ const labelThreads = (release: Release) => {
 };
 
 /** Every thread a record belongs to: what a listener could want more or less of. */
-export const threadsOf = (release: Release): ReadonlyArray<ThreadRef> => [
+export const threadsOf = remembered((release): ReadonlyArray<ThreadRef> => [
   ...stylesOf(release).map((style) => thread("style", style)),
   ...(isVarious(release)
     ? []
@@ -161,7 +190,7 @@ export const threadsOf = (release: Release): ReadonlyArray<ThreadRef> => [
     ? []
     : [thread("place", `${release.country}, ${decadeOf(release.year)}s`)]),
   ...playersOf(release).map(playerThread),
-];
+]);
 
 /** The parts of a place thread, such as "Japan, 1970s". */
 export const placeOf = ({ name }: ThreadRef) => {

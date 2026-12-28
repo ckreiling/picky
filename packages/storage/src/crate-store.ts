@@ -48,6 +48,12 @@ const LikeRow = Schema.Struct({
   likedAt: Schema.DateTimeUtcFromString,
 });
 
+const DatedRow = Schema.Struct({
+  ...SleeveRow.fields,
+  voteId: VoteId,
+  origin: Schema.NullOr(Schema.fromJsonString(Origin)),
+});
+
 const VoteRow = Schema.Struct({
   voteId: VoteId,
   albumKey: AlbumKey,
@@ -187,6 +193,26 @@ const makeCrateStore = Effect.gen(function* () {
     `;
   });
 
+  const dated = sql`
+    SELECT vote_id AS "voteId", sleeves.album_key AS "albumKey", release, note, evidence, lane, origin
+    FROM votes JOIN sleeves ON sleeves.album_key = votes.album_key
+    WHERE is_dated = 1 AND retracted_at IS NULL AND verdict = 'like' ORDER BY vote_id
+  `.pipe(
+    Effect.flatMap(decodeRows(DatedRow)),
+    Effect.map((rows) => rows.map((row) => ({ ...row, isAside: false }))),
+    storageFailed("read the likes"),
+    Effect.withSpan("CrateStore.dated"),
+  );
+
+  const correct = Effect.fn("CrateStore.correct")(
+    function* (notes: ReadonlyArray<Rewritten>) {
+      yield* Effect.forEach(notes, rewrite, { discard: true });
+      yield* sql`UPDATE sleeves SET is_dated = 0`;
+    },
+    sql.withTransaction,
+    storageFailed("bring the likes up to date"),
+  );
+
   const arrange = Effect.fn("CrateStore.arrange")(
     function* (
       order: ReadonlyArray<AlbumKey>,
@@ -315,6 +341,8 @@ const makeCrateStore = Effect.gen(function* () {
     current,
     stock,
     arrange,
+    dated,
+    correct,
     castVote,
     setAside,
     undoVote,

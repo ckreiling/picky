@@ -83,6 +83,9 @@ const addSetAsideAndMeaning = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // When the listener put a waiting record at the back without judging it.
   yield* sql`ALTER TABLE sleeves ADD COLUMN aside_at TEXT`;
+  // The notes so far were written by rules that got some things wrong. The next start writes them again.
+  yield* sql`ALTER TABLE sleeves ADD COLUMN is_dated INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`UPDATE sleeves SET is_dated = 1`;
   // An earlier direction that comes back has already used up some of its votes.
   yield* sql`ALTER TABLE directions ADD COLUMN votes_used INTEGER NOT NULL DEFAULT 0`;
   yield* sql`ALTER TABLE digs ADD COLUMN meaning TEXT CHECK (meaning IS NULL OR json_valid(meaning))`;
