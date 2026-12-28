@@ -47,6 +47,11 @@ const start = Effect.fnUntraced(function* (options: ServiceOptions) {
   return { url: clientUrl(options), stop: Scope.close(scope, Exit.void) };
 });
 
+/** Starts it again on the same data. On another port, or this process could reuse a connection that just closed. */
+const restart = Effect.fnUntraced(function* (options: ServiceOptions) {
+  return yield* start({ ...options, port: yield* freePort });
+});
+
 const get = (url: string, headers: Record<string, string> = {}) =>
   HttpClient.execute(HttpClientRequest.get(url).pipe(HttpClientRequest.setHeaders(headers)));
 
@@ -90,7 +95,7 @@ describe("the service", () => {
       assert.deepInclude(yield* overHttp.json, { mode: "fixture", remaining: total - 1, total });
       yield* before.stop;
 
-      const after = yield* start(options);
+      const after = yield* restart(options);
       const again = yield* connect(after.url);
       assert.deepStrictEqual((yield* again.openCrate({})).sleeve, crate.sleeve);
       assert.deepStrictEqual((yield* again.voteHistory({})).recent, [vote]);
@@ -217,7 +222,7 @@ describe("digging in live mode", () => {
       const { sleeve: waiting } = yield* client.openCrate({});
       yield* before.stop;
 
-      const after = yield* start(options);
+      const after = yield* restart(options);
       const again = yield* connect(after.url);
       assert.deepStrictEqual((yield* again.openCrate({})).sleeve, waiting);
       assert.deepStrictEqual((yield* again.listLikes({})).likes[0]?.sleeve, sleeve);

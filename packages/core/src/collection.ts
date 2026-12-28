@@ -29,8 +29,7 @@ const parseCsv = (text: string): ReadonlyArray<ReadonlyArray<string>> | undefine
         index += 1;
       } else state = "closed";
     } else if (letter === ",") endField();
-    else if (letter === "\n") endRow();
-    else if (letter === "\r") continue;
+    else if (letter === "\n" || letter === "\r") endRow();
     else if (state === "closed") return undefined;
     else if (letter === '"' && field === "") state = "quoted";
     else field += letter;
@@ -39,6 +38,9 @@ const parseCsv = (text: string): ReadonlyArray<ReadonlyArray<string>> | undefine
   endRow();
   return rows;
 };
+
+/** Every character that some program writes to end a line. */
+const LINE_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/;
 
 const plain = (name: string) => name.replace(/ \(\d+\)$/, "").trim();
 
@@ -64,7 +66,8 @@ export const readCollection = (
   if (id < 0 || artist < 0 || title < 0) return undefined;
   // No name has a line break in it. One that does took in the next row, with
   // everything between, so a damaged file could pass private notes off as a title.
-  if (rows.some((row) => [id, artist, title, label].some((at) => row[at]?.includes("\n")))) return undefined;
+  if (rows.some((row) => [id, artist, title, label].some((at) => LINE_BREAK.test(row[at] ?? ""))))
+    return undefined;
   const owned = new Map<number, OwnedRecord>();
   let skippedRows = 0;
   for (const row of rows) {

@@ -546,4 +546,81 @@ describe("Digger", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect("does not repeat a dig someone waited for, which already followed the change of taste", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        state.albums = many(1);
+        yield* digger.start;
+        yield* settle;
+        state.albums = [album(2, "Fusion", "Kite")];
+        yield* gate.close;
+        const waited = yield* Effect.forkChild(digger.dig(true));
+        yield* settle;
+        yield* digger.retune(listeners.setStance(fusion, "more"), "always");
+        yield* settle;
+        const { digs } = yield* listeners.listener;
+        yield* gate.open;
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(waited);
+        assert.strictEqual((yield* listeners.listener).digs, digs + 1);
+        assert.isNull((yield* digger.status).nextTryAt);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not make an interrupted dig wait for an older pause", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        yield* settle;
+        assert.isNotNull((yield* digger.status).nextTryAt);
+        yield* gate.close;
+        const waited = yield* Effect.forkChild(digger.dig(true));
+        yield* settle;
+        yield* Fiber.interrupt(waited);
+        state.albums = many(1);
+        yield* gate.open;
+        yield* settle;
+        assert.strictEqual((yield* crateKeys).length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not take an old like for a new one, and starts a new like with a short wait", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const store = yield* CrateStore;
+        const listeners = yield* ListenerStore;
+        yield* stock(many(9), "asked");
+        yield* settle;
+        const vote = Effect.fnUntraced(function* (verdict: "like" | "pass") {
+          const [front] = yield* crateKeys;
+          assert(front !== undefined);
+          yield* digger.follow(store.castVote(front, verdict));
+          yield* settle;
+        });
+        // An empty dig, then a like that finds nothing either. Its wait does not grow from the first.
+        yield* digger.dig(true);
+        yield* vote("like");
+        assert.strictEqual((yield* listeners.listener).digs, 2);
+        state.albums = [album(40, "Dub", "Label 1")];
+        yield* TestClock.adjust("5 minutes");
+        assert.strictEqual((yield* listeners.listener).grounded, 1);
+        // Another empty dig while that pick waits, then votes until the pick is gone.
+        yield* digger.dig(true);
+        const { digs } = yield* listeners.listener;
+        yield* vote("pass");
+        yield* vote("pass");
+        assert.strictEqual((yield* listeners.listener).grounded, 0);
+        assert.strictEqual((yield* listeners.listener).digs, digs);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

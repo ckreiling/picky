@@ -73,7 +73,9 @@ const make = Effect.gen(function* () {
   // What is left to do is state, not messages: a wake-up can be lost or doubled
   // without harm, because each dig decides what it owes once it has its turn.
   const wakeUps = yield* Queue.sliding<void>(1);
-  const wake = Effect.asVoid(Queue.offer(wakeUps, undefined));
+  /** Something happened that no dig has looked at yet. */
+  const isNews = yield* Ref.make(false);
+  const wake = Ref.set(isNews, true).pipe(Effect.andThen(Queue.offer(wakeUps, undefined)), Effect.asVoid);
   const turn = yield* Semaphore.make(1);
   const digging = yield* Ref.make(false);
   /** Held while a vote or a change of taste is made, and while a dig adds records. Taken after `turn`. */
@@ -84,6 +86,8 @@ const make = Effect.gen(function* () {
   const owed = yield* Ref.make(false);
   /** The listener asked for a dig now, so a pause does not hold it back. */
   const asked = yield* Ref.make(false);
+  /** The running dig was asked for like that. If it is cut short, the next one is too. */
+  const isUrgent = yield* Ref.make(false);
   const pause = yield* Ref.make<Pause | null>(null);
   /** Digs in a row that ended the same way without adding anything. */
   const streak = yield* Ref.make({ failed: false, length: 0 });
@@ -210,8 +214,10 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // This looks at everything up to now, so it answers every wake-up up to now.
         yield* Queue.clear(wakeUps);
+        yield* Ref.set(isNews, false);
         const listener = yield* listeners.listener;
         const isAsked = yield* Ref.getAndSet(asked, false);
+        if (wanted || isAsked) yield* Ref.set(isUrgent, true);
         const force = wanted || isAsked || (yield* Ref.get(owed)) || (yield* isLikeUnanswered(listener));
         // Kept until a dig has ended, so one that is cut short is not forgotten.
         if (force) yield* Ref.set(owed, true);
@@ -249,7 +255,8 @@ const make = Effect.gen(function* () {
           problem,
         };
         yield* listeners.logDig(report);
-        yield* Ref.set(answered, unansweredLike(listener));
+        const like = unansweredLike(listener);
+        if (like !== undefined) yield* Ref.set(answered, like);
         const failed = stopped !== null || (report.added === 0 && problem !== null);
         if (failed || report.added === 0) yield* rest(failed);
         else {
@@ -278,8 +285,13 @@ const make = Effect.gen(function* () {
       }
     },
     // A caller who leaves takes only their wait with them. The worker looks at what is left to do.
-    Effect.onInterrupt(() => wake),
-    Effect.ensuring(Ref.set(digging, false)),
+    Effect.onInterrupt(() =>
+      Ref.get(isUrgent).pipe(
+        Effect.flatMap((urgent) => (urgent ? Ref.set(asked, true) : Effect.void)),
+        Effect.andThen(wake),
+      ),
+    ),
+    Effect.ensuring(Ref.set(isUrgent, false).pipe(Effect.andThen(Ref.set(digging, false)))),
   );
 
   const work = Effect.gen(function* () {
@@ -298,11 +310,13 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // Read again here: a dig that someone waited for may have ended while this one waited its turn.
         const current = yield* Ref.get(pause);
+        if (current === null && !(yield* Ref.get(isNews))) return;
         const isPaused =
           current !== null && (yield* Clock.currentTimeMillis) < DateTime.toEpochMillis(current.until);
         if (isPaused && !(yield* Ref.get(asked))) {
           // A new like is worth a try after a dig that found nothing, but not while the catalog is down.
           if (current.failed || !(yield* isLikeUnanswered(yield* listeners.listener))) return;
+          yield* Ref.set(streak, { failed: false, length: 0 });
         }
         yield* digInTurn(false);
       }),

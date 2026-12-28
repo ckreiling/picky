@@ -315,6 +315,18 @@ describe("a collection export", () => {
     assert.isUndefined(
       readCollection(`${header}1,Someone,"Open,Kite,private\n2,Other,Live 7",Kite,\n3,Third,Three,Kite,`),
     );
+    for (const end of ["\r", "\r\n", "\v", "\u0085", "\u2028"]) {
+      assert.isUndefined(
+        readCollection(
+          `${header}1,Someone,"Open,Kite,private${end}2,Other,Live 7",Kite,\n3,Third,Three,Kite,`,
+        ),
+      );
+    }
+    // A program that ends lines with only a carriage return is still understood.
+    assert.strictEqual(
+      readCollection("release_id,Artist,Title\r1,Someone,One\r2,Other,Two")?.owned.length,
+      2,
+    );
     const note = readCollection(`${header}1,Someone,One,Kite,"two\nlines"`);
     assert.strictEqual(note?.owned.length, 1);
     // An inch mark inside a value is no quoting, and a row of another length is skipped.
