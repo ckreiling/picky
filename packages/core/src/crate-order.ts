@@ -32,6 +32,8 @@ import {
 
 /** Waiting records past this many are let go. A later dig can find them again. */
 const MOST_WAITING = 24;
+/** With a direction, a followed thread that has this many waiting can wait itself. */
+export const FOLLOWED = 2;
 /** With this many others waiting, a find for an earlier request is no longer needed. */
 const ENOUGH = 6;
 /** One record in this many comes from further away, so the crate keeps asking questions. */
@@ -84,6 +86,7 @@ export const foundOf = ({ evidence, lane, note, origin, release }: Waiting): Fou
     thread: null,
     own: { note, evidence },
     byMeaning: false,
+    meantFor: null,
   };
   const { own, query } = found;
   const { direction, thread } = askedFor(found, evidence, release);
@@ -100,6 +103,28 @@ export const foundOf = ({ evidence, lane, note, origin, release }: Waiting): Fou
 /** Whether the listener asked for this very artist. Then one more by them is the point, not a repetition. */
 const isAskedArtist = (release: Release, judgement: Judgement) =>
   judgement.named(release)?.at === "artist" || judgement.followed(release)?.kind === "artist";
+
+/** Whether a record was found for something the listener no longer asks for, and nothing else speaks for it. */
+export const isStale = (sleeve: Waiting, listener: Listener, judgement: Judgement) =>
+  writeNote(sleeve.release, foundOf(sleeve), listener, judgement).about === STALE;
+
+/**
+ * Lets go of the least of too many. What fits goes last, and the few on a
+ * followed thread go after that: the next dig would only look for them again.
+ */
+const trimmed = (queue: ReadonlyArray<Waiting>, judgement: Judgement): ReadonlyArray<Waiting> => {
+  const kept = [...queue];
+  const isScarce = ({ release }: Waiting) => {
+    const thread = judgement.followed(release);
+    return thread !== undefined && kept.filter((other) => isOn(other.release, thread)).length <= FOLLOWED;
+  };
+  while (kept.length > MOST_WAITING) {
+    const unfit = kept.findLastIndex((sleeve) => !judgement.fits(sleeve));
+    const plenty = unfit >= 0 ? unfit : kept.findLastIndex((sleeve) => !isScarce(sleeve));
+    kept.splice(plenty >= 0 ? plenty : kept.length - 1, 1);
+  }
+  return kept;
+};
 
 /** A note that is no longer the best thing to say about a waiting record. */
 export interface Rewritten extends Pick<Note, "evidence" | "lane" | "note"> {
@@ -174,6 +199,7 @@ export const arrangeCrate = (
         lane,
         fits,
         answers: judgement.answers(sleeve),
+        isMeant: match?.byMeaning === true,
         score:
           judgement.score(sleeve.release) +
           weight +
@@ -226,9 +252,13 @@ export const arrangeCrate = (
       : [];
     // With a direction the listener said where to look, so surprises wait their turn.
     const wantsSurprise = direction === null && (ordered.length - 1) % SURPRISE_EVERY === SURPRISE_EVERY - 2;
+    // What a search by meaning came close to is the best guess at a mood, so it comes first.
+    const meant = answers.filter(({ isMeant }) => isMeant);
     const pool =
       answers.length > 0
-        ? answers
+        ? meant.length > 0
+          ? meant
+          : answers
         : wantsSurprise && left.some(({ lane }) => isSurprise(lane))
           ? left.filter(({ lane }) => isSurprise(lane))
           : left;
@@ -244,9 +274,10 @@ export const arrangeCrate = (
   // Found for something the listener no longer asks for, and nothing else speaks for it.
   const fresh = queue.filter(({ about }) => about !== STALE);
   const kept = [
-    ...(isSettled && fresh.length >= ENOUGH ? fresh : queue)
-      .map(({ sleeve }) => sleeve)
-      .slice(0, MOST_WAITING),
+    ...trimmed(
+      (isSettled && fresh.length >= ENOUGH ? fresh : queue).map(({ sleeve }) => sleeve),
+      judgement,
+    ),
     // The listener was told that these wait, so they do, even when a request now rules them out.
     ...rest.filter(({ isAside, release }) => isAside && !isOwned(release)),
   ];
@@ -349,7 +380,7 @@ export const makeChooser = (listener: Listener, judgement: Judgement) => {
       .toSorted((a, b) => b.score - a.score);
 
   /** The albums a search for a mood came closest to, each once, in its own order. */
-  const closest = (releases: ReadonlyArray<Release>) => {
+  const closestOf = (releases: ReadonlyArray<Release>) => {
     const albums = new Set<string>();
     return releases.filter((release) => {
       if (!isAlbum(release) || judgement.isUnwanted(release)) return false;
@@ -378,10 +409,17 @@ export const makeChooser = (listener: Listener, judgement: Judgement) => {
   };
 
   return {
+    /** The albums that a search for a mood came closest to so far. */
+    meant: () =>
+      new Set(
+        lines
+          .filter(({ isMeant }) => isMeant)
+          .flatMap((line) => line.releases.map(({ source }) => albumKeyOf(source))),
+      ),
     /** Offers what one path found. */
     add: (path: SearchPath, releases: ReadonlyArray<Release>, byMeaning: boolean) => {
       const isMeant = path.isMood === true && byMeaning;
-      lines.push({ path, releases: isMeant ? closest(releases) : releases, isMeant, taken: 0 });
+      lines.push({ path, releases: isMeant ? closestOf(releases) : releases, isMeant, taken: 0 });
       // One search may spell a leader in a way that shows who another one meant.
       const all = lines.flatMap((line) => line.releases);
       leaderOf = makeLeaderKeys([...here, ...all].map(({ artist }) => artist));

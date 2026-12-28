@@ -40,7 +40,7 @@ const dubAnswer = (id: number, title: string, guesses: ReadonlyArray<string>) =>
   albumKey: AlbumKey.make(`discogs/release/${id}`),
   artist: "Null Island",
   title,
-  match: { facts: ["Dub"], guesses, unheard: guesses.length === 0 ? ["late night"] : [] },
+  match: { facts: ["Dub"], guesses, unheard: guesses.length === 0 ? ["late night"] : [], byMeaning: false },
 });
 
 const opened = Effect.gen(function* () {
@@ -185,6 +185,10 @@ describe("CratePage, without a service", () => {
           sleeve: silent,
           ahead: ["asked", "guess", "followed", ...Array.from({ length: 29 }, () => "open" as const)],
           remaining: 33,
+          steering: {
+            ...crateAt(0).steering,
+            answers: [dubAnswer(8, "Plain", []), dubAnswer(9, "Other", [])],
+          },
         }),
       )
         .loaded("history", noVotes)
@@ -290,7 +294,7 @@ describe("CratePage, without a service", () => {
       s.expect(Locator.text("No search by meaning is set up", { exact: false })).toExist();
 
       // From a record that only fits by its tags, the next stop is one with a guess.
-      const match = { facts: ["Dub"], guesses: [], unheard: ["late night"] };
+      const match = { facts: ["Dub"], guesses: [], unheard: ["late night"], byMeaning: false };
       s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers, match } }));
       s.expect(Locator.text("This record fits: Dub")).toExist();
       s.expect(Locator.text("Mood unknown: nothing says late night")).toExist();
@@ -303,6 +307,49 @@ describe("CratePage, without a service", () => {
         .expectMount(swipe)
         .mounted(RecordShown, keyAt(1));
       s.expect(heading("Second")).toExist();
+    }),
+  );
+
+  it.effect("lists every find by meaning, however far back, and calls a mood alone a guess", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CratePageNoDeps, {});
+      const reading = { ...noReading, search: "late night dub", styles: ["Dub"], moods: ["late night"] };
+      const direction = { text: "late night dub", scope: "lasting", votesLeft: null, reading } as const;
+      const plain = Array.from({ length: 10 }, (_, index) => dubAnswer(index + 10, `Plain ${index}`, []));
+      const meant = {
+        ...dubAnswer(30, "Afterglow", []),
+        match: {
+          facts: ["Dub"],
+          guesses: ["close in meaning to “late night”"],
+          unheard: [],
+          byMeaning: true,
+        },
+      };
+      const { steering } = crateAt(0);
+      const filling = { looked: 40, checked: 12, added: 8, isAnswering: false };
+      const dig = { digging: true, last: null, nextTryAt: null, progress: filling };
+      s.loaded("history", noVotes)
+        .loaded("crate", crateAt(0, { direction, steering: { ...steering, answers: [...plain, meant] } }))
+        .expectMount(swipe)
+        .expectMount(Overlay({}))
+        .mounted(RecordShown, keyAt(0));
+      s.expect(Locator.text("11 waiting fit, 1 found by meaning")).toExist();
+      s.expect(Locator.text("Afterglow by Null Island")).toExist();
+      s.expect(Locator.text("Plain 7 by Null Island"))
+        .toExist()
+        .expect(Locator.text("Plain 8 by Null Island"))
+        .toBeAbsent();
+      s.expect(Locator.text("2 more come up after these.")).toExist();
+
+      const guess = { ...meant, match: { ...meant.match, facts: [] } };
+      s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers: [guess] } }));
+      s.expect(Locator.text("1 waiting may fit, 1 found by meaning")).toExist();
+      s.expect(Locator.text("2 to go · 1 may fit")).toExist();
+
+      // What is left of the dig is not for the direction, so nothing promises more for it.
+      s.loaded("crate", crateAt(0, { direction, dig }));
+      s.expect(Locator.text("Not this record · Nothing in the crate fits yet")).toExist();
+      s.expect(Locator.text("Filling up the crate")).toExist();
     }),
   );
 

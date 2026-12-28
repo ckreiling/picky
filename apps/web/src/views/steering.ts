@@ -1,4 +1,4 @@
-import type { Answer, Crate, Direction, Follow, Match, ThreadRef } from "@picky/contracts";
+import type { AlbumKey, Answer, Crate, Direction, Follow, Match, ThreadRef } from "@picky/contracts";
 import { shortName } from "@picky/contracts";
 import { DateTime } from "effect";
 import type { Html } from "effect/ui/html";
@@ -45,7 +45,8 @@ export const moodAnswer = ({ facts, guesses, unheard }: Match) => {
 /** Why nothing that fits is here yet. */
 const missingText = ({ dig }: Crate) => {
   const { digging, last, nextTryAt, progress } = dig;
-  if (digging) {
+  // After what was asked for it only fills up the crate, so there is nothing to wait for here.
+  if (digging && progress?.isAnswering !== false) {
     return progress === null || progress.looked === 0
       ? "Digging for some…"
       : `Digging for some… ${progress.looked} looked at`;
@@ -73,13 +74,20 @@ export const directionAnswer = (crate: Crate): Verdict | undefined => {
   };
 };
 
+/** With only a mood to go by, nobody can say that one fits. */
+export const fitText = (answers: ReadonlyArray<Answer>) => {
+  if (answers.every(({ match }) => match.facts.length === 0)) return "may fit";
+  return answers.length === 1 ? "fits" : "fit";
+};
+
 /** How many records wait for the direction, and how many of those by a guess. */
 export const answersText = (answers: ReadonlyArray<Answer>) => {
+  const meant = answers.filter(({ match }) => match.byMeaning).length;
   const guesses = answers.filter(({ match }) => match.guesses.length > 0).length;
-  // With only a mood to go by, nobody can say that one fits.
-  if (answers.every(({ match }) => match.facts.length === 0)) return `${answers.length} waiting may fit`;
-  const count = `${answers.length} waiting ${answers.length === 1 ? "fits" : "fit"}`;
-  return guesses === 0 ? count : `${count}, ${guesses} with a mood guess`;
+  const isGuess = answers.every(({ match }) => match.facts.length === 0);
+  const count = `${answers.length} waiting ${fitText(answers)}`;
+  if (meant > 0) return `${count}, ${meant} found by meaning`;
+  return guesses === 0 || isGuess ? count : `${count}, ${guesses} with a mood guess`;
 };
 
 /** What a direction without a search does. */
@@ -117,9 +125,8 @@ export const steeringPanel = <M>(
   options: {
     readonly isBusy: boolean;
     readonly onClear: M;
-    readonly onSkip: M;
     /** Brings up one of the waiting records. The one on top waits at the back. */
-    readonly onJump: (answer: Answer) => M;
+    readonly onJump: (record: { readonly albumKey: AlbumKey }) => M;
     readonly onDig: M;
     readonly onUnfollow: (thread: ThreadRef) => M;
   },
@@ -127,6 +134,8 @@ export const steeringPanel = <M>(
   const { dig, direction, next, sleeve, steering } = crate;
   const { answers, currentFits, following, hasMeaning, match, nextFits, waiting } = steering;
   if (direction === null && following.length === 0) return null;
+  // What was found by meaning is always on the list, wherever it waits.
+  const listed = answers.filter(({ match }, position) => position < MOST_ANSWERS || match.byMeaning);
   const answered = directionAnswer(crate);
   const mood = match === null ? "" : moodAnswer(match);
   const quiet = quietText(direction);
@@ -196,7 +205,8 @@ export const steeringPanel = <M>(
   /** The way to a followed thread, when the record on top is on none. */
   const towardsThread = () => {
     if (sleeve === null || currentFits) return false;
-    if (nextFits && next !== null) return way("skip", `Next: ${nameOf(next)}`, "Skip to it", options.onSkip);
+    if (nextFits && next !== null)
+      return way("skip", `Next: ${nameOf(next)}`, "Skip to it", options.onJump(next));
     return !dig.digging && waiting === 0 && digForSome();
   };
 
@@ -208,24 +218,22 @@ export const steeringPanel = <M>(
       .children(
         h.summary.class("link").children(answersText(answers)),
         h.ul.children(
-          answers
-            .slice(0, MOST_ANSWERS)
-            .map((other) =>
-              h.li
-                .key(other.albumKey)
-                .children(
-                  h.button
-                    .class("link")
-                    .attrs({ type: "button", title: "Bring it up now", dir: "auto" })
-                    .disabled(options.isBusy)
-                    .on("click", options.onJump(other))
-                    .children(nameOf(other)),
-                  h.span.children(matchText(other.match)),
-                ),
-            ),
+          listed.map((other) =>
+            h.li
+              .key(other.albumKey)
+              .children(
+                h.button
+                  .class("link")
+                  .attrs({ type: "button", title: "Bring it up now", dir: "auto" })
+                  .disabled(options.isBusy)
+                  .on("click", options.onJump(other))
+                  .children(nameOf(other)),
+                h.span.children(matchText(other.match)),
+              ),
+          ),
         ),
-        answers.length > MOST_ANSWERS &&
-          h.p.key("more").children(`${answers.length - MOST_ANSWERS} more come up after these.`),
+        answers.length > listed.length &&
+          h.p.key("more").children(`${answers.length - listed.length} more come up after these.`),
         direction !== null &&
           direction.reading.moods.length > 0 &&
           !hasMeaning &&

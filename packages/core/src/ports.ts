@@ -15,6 +15,7 @@ import type {
   ReleaseId,
   ReleaseNotFound,
   Sleeve,
+  SleeveGone,
   SleeveNotCurrent,
   Stance,
   StorageFailed,
@@ -66,11 +67,11 @@ export class CrateStore extends Context.Service<
     readonly dated: Effect.Effect<ReadonlyArray<Dated>, StorageFailed>;
     /** Replaces the notes of liked records. After this they are up to date. */
     correct(notes: ReadonlyArray<Rewritten>): Effect.Effect<void, StorageFailed>;
-    /** Puts the current record behind all others, without a vote. `next` comes up, if it still waits. */
+    /** Puts the current record behind all others, without a vote. `next` comes up, and nothing changes without it. */
     setAside(
       albumKey: AlbumKey,
       next?: AlbumKey,
-    ): Effect.Effect<{ readonly albumKey: AlbumKey }, SleeveNotCurrent | StorageFailed>;
+    ): Effect.Effect<{ readonly albumKey: AlbumKey }, SleeveGone | SleeveNotCurrent | StorageFailed>;
     castVote(albumKey: AlbumKey, verdict: Verdict): Effect.Effect<Vote, SleeveNotCurrent | StorageFailed>;
     /** Also takes out the waiting records whose note relies on this vote. Undoing twice changes nothing. */
     undoVote(voteId: VoteId): Effect.Effect<{ readonly albumKey: AlbumKey }, VoteNotLatest | StorageFailed>;

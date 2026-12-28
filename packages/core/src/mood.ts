@@ -167,7 +167,8 @@ const capital = (word: string) => `${word.slice(0, 1).toUpperCase()}${word.slice
 /**
  * Guesses whether a record has some moods. A style the listener asked for by
  * name never speaks against it: "late night free jazz" is what they want. One
- * tag alone is no guess at all: most soul-jazz is not for late at night.
+ * tag alone is no guess at all, also when it leans towards two moods: most
+ * soul-jazz is not for late at night.
  */
 export const guessMood = (
   release: Release,
@@ -179,21 +180,30 @@ export const guessMood = (
   const hints = phrases.flatMap((phrase) => {
     const mood = said.get(phrase);
     if (mood === undefined) return [];
-    const word = mood.titles.find((one) => title.has(one));
-    const tag = styles.find((style) => mood.tags.includes(style));
+    const words = mood.titles.filter((word) => title.has(word));
+    const tags = styles.filter((style) => mood.tags.includes(style));
     const isAgainst = styles.some((style) => mood.against.includes(style));
-    const why = [
-      ...(word === undefined ? [] : [`“${capital(word)}” in the title`]),
-      ...(tag === undefined ? [] : [`tagged ${tag}`]),
-    ].join(" and ");
-    const worth = (word === undefined ? 0 : TITLE) + (tag === undefined ? 0 : TAG);
-    return [{ phrase, why, score: worth - (isAgainst ? AGAINST : 0) }];
+    return [{ phrase, mood, words, tags, isAgainst }];
   });
-  const score = hints.reduce((sum, hint) => sum + hint.score, 0);
-  const spoken = score >= TITLE ? hints.filter((hint) => hint.why !== "" && hint.score > 0) : [];
+  // Each word and each tag counts once, however many of the moods it speaks for.
+  const words = new Set(hints.flatMap((hint) => hint.words));
+  const tags = new Set(hints.flatMap((hint) => hint.tags));
+  const against = new Set(hints.flatMap(({ isAgainst, mood }) => (isAgainst ? [mood] : [])));
+  const score = words.size * TITLE + tags.size * TAG - against.size * AGAINST;
+  const spoken =
+    score < TITLE
+      ? []
+      : hints.filter(
+          (hint) => hint.words.length * TITLE + hint.tags.length * TAG > (hint.isAgainst ? AGAINST : 0),
+        );
+  const why = (hint: (typeof hints)[number]) =>
+    [
+      ...hint.words.slice(0, 1).map((word) => `“${capital(word)}” in the title`),
+      ...(hint.tags.length === 0 ? [] : [`tagged ${hint.tags.slice(0, 2).join(" and ")}`]),
+    ].join(", ");
   return {
     score,
-    reasons: spoken.map(({ phrase, why }) => `${phrase} (${why})`),
+    reasons: spoken.map((hint) => `${hint.phrase} (${why(hint)})`),
     unheard: phrases.filter((phrase) => spoken.every((hint) => hint.phrase !== phrase)),
   };
 };

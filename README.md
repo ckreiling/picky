@@ -117,7 +117,7 @@ Discogs finds records by fact: a style, a country, a year, a label, a player. Wi
 3. Run `bun run picky doctor --live`. It searches the catalog as a dig does, and fails if Discogs had to stand in.
 4. Restart Picky. The log says whether it searches by meaning.
 
-To see it work, tune the dig to something no tag says, such as "warm spiritual jazz, late at night". The records found by meaning come first, the panel at the top counts and lists them, and "Why this record" says how each was found. Without a catalog, moods are guessed from titles and tags alone, and the list says so. If Pinecone fails, Discogs stands in and the same line says why.
+To see it work, tune the dig to something no tag says, such as "warm spiritual jazz, late at night". The records found by meaning come first, the panel at the top counts them and always lists every one, and "Why this record" says how each was found. Without a catalog, moods are guessed from titles and tags alone, and the list says so. If Pinecone fails, Discogs stands in and the same line says why.
 
 Each document in the index stands for one Discogs release and has a `description` that Pinecone embeds. [`pinecone.ts`](packages/connectors/src/pinecone.ts) has the other fields.
 
@@ -136,8 +136,8 @@ Votes and the agent's conversation are SQLite files in `~/.local/share/picky`, w
 ## Limits
 
 - **Picky digs only while the service runs**, and only when the crate runs low, you ask, or you change your taste. There is no nightly dig.
-- **Tuning understands styles, genres, places, years, common words for a mood, and words to leave out.** It uses lists of words, not a model. It looks for anything else as a name or plain text, and tells you so. With a style and a name in one request, such as “dub by” someone, it looks for the style. A request with only styles, places and years is never taken for a title.
-- **A mood is a guess.** Picky has not heard the record. It goes by a word in the title, by tags that lean that way, and by how close the catalog's description is to the mood. "Blue Night" can be a loud record.
+- **Tuning understands styles, genres, places, years, common words for a mood, and words to leave out.** It uses lists of words, not a model. It looks for anything else as a name or plain text, and tells you so. A comma separates: "dub, jazz" is two things. With a style and a name in one request, such as “dub by” someone, it looks for the style. A request with only styles, places and years is never taken for a title.
+- **A mood is a guess.** Picky has not heard the record. It goes by words in the title and tags that lean that way, at least one word or two tags, and by how close the catalog's description is to the mood. "Blue Night" can be a loud record.
 - **The live agent has had one short test.** The model answered a greeting through OpenCode Go. Its use of Picky's tools is tested only offline.
 - **YouTube decides what plays.** From some networks, such as a server's, it asks for a sign-in that an embedded player cannot give. Picky can only tell you and link to the video.
 - **Players, artists and labels are told apart by their Discogs id.** Your collection export and records from older versions only have names, so there two of one name count as one.

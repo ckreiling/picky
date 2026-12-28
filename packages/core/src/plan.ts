@@ -1,6 +1,6 @@
 import { type AlbumKey, labelOf, type Lane, type Release, type ThreadRef } from "@picky/contracts";
 
-import { mayBeName } from "./direction.ts";
+import { leftToFind } from "./direction.ts";
 import { describeMoods, stylesFor } from "./mood.ts";
 import type { Judged, Judgement, Listener } from "./taste.ts";
 import {
@@ -23,6 +23,8 @@ interface Years {
 export interface CatalogQuery {
   /** Plain words, for a search by meaning. */
   readonly text: string;
+  /** What to look for instead where only the very words can be found. */
+  readonly plain?: string;
   /** Any of these styles, or any of these genres. A search takes one kind or the other. */
   readonly styles?: ReadonlyArray<string>;
   readonly genres?: ReadonlyArray<string>;
@@ -72,6 +74,8 @@ export interface Origin {
   readonly own: { readonly note: string; readonly evidence: ReadonlyArray<string> } | null;
   /** Whether a search by meaning found it, not one by facts. */
   readonly byMeaning: boolean;
+  /** The direction for whose mood a search by meaning came close to it, whatever found it first. */
+  readonly meantFor: string | null;
 }
 
 const SCENES: ReadonlyArray<{ readonly style: string; readonly country?: string; readonly years: Years }> = [
@@ -251,6 +255,9 @@ const kindredPath = (seed: Judged, digs: number): SearchPath => {
   };
 };
 
+const describeSought = (moods: ReadonlyArray<string>, words: string) =>
+  [describeMoods(moods), words].filter((part) => part !== "").join(", ");
+
 const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath> => {
   if (direction === null) return [];
   const { countries, deep, genres, moods, search, styles, years } = direction.reading;
@@ -259,8 +266,11 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
   const when = years === null ? {} : { years };
   const hasFacts = [...styles, ...genres, ...countries].length > 0 || years !== null;
   const places = (countries.length === 0 ? [undefined] : countries).slice(0, 2);
-  // Without a fact to hold on to, a mood means the styles that lean towards it.
-  const leaning = hasFacts || moods.length === 0 ? [] : rotate(stylesFor(moods), digs);
+  /** What is neither a fact nor a mood, such as "piano". Only a search for the words can answer it. */
+  const words = leftToFind(search).join(" ");
+  // With only a mood to go by, the search starts from the styles that lean towards it.
+  const leaning = hasFacts || moods.length === 0 || words !== "" ? [] : rotate(stylesFor(moods), digs);
+  const isInWords = !hasFacts && moods.length > 0 && words !== "";
   const sorts: ReadonlyArray<Pick<CatalogQuery, "genres" | "styles">> = [
     ...styles.map((style) => ({ styles: [style] })),
     ...genres.map((genre) => ({ genres: [genre] })),
@@ -275,7 +285,7 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
   const byFacts = (country: string | undefined, index: number): SearchPath => ({
     ...asked,
     query: {
-      text: search,
+      text: isInWords ? words : search,
       ...when,
       ...rotate(sorts, digs + index)[0],
       ...inCountry(country),
@@ -286,7 +296,7 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
   });
   return [
     // As a name. "Copper Kettle Theme" has a style in it, but it is a title.
-    ...(mayBeName(search)
+    ...(words !== ""
       ? [{ ...asked, isName: true, query: { text: search, depth: "wanted", limit: WIDTH } } as const]
       : []),
     // By meaning, held to the facts it named. The facts take care of themselves, so the words are for the mood.
@@ -294,7 +304,8 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
       ...asked,
       ...(moods.length > 0 && { isMood: true }),
       query: {
-        text: moods.length > 0 ? describeMoods(moods) : search,
+        text: moods.length > 0 ? describeSought(moods, words) : search,
+        ...(words !== "" && moods.length > 0 && { plain: words }),
         ...when,
         ...wide,
         ...inCountry(country),
@@ -303,7 +314,7 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
       },
     })),
     // By the same facts, starting from what collectors want.
-    ...((hasFacts || leaning.length > 0) && !deep ? places.map(byFacts) : []),
+    ...((hasFacts || leaning.length > 0 || isInWords) && !deep ? places.map(byFacts) : []),
   ];
 };
 

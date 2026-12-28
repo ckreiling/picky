@@ -1,5 +1,4 @@
 import {
-  type Ahead,
   AlbumKey,
   Crate,
   DirectionScope,
@@ -52,7 +51,7 @@ import {
 import { evidenceList, laneText, notice, pressingOf, stanceNotice, turnedText } from "./facts.ts";
 import { discogsLink, listenButton, VideoPanel, WatchButton } from "./listen.ts";
 import { cover, vinyl } from "./sleeve.ts";
-import { steeringPanel } from "./steering.ts";
+import { fitText, steeringPanel } from "./steering.ts";
 import { holeButtons, rabbitHoles, trailChips } from "./trails.ts";
 import { TuneDialog } from "./tune-dialog.ts";
 
@@ -104,7 +103,7 @@ const latestVote = (
 const failed = (error: { readonly _tag: string; readonly message: string }) =>
   CratePageMessage.Failed({
     reason: failureText(error),
-    stale: error._tag === "SleeveNotCurrent" || error._tag === "VoteNotLatest",
+    stale: error._tag === "SleeveNotCurrent" || error._tag === "SleeveGone" || error._tag === "VoteNotLatest",
   });
 
 /** What the search by meaning brought in, when one is set up. Ends the sentence before it. */
@@ -118,13 +117,11 @@ const meaningText = ({ added, meaning }: DigReport) => {
 const MOST_AHEAD = 30;
 
 /** How much is left, and how much of it is for each thing that the listener asked for. */
-const leftText = ({ ahead, remaining }: Crate) => {
-  const count = (...kinds: ReadonlyArray<Ahead>) => ahead.filter((kind) => kinds.includes(kind)).length;
-  const asked = count("asked", "guess");
-  const followed = count("followed");
+const leftText = ({ ahead, remaining, steering: { answers } }: Crate) => {
+  const followed = ahead.filter((kind) => kind === "followed").length;
   return [
     remaining === 0 ? "" : `${remaining} to go`,
-    asked === 0 ? "" : `${asked} ${asked === 1 ? "fits" : "fit"}`,
+    answers.length === 0 ? "" : `${answers.length} ${fitText(answers)}`,
     followed === 0 ? "" : `${followed} followed`,
   ]
     .filter((text) => text !== "")
@@ -619,7 +616,6 @@ export const CratePageNoDeps = Html.component({
       steeringPanel(h, crate, {
         isBusy: model.leaving !== null || model.undoing,
         onClear: CratePageMessage.ClearedDirection(),
-        onSkip: CratePageMessage.RequestedAside(),
         onJump: ({ albumKey }) => CratePageMessage.RequestedJump({ albumKey }),
         onDig: CratePageMessage.RequestedDig(),
         onUnfollow: (thread) => CratePageMessage.ToggledThread({ thread, stance: "auto" }),

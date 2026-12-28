@@ -20,11 +20,20 @@ export const openCrate = implement(
     const listeners = yield* ListenerStore;
     const digger = yield* Digger;
     const { hasMeaning } = yield* ReleaseCatalog;
-    const listener = yield* listeners.listener;
-    const crate = yield* store.current;
+    const { crate, listener } = yield* Effect.all({
+      listener: listeners.listener,
+      crate: store.current,
+    }).pipe(
+      // Two reads. A vote in between would make them say different things, so then both are done again.
+      Effect.repeat({
+        times: 3,
+        while: ({ crate, listener }) =>
+          crate.sleeve?.albumKey !== listener.waiting[0]?.albumKey ||
+          crate.remaining !== listener.waiting.length,
+      }),
+    );
     const judgement = judgementOf(listener);
     const isCurrent = ({ albumKey }: { readonly albumKey: string }) => albumKey === crate.sleeve?.albumKey;
-    // Read apart from the crate, so find the current record by its key: a vote may have come in between.
     const current = listener.waiting.find(isCurrent);
     const behind = listener.waiting.filter((sleeve) => !isCurrent(sleeve));
     const [next] = behind;
@@ -50,7 +59,12 @@ export const openCrate = implement(
       next:
         next === undefined
           ? null
-          : { artist: next.release.artist, title: next.release.title, coverUrl: next.release.coverUrl },
+          : {
+              albumKey: next.albumKey,
+              artist: next.release.artist,
+              title: next.release.title,
+              coverUrl: next.release.coverUrl,
+            },
       steering: {
         following: listener.stances
           .filter(({ stance }) => stance === "more")

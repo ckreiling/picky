@@ -298,7 +298,9 @@ const simple = (text: string) =>
   ` ${text
     .toLowerCase()
     .replace(/[-–/]/g, " ")
-    .replace(/[^\p{L}\p{N}&\s]/gu, " ")
+    // The end of a part, so that "dub, jazz" is two things and "dub jazz" is one.
+    .replace(/[.,;:!?]+(?=\s|$)/g, " | ")
+    .replace(/[^\p{L}\p{N}&|\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()} `;
 
@@ -388,13 +390,27 @@ const DECADE_NAME = new RegExp(
 /** Words that only say something about a time, when there is one. */
 const TIME_WORD = /^(?:after|around|before|between|circa|early|era|late|mid|since|till?|to|until)$/;
 
-/** Whether some words say more than styles, places, years and moods, so that they may be a name. */
-export const mayBeName = (search: string) => {
+/** The words that are no style, place, year or mood. They may be a name, or what a record is about. */
+export const leftToFind = (search: string): ReadonlyArray<string> => {
   const isDated = yearsIn(search) !== null;
   const timeless = search.replace(DECADE, " ").replace(DECADE_NAME, " ").replace(YEAR, " ");
-  return wordsToFind(recogniseMoods(recognise(timeless).rest).rest).some(
+  return wordsToFind(recogniseMoods(recognise(timeless).rest).rest).filter(
     (word) => !isDated || !TIME_WORD.test(word),
   );
+};
+
+/** Words that mean little, but not in a title such as "Kind of Blue". */
+const VAGUE = /^(?:bit|feel(?:ing)?|kind|mood|sort|sounds?|things?|vibes?)$/i;
+
+/**
+ * The words that a name has to have. One word that is left of a phrase such as
+ * "kind of blue" is not the name of anything, so then all of them count.
+ */
+export const nameToFind = (search: string): ReadonlyArray<string> => {
+  if (leftToFind(search).length === 0) return [];
+  const words = wordsToFind(search);
+  const all = wordsOf(search);
+  return words.length === 1 && all.some((word) => VAGUE.test(word)) ? all : words;
 };
 
 /** Reads a direction. The search words leave out what the listener does not want. */
@@ -402,16 +418,16 @@ export const readDirection = (text: string): Reading => {
   const deep = new RegExp(DEEP.source, "i").test(text);
   const wanted = text.replace(DEEP, " ");
   const refused = [...wanted.matchAll(REFUSAL)].map(({ groups }) => groups?.["what"] ?? "").join(" . ");
-  const words = wanted
+  const parts = wanted
     .replace(REFUSAL, " ")
     .replace(
       /\b(?:more|please|just|only|but|especially|anything that|give me|i want|i'd like|this week|tonight|for now)\b/gi,
       " ",
     )
-    .replace(/[\s.,;!?]+/g, " ")
     .trim();
+  const words = parts.replace(/[\s.,;!?]+/g, " ").trim();
   const search = wordsToFind(words).length === 0 ? "" : words;
-  const { countries, genres, rest, styles } = recognise(search);
+  const { countries, genres, rest, styles } = recognise(search === "" ? "" : parts);
   const no = recognise(refused);
   return {
     search,

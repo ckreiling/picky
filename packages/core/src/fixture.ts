@@ -229,6 +229,7 @@ export const fixturePicks: ReadonlyArray<Pick> = records.map(({ evidence, note, 
     thread: null,
     own: { note, evidence },
     byMeaning: false,
+    meantFor: null,
   },
 }));
 
@@ -278,6 +279,7 @@ const rank = (releases: ReadonlyArray<Release>, text: string) => {
 const finds = (ranked: ReturnType<typeof rank>) => ({
   releases: ranked.map(({ release }) => release),
   byMeaning: false,
+  meantFor: null,
   trouble: null,
 });
 
@@ -299,10 +301,13 @@ export const FixtureCatalog = Layer.succeed(
         finds(
           rank(
             catalog.filter((release) => fits(release, query)),
-            query.text,
+            query.plain ?? query.text,
           )
             // A record without the words is no answer to them.
-            .filter(({ score }) => hasFacts(query) || (score > 0 && score === wordsToFind(query.text).length))
+            .filter(
+              ({ score }) =>
+                hasFacts(query) || (score > 0 && score === wordsToFind(query.plain ?? query.text).length),
+            )
             .slice(0, query.limit),
         ),
       ),

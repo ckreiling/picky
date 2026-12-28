@@ -9,6 +9,7 @@ import {
   type ThreadRef,
 } from "@picky/contracts";
 
+import { leftToFind } from "./direction.ts";
 import type { Origin } from "./plan.ts";
 import type { Judged, Judgement, Listener } from "./taste.ts";
 import {
@@ -399,7 +400,7 @@ const moodText = ({ guesses, unheard }: Match) =>
 const answersDirection = (
   release: Release,
   { direction }: Listener,
-  { facts, guesses, unheard }: Match,
+  match: Match,
   followed: Body | undefined,
   tie: Tie | undefined,
 ): Body => {
@@ -407,7 +408,8 @@ const answersDirection = (
   const text = direction?.text ?? "";
   const wanted = stylesOf(release).filter((style) => styles.includes(style));
   const matched = wanted.length > 0 ? wanted : release.genres.filter((genre) => genres.includes(genre));
-  const mood = moodText({ facts, guesses, unheard });
+  const { facts, guesses } = match;
+  const mood = moodText(match);
   const others = stylesOf(release)
     .filter((style) => !matched.includes(style))
     .slice(0, 2);
@@ -604,7 +606,8 @@ export const writeNote = (
   }
   if (followed !== undefined) return say("asked", followed);
   if (direction !== null && judgement.isFoundFor(release, direction)) {
-    const text = quote(direction);
+    // A mood was not part of what the catalog looked for, unless by meaning.
+    const text = quote(byMeaning ? direction : leftToFind(direction).join(" ") || direction);
     const catalog = release.source._tag === "Fixture" ? "The invented catalog" : "Discogs";
     return say(
       "asked",
@@ -615,9 +618,12 @@ export const writeNote = (
             byMeaning
               ? `The catalog puts this near ${text}, though its tags do not say so outright.`
               : `${catalog} lists this for ${text}, though its tags do not say so outright.`,
+            match === undefined || match.unheard.length === 0
+              ? ""
+              : `Nothing in the catalog says ${list(match.unheard)}.`,
             sentence(edition(release), filedUnder(release)),
           ),
-          [`Your direction: ${direction}`],
+          [`Your direction: ${direction}`, ...(match?.guesses ?? [])],
         ),
         release,
         tie,

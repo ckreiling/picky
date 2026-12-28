@@ -240,12 +240,14 @@ export type Follow = typeof Follow.Type;
 /**
  * How a record answers the direction. Facts are in the catalog. Guesses are
  * Picky's own, about a mood that nobody can look up, each with what it goes by.
- * `unheard` has the moods that nothing speaks for.
+ * `unheard` has the moods that nothing speaks for. `byMeaning` says that a search
+ * by meaning came close to it, which is the best guess there is.
  */
 export const Match = Schema.Struct({
   facts: Schema.Array(Schema.String),
   guesses: Schema.Array(Schema.String),
   unheard: Schema.Array(Schema.String),
+  byMeaning: Schema.Boolean,
 });
 export type Match = typeof Match.Type;
 
@@ -275,7 +277,12 @@ export const Crate = Schema.Struct({
   trails: Schema.Array(Trail),
   /** The record after this one, so the page can load its cover early and say what comes. */
   next: Schema.NullOr(
-    Schema.Struct({ artist: Schema.String, title: Schema.String, coverUrl: Schema.NullOr(Schema.String) }),
+    Schema.Struct({
+      albumKey: AlbumKey,
+      artist: Schema.String,
+      title: Schema.String,
+      coverUrl: Schema.NullOr(Schema.String),
+    }),
   ),
   /** How the crate answers the direction and the threads the listener asked for more of. */
   steering: Schema.Struct({

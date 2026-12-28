@@ -69,7 +69,7 @@ const second: Answer = {
   albumKey: AlbumKey.make("discogs/release/2"),
   artist: "Null Island",
   title: "Second",
-  match: { facts: ["Soundtrack"], guesses: [], unheard: [] },
+  match: { facts: ["Soundtrack"], guesses: [], unheard: [], byMeaning: false },
 };
 
 const trailsAt = (stance: Stance): Crate["trails"] => [
@@ -135,14 +135,20 @@ export const FakeService = Layer.effect(
               return crateAt(position, {
                 direction,
                 trails: trailsAt(stance),
-                next: next === undefined ? null : { artist: next.artist, title: next.title, coverUrl: null },
+                next:
+                  next === undefined
+                    ? null
+                    : { albumKey: second.albumKey, artist: next.artist, title: next.title, coverUrl: null },
                 steering: {
                   following: stance === "more" ? [{ thread: dub, here: position === 0, waiting: 0 }] : [],
                   // Only the second record is what a direction asks for.
                   currentFits: position === 1,
                   nextFits: position === 0,
                   waiting: position === 0 ? 1 : 0,
-                  match: position === 1 ? { facts: ["Soundtrack"], guesses: [], unheard: [] } : null,
+                  match:
+                    position === 1
+                      ? { facts: ["Soundtrack"], guesses: [], unheard: [], byMeaning: false }
+                      : null,
                   answers: position === 0 && direction !== null && next !== undefined ? [second] : [],
                   hasMeaning: false,
                 },

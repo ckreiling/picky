@@ -7,6 +7,7 @@ import {
   CollectionUnreadable,
   InferenceDisabled,
   ReleaseNotFound,
+  SleeveGone,
   SleeveNotCurrent,
   StorageFailed,
   UpstreamUnavailable,
@@ -107,11 +108,11 @@ export const setAside = defineContract("setAside", {
   surfaces: ["rpc"],
   input: Schema.Struct({
     albumKey: AlbumKey,
-    /** The waiting record to bring up. The next one in order comes up when it no longer waits. */
+    /** The waiting record to bring up. When it no longer waits, nothing changes. */
     next: Schema.optionalKey(AlbumKey),
   }),
   output: Schema.Struct({ albumKey: AlbumKey }),
-  failure: Schema.Union([SleeveNotCurrent, StorageFailed]),
+  failure: Schema.Union([SleeveGone, SleeveNotCurrent, StorageFailed]),
 });
 
 export const voteHistory = defineContract("voteHistory", {

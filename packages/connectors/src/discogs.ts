@@ -148,6 +148,8 @@ const REQUESTS_A_MINUTE = 54;
  * before: enough for its searches and the first few records.
  */
 const KEPT_FOR_REQUESTS = { awaited: 12, quiet: 24 };
+/** Discogs allows 60, so these fit in what is never used otherwise. */
+const PROBES = { most: 5, every: "5 seconds" } as const;
 
 /**
  * Everything Picky asks of Discogs goes through here: at most so many requests
@@ -158,7 +160,7 @@ export const makeDiscogs = Effect.fnUntraced(function* (
   http: HttpClient.HttpClient,
   gateway: ConnectorGateway["Service"],
 ) {
-  const turns = yield* makePace(REQUESTS_A_MINUTE, "1 minute", KEPT_FOR_REQUESTS);
+  const turns = yield* makePace(REQUESTS_A_MINUTE, "1 minute", KEPT_FOR_REQUESTS, PROBES);
   return {
     readRelease: yield* askOnce(readRelease(http, gateway, turns), { capacity: 500, keep: "1 hour" }),
     searchReleases: searchReleases(
@@ -282,7 +284,7 @@ const searchReleases =
           new URLSearchParams({
             type: "release",
             format: "LP",
-            ...(Object.keys(facts).length === 0 ? { q: query.text } : facts),
+            ...(Object.keys(facts).length === 0 ? { q: query.plain ?? query.text } : facts),
             sort: "want",
             sort_order: "desc",
             per_page: `${query.limit}`,

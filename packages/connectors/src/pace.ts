@@ -1,6 +1,6 @@
 import { InBackground } from "@picky/core";
 import type { Turns } from "./call.ts";
-import { Clock, Duration, Effect, Semaphore } from "effect";
+import { Clock, Duration, Effect, Latch, Semaphore } from "effect";
 
 /** How many starts to keep free for work that matters more. */
 export interface Reserve {
@@ -8,6 +8,14 @@ export interface Reserve {
   readonly awaited: number;
   /** What nobody waits for leaves these. */
   readonly quiet: number;
+}
+
+/** Requests past the limit, to find out whether others still use the account. */
+export interface Probes {
+  /** How many in any stretch of time. The limit and these together have to stay below the real one. */
+  readonly most: number;
+  /** How long the last answer has to be ago. */
+  readonly every: Duration.Input;
 }
 
 /**
@@ -19,36 +27,59 @@ export interface Reserve {
  *
  * The other side may count more than this does: another copy of Picky on the
  * same account, or this one before a restart. `learn` takes what it counted,
- * and leaves room for the difference until that has passed.
+ * and leaves room for the difference. Nobody says when those requests were, so
+ * they count until a newer answer has a lower number, or for a whole stretch.
+ * What was just asked for does not sit that out: it sends a probe now and then.
  */
 export const makePace = Effect.fnUntraced(function* (
   limit: number,
   window: Duration.Input,
   reserve: Reserve,
+  probes: Probes,
 ) {
   const span = Duration.toMillis(window);
+  const probeEvery = Duration.toMillis(probes.every);
   let started: ReadonlyArray<number> = [];
-  /** Starts that someone else made, and when that was known. They pass evenly, because nobody says when each was. */
-  let others = { count: 0, at: 0 };
-  const othersAt = (now: number) => Math.ceil(others.count * Math.max(0, 1 - (now - others.at) / span));
+  /** Starts that someone else made, as of the newest request with an answer. */
+  let others = { count: 0, asOf: -Infinity };
+  let probed: ReadonlyArray<number> = [];
+  /** Lets those who wait look again, because the other side counted something else. */
+  const news = yield* Latch.make(false);
+  /** When the next probe may go. */
+  const probeAt = (now: number) => {
+    probed = probed.filter((at) => at > now - span);
+    const [oldest = -Infinity] = probed;
+    return probed.length < probes.most
+      ? Math.max(others.asOf, probed.at(-1) ?? -Infinity) + probeEvery
+      : oldest + span;
+  };
   /** Starts at the first moment when fewer than `most` did lately. Says whether that was before `end`. */
-  const start = (most: number, end = Infinity): Effect.Effect<boolean> =>
+  const start = (most: number, end = Infinity, mayProbe = false): Effect.Effect<boolean> =>
     Effect.flatMap(Clock.currentTimeMillis, (now) => {
       if (now >= end) return Effect.succeed(false);
-      const elsewhere = othersAt(now);
+      const passes = others.asOf + span - now;
+      const elsewhere = passes > 0 ? others.count : 0;
       const room = most - elsewhere;
       const oldest = room > 0 ? started.at(-room) : now;
       const own = oldest === undefined ? 0 : oldest + span - now;
-      const wait = elsewhere > 0 ? Math.min(own, span / others.count) : own;
-      if (wait <= 0) {
-        started = [...started, now].slice(-limit);
+      const wait = elsewhere > 0 ? Math.min(own, passes) : own;
+      const ours = started.filter((at) => at > now - span).length;
+      // Only the others are in the way, and what they left is enough for one more, or it would be refused.
+      const isUseful = mayProbe && ours < most && ours + elsewhere < limit + probes.most;
+      const probeIn = isUseful ? probeAt(now) - now : Infinity;
+      if (wait <= 0 || probeIn <= 0) {
+        if (wait > 0) probed = [...probed, now];
+        started = [...started, now].slice(-(limit + probes.most));
         return Effect.succeed(true);
       }
-      return Effect.andThen(Effect.sleep(Duration.millis(Math.min(wait, end - now))), start(most, end));
+      return Effect.sleep(Duration.millis(Math.min(wait, probeIn, end - now))).pipe(
+        Effect.raceFirst(news.await),
+        Effect.andThen(start(most, end, mayProbe)),
+      );
     });
   // Each kind of work keeps its own order, and none holds up another's queue.
   const front = yield* Semaphore.make(1);
-  const atOnce = Effect.asVoid(front.withPermit(start(limit)));
+  const atOnce = Effect.asVoid(front.withPermit(start(limit, Infinity, true)));
   const leaving = (kept: number) =>
     Effect.map(Semaphore.make(1), (queue) =>
       queue.withPermit(
@@ -73,10 +104,14 @@ export const makePace = Effect.fnUntraced(function* (
   });
   const turns: Turns = {
     inTurn: (self) => Effect.andThen(next, self),
-    learn: (used) =>
-      Effect.map(Clock.currentTimeMillis, (now) => {
-        const own = started.filter((at) => at > now - span).length;
-        others = { count: Math.max(0, used - own), at: now };
+    learn: (used, sentAt) =>
+      Effect.suspend(() => {
+        // Answers can overtake each other. An older one says nothing about what is known since.
+        if (sentAt < others.asOf) return Effect.void;
+        const own = started.filter((at) => at > sentAt - span && at <= sentAt).length;
+        const count = Math.max(0, used - own);
+        others = { count: sentAt === others.asOf ? Math.max(others.count, count) : count, asOf: sentAt };
+        return Effect.asVoid(news.release);
       }),
   };
   return turns;

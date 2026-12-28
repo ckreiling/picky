@@ -213,7 +213,7 @@ describe("CrateStore", () => {
     ),
   );
 
-  it.effect("brings up the record the listener chose, and the next one when that no longer waits", () =>
+  it.effect("brings up the record the listener chose, and moves nothing when that no longer waits", () =>
     inMemory(
       Effect.gen(function* () {
         const store = yield* CrateStore;
@@ -228,7 +228,9 @@ describe("CrateStore", () => {
         assert.strictEqual(yield* top, a);
         yield* store.castVote(a, "pass");
         assert.strictEqual(yield* top, b);
-        yield* store.setAside(b, a);
+        assert.strictEqual((yield* Effect.flip(store.setAside(b, a)))._tag, "SleeveGone");
+        assert.strictEqual(yield* top, b);
+        yield* store.setAside(b);
         assert.strictEqual(yield* top, d);
         assert.strictEqual((yield* store.current).remaining, 3);
       }),

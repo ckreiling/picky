@@ -358,17 +358,73 @@ describe("the pace next to others on the same account", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("waits a little when the limit was used up, instead of giving up", () => {
+  it.effect("never sends more than both together may, for as long as the others count", () => {
+    /** When each request came, Picky's own and a burst of 40 by something else just before the first. */
+    const times: Array<number> = [];
+    let clock = 0;
+    const countedAt = (now: number) =>
+      (now < 60_000 ? 40 : 0) + times.filter((at) => at > now - 60_000).length;
+    const { layer, sent } = scripted((_, count) => {
+      times.push(clock);
+      return json({ ...release, id: count }, 200, { "x-discogs-ratelimit-used": `${countedAt(clock)}` });
+    });
+    return Effect.gen(function* () {
+      const many = yield* Effect.forkChild(lookUpMany(100, 80));
+      let most = 0;
+      for (; clock < 180_000; clock += 500) {
+        yield* TestClock.adjust(clock === 0 ? "1 millis" : "500 millis");
+        most = Math.max(most, countedAt(clock));
+      }
+      yield* Fiber.join(many);
+      assert.strictEqual(sent.length, 80);
+      assert.isAtMost(most, 60);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("finds out soon that the others stopped, for what the listener asked", () => {
+    let others = 45;
+    const { layer, sent } = scripted((_, count) =>
+      json({ ...release, id: count }, 200, { "x-discogs-ratelimit-used": `${count + others}` }),
+    );
+    return Effect.gen(function* () {
+      const many = yield* Effect.forkChild(lookUpMany(100, 30));
+      yield* TestClock.adjust("1 second");
+      assert.isAtMost(sent.length + others, 54);
+      others = 0;
+      yield* TestClock.adjust("6 seconds");
+      yield* Fiber.join(many);
+      assert.strictEqual(sent.length, 30);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("sends no probes for work that nobody waits for", () => {
+    const { layer, sent } = scripted((_, count) =>
+      json({ ...release, id: count }, 200, { "x-discogs-ratelimit-used": `${count + 40}` }),
+    );
+    return Effect.gen(function* () {
+      const dig = yield* Effect.forkChild(
+        lookUpMany(100, 10).pipe(Effect.provideService(InBackground, yield* makeErrand)),
+      );
+      yield* TestClock.adjust("50 seconds");
+      assert.isAtMost(sent.length, 4);
+      yield* TestClock.adjust("5 minutes");
+      yield* Fiber.interrupt(dig);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("does not ask again at once when the limit was used up, and then waits for room", () => {
     const { layer, sent } = scripted((_, count) =>
       count === 1 ? json({}, 429, { "x-discogs-ratelimit-used": "60" }) : json(release),
     );
     return Effect.gen(function* () {
-      const asked = yield* Effect.forkChild(lookUp);
-      yield* TestClock.adjust("2 seconds");
+      const failure = yield* Effect.flip(lookUp);
+      assert.deepInclude(failure, { _tag: "UpstreamUnavailable", reason: "rate-limited" });
       assert.strictEqual(sent.length, 1);
-      yield* TestClock.adjust("15 seconds");
-      assert.strictEqual((yield* Fiber.join(asked)).title, "Synthetic Tides");
-      assert.strictEqual(sent.length, 2);
+      const later = yield* Effect.forkChild(lookUp);
+      yield* TestClock.adjust("59 seconds");
+      assert.strictEqual(sent.length, 1);
+      yield* TestClock.adjust("2 seconds");
+      assert.strictEqual((yield* Fiber.join(later)).title, "Synthetic Tides");
     }).pipe(Effect.provide(layer));
   });
 });

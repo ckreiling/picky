@@ -67,6 +67,7 @@ const foundBy = (changes: Partial<Found> = {}): Found => ({
   thread: null,
   own: null,
   byMeaning: false,
+  meantFor: null,
   ...changes,
 });
 
@@ -1002,6 +1003,7 @@ describe("a mood", () => {
       facts: ["Spiritual Jazz"],
       guesses: [],
       unheard: ["warm", "late at night"],
+      byMeaning: false,
     });
     const named = matchOf(spiritual, release(2, { title: "Night Ferry", styles: ["Spiritual Jazz"] }));
     assert.deepStrictEqual(named?.facts, ["Spiritual Jazz"]);
@@ -1009,9 +1011,50 @@ describe("a mood", () => {
     assert.deepStrictEqual(named?.unheard, ["warm"]);
   });
 
-  it("does not make up for a style that was asked for by name", () => {
+  it("does not make up for a style that was asked for by name, whatever search found the record", () => {
     const loud = release(1, { title: "Warm Night", styles: ["Free Jazz", "Modal"] });
     assert.isUndefined(matchOf(spiritual, loud));
+    const asAnswer = { lane: "asked", direction: spiritual, byMeaning: true, meantFor: spiritual } as const;
+    assert.isUndefined(matchOf(spiritual, loud, asAnswer));
+    const later = release(2, { styles: ["Spiritual Jazz"], year: 1991 });
+    const dated = `${spiritual}, from the 70s`;
+    assert.isUndefined(matchOf(dated, later, { ...asAnswer, direction: dated, meantFor: dated }));
+  });
+
+  it("counts a tag or a word once, however many moods it leans towards", () => {
+    // One tag for two moods is as little as one tag for one.
+    const ballads = release(1, { styles: ["Ballad"] });
+    assert.isUndefined(matchOf("warm, late at night", ballads));
+    // Two tags for one mood are two things that speak for it.
+    const cool = release(2, { styles: ["Cool Jazz", "Ballad"] });
+    assert.deepStrictEqual(matchOf("late at night", cool)?.guesses, [
+      "late at night (tagged Cool Jazz and Ballad)",
+    ]);
+  });
+
+  it("is known to be found by meaning, whichever search was first", () => {
+    const both = matchOf(spiritual, release(1, { styles: ["Spiritual Jazz"] }), {
+      lane: "asked",
+      direction: spiritual,
+      meantFor: spiritual,
+    });
+    assert.deepInclude(both, { facts: ["Spiritual Jazz"], byMeaning: true, unheard: [] });
+    const other = matchOf(spiritual, release(1, { styles: ["Spiritual Jazz"] }), {
+      lane: "asked",
+      direction: "an earlier one",
+      meantFor: "an earlier one",
+    });
+    assert.isFalse(other?.byMeaning);
+  });
+
+  it("is left out of the words that a catalog without a search by meaning gets", () => {
+    const asked = listener({ direction: direct("warm piano") });
+    const paths = planDig(asked, judgementOf(asked)).filter(({ isDirection }) => isDirection === true);
+    const plain = paths.filter(({ isName }) => isName !== true).map(({ query }) => query.plain ?? query.text);
+    assert.isNotEmpty(plain);
+    assert.isTrue(plain.every((words) => words === "piano"));
+    // No search looked for a style that leans towards warm, so nothing can say that it did.
+    assert.isTrue(paths.every(({ query }) => query.styles === undefined));
   });
 
   it("can be all there is, and then takes more than one tag or a find by meaning", () => {
@@ -1046,6 +1089,34 @@ describe("a mood", () => {
     );
     // Every search is held to a fact, so none of them is spent on the words alone.
     assert.isTrue(paths.every(({ query }) => query.styles !== undefined));
+  });
+});
+
+describe("the end of a part in a direction", () => {
+  it("keeps two styles apart, and one style together", () => {
+    assert.deepInclude(readDirection("dub, jazz"), { styles: ["Dub"], genres: ["Jazz"] });
+    assert.deepInclude(readDirection("modal jazz"), { styles: ["Modal"], genres: [] });
+  });
+
+  it("does not take one word of a title for all of it", () => {
+    const text = "Kind of Blue";
+    assert.isDefined(matchOf(text, release(1, { title: "Kind of Blue" })));
+    assert.isUndefined(matchOf(text, release(2, { title: "Blue Train" })));
+  });
+});
+
+describe("a crate with too much in it", () => {
+  it("lets go of what fits before the few on a followed thread", () => {
+    const dubs = Array.from({ length: 28 }, (_, index) => sleeve(release(index + 10, { styles: ["Dub"] })));
+    const followed = sleeve(release(2, { styles: ["Fusion"] }));
+    const asked = listener({
+      waiting: [sleeve(release(1, { styles: ["Folk"] })), ...dubs, followed],
+      direction: direct("dub"),
+      stances: [{ thread: style("Fusion"), stance: "more" }],
+    });
+    const { order, remove } = arrangeCrate(asked, judgementOf(asked));
+    assert.include(order, followed.albumKey);
+    assert.strictEqual(remove.length, 5);
   });
 });
 

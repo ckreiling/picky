@@ -14,7 +14,7 @@ import type {
 } from "@picky/contracts";
 import { albumKeyOf, labelOf } from "@picky/contracts";
 
-import { mayBeName, wordsToFind } from "./direction.ts";
+import { leftToFind, nameToFind } from "./direction.ts";
 import { guessMood } from "./mood.ts";
 import type { Origin } from "./plan.ts";
 import {
@@ -192,7 +192,10 @@ export interface Judgement {
   /** Whether a search for the current direction found the release, and nothing about it says otherwise. */
   isFoundFor(release: Release, asked: string | null): boolean;
   /** How a release answers the direction, by fact and by guess, or `undefined` when it does not. */
-  matchOf(release: Release, origin: Pick<Origin, "byMeaning" | "direction"> | null): Match | undefined;
+  matchOf(
+    release: Release,
+    origin: Pick<Origin, "byMeaning" | "direction" | "meantFor"> | null,
+  ): Match | undefined;
   /** The first thread of the release that the listener asked for more of. */
   followed(release: Release): ThreadRef | undefined;
   /** Whether a waiting record answers something the listener asked for, or is on a thread they follow. */
@@ -230,32 +233,35 @@ export const judgementOf = (listener: Listener): Judgement => {
     listener.stances.find((spoken) => nameIdOf(spoken.thread) === thread.id);
   const stanceOf = (thread: ThreadRef) => spokenOf(thread)?.stance ?? "auto";
   // The words can also be the name of something. "Records from 1978" is not: it is a year, whatever a title says.
-  const sought = wordsToFind(reading?.search ?? "");
-  const isMaybeName = mayBeName(reading?.search ?? "");
+  const sought = nameToFind(reading?.search ?? "");
+  const words = leftToFind(reading?.search ?? "").join(" ");
+  const isMaybeName = words !== "";
   /** The styles and genres of the direction that a release has. A style says more, so genres only stand in. */
   const sortsOf = (release: Release) => {
     const matched = stylesOf(release).filter((style) => reading?.styles.includes(style));
     return matched.length > 0 ? matched : release.genres.filter((genre) => reading?.genres.includes(genre));
   };
+  /** Whether the direction names a style, genre, place or year at all. */
+  const asksFacts =
+    reading !== undefined &&
+    ([...reading.styles, ...reading.genres, ...reading.countries].length > 0 || reading.years !== null);
+  /** Whether a release is one of the kinds of music that the direction names, if it names any. */
+  const isOfSort = (release: Release) =>
+    reading === undefined ||
+    (reading.styles.length === 0 && reading.genres.length === 0) ||
+    sortsOf(release).length > 0;
   const hasFacts = (release: Release) => {
-    if (reading === undefined) return false;
-    const { countries, genres, styles, years } = reading;
-    const isOpen = styles.length === 0 && genres.length === 0;
-    if (isOpen && countries.length === 0 && years === null) return false;
+    if (reading === undefined || !asksFacts) return false;
+    const { countries, years } = reading;
     return (
-      (isOpen || sortsOf(release).length > 0) &&
+      isOfSort(release) &&
       (countries.length === 0 || (release.country !== null && countries.includes(release.country))) &&
       inYears(release, years)
     );
   };
   const moods = reading?.moods ?? [];
   const moodOf = (release: Release) => guessMood(release, moods, reading?.styles);
-  const isMoodAlone =
-    reading !== undefined &&
-    moods.length > 0 &&
-    !isMaybeName &&
-    [...reading.styles, ...reading.genres, ...reading.countries].length === 0 &&
-    reading.years === null;
+  const isMoodAlone = moods.length > 0 && !isMaybeName && !asksFacts;
   const named = (release: Release) => (isMaybeName ? whereNamed(release, sought) : undefined);
 
   const leaning = (thread: ThreadRef) => {
@@ -322,24 +328,33 @@ export const judgementOf = (listener: Listener): Judgement => {
   const matchOf: Judgement["matchOf"] = (release, origin) => {
     if (reading === undefined || reading.search === "" || isUnwanted(release)) return undefined;
     const name = named(release);
-    if (name !== undefined) return { facts: [nameFact(release, name)], guesses: [], unheard: [] };
+    if (name !== undefined)
+      return { facts: [nameFact(release, name)], guesses: [], unheard: [], byMeaning: false };
     const isFound = isFoundFor(release, origin?.direction ?? null);
-    const isMeant = isFound && origin?.byMeaning === true;
+    const isMeant = (isFound && origin?.byMeaning === true) || isFoundFor(release, origin?.meantFor ?? null);
     const mood = moodOf(release);
     const guesses = [
       // The catalog compares descriptions, for all of the moods at once.
       ...(isMeant && moods.length > 0 ? [`close in meaning to “${moods.join(", ")}”`] : []),
       ...mood.reasons,
     ];
-    const unheard = isMeant ? [] : mood.unheard;
-    if (hasFacts(release)) return { facts: factsOf(release), guesses, unheard };
-    if (isMoodAlone) return guesses.length === 0 ? undefined : { facts: [], guesses, unheard };
-    if (!isFound) return undefined;
-    return {
-      facts: factsOf(release),
-      guesses: [isMeant ? "close in meaning to your words" : "came up in a search for your words"],
-      unheard: [],
+    const guess = {
+      guesses,
+      unheard: isMeant ? [] : mood.unheard,
+      byMeaning: isMeant && moods.length > 0,
     };
+    // Every fact that was asked for has to be right. No search makes up for one that is not.
+    if (asksFacts && hasFacts(release)) return { facts: factsOf(release), ...guess };
+    // The catalog may not know a year or a place. Then only the words it was found by speak for it.
+    const isOpen = asksFacts && isMaybeName && isFound && isOfSort(release);
+    if (asksFacts && !isOpen) return undefined;
+    if (isMoodAlone) return guesses.length === 0 ? undefined : { facts: [], ...guess };
+    if (isMeant && moods.length === 0)
+      return { facts: [], guesses: ["close in meaning to your words"], unheard: [], byMeaning: true };
+    if (!isFound && !isMeant) return undefined;
+    return isMeant
+      ? { facts: [], ...guess }
+      : { facts: [], ...guess, guesses: [`a search for “${words}” found it`, ...guesses] };
   };
   const isDirected = ({ origin, release }: Waiting) => matchOf(release, origin) !== undefined;
 
