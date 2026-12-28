@@ -1,0 +1,353 @@
+import type { AlbumKey, Lane, Release, ThreadRef } from "@picky/contracts";
+
+import type { Judged, Judgement, Listener } from "./taste.ts";
+import { decadeOf, placeOf, playerIdOf, playersOf, playerThread, stylesOf } from "./threads.ts";
+
+interface Years {
+  readonly from: number;
+  readonly to: number;
+}
+
+/** What to ask a catalog for. Every field narrows the search. */
+export interface CatalogQuery {
+  /** Plain words, for a search by meaning. */
+  readonly text: string;
+  /** Any of these styles. */
+  readonly styles?: ReadonlyArray<string>;
+  readonly country?: string;
+  readonly years?: Years;
+  readonly label?: string;
+  readonly artist?: string;
+  /** Someone who has to be credited. A catalog may match by name, so check the credits. */
+  readonly credit?: { readonly artistId: number; readonly name: string };
+  /** `wanted` starts with what collectors look for most. `deep` goes past that. */
+  readonly depth: "deep" | "wanted";
+  /** Skips this many pages of results, so another dig does not see the same ones. */
+  readonly page?: number;
+  readonly limit: number;
+}
+
+/** One line of digging: where to look, and why there. */
+export interface SearchPath {
+  readonly lane: Lane;
+  readonly query: CatalogQuery;
+  /** The liked record that suggested it. */
+  readonly seed?: Judged;
+  /** The thread the listener asked to follow or explore. */
+  readonly thread?: ThreadRef;
+}
+
+/** Where a pick came from. Kept with it, so a pick can be explained and taken back later. */
+export interface Origin {
+  readonly lane: Lane;
+  readonly query: string;
+  /** The liked albums its note relies on. Without them the pick no longer makes sense. */
+  readonly seeds: ReadonlyArray<AlbumKey>;
+  readonly score: number;
+}
+
+const SCENES: ReadonlyArray<{ readonly style: string; readonly country?: string; readonly years: Years }> = [
+  { style: "Fusion", country: "Japan", years: { from: 1975, to: 1984 } },
+  { style: "Krautrock", country: "Germany", years: { from: 1970, to: 1977 } },
+  { style: "Samba", country: "Brazil", years: { from: 1968, to: 1980 } },
+  { style: "Dub", country: "Jamaica", years: { from: 1974, to: 1982 } },
+  { style: "Minimal", years: { from: 1976, to: 1988 } },
+  { style: "Soul", country: "US", years: { from: 1968, to: 1976 } },
+  { style: "Highlife", years: { from: 1970, to: 1985 } },
+  { style: "Modal", years: { from: 1959, to: 1975 } },
+  { style: "City Pop", country: "Japan", years: { from: 1978, to: 1988 } },
+  { style: "Soundtrack", country: "Italy", years: { from: 1966, to: 1978 } },
+  { style: "Bossa Nova", country: "Brazil", years: { from: 1960, to: 1975 } },
+  { style: "New Age", country: "US", years: { from: 1978, to: 1990 } },
+  { style: "Post-Punk", country: "UK", years: { from: 1979, to: 1984 } },
+  { style: "Afrobeat", country: "Nigeria", years: { from: 1970, to: 1982 } },
+  { style: "Free Jazz", country: "France", years: { from: 1968, to: 1978 } },
+  { style: "Boogie", country: "US", years: { from: 1979, to: 1985 } },
+  { style: "Cumbia", country: "Colombia", years: { from: 1965, to: 1985 } },
+  { style: "Folk", country: "UK", years: { from: 1967, to: 1976 } },
+  { style: "Latin Jazz", country: "US", years: { from: 1960, to: 1978 } },
+  { style: "Ambient", years: { from: 1978, to: 1992 } },
+  { style: "Italo-Disco", country: "Italy", years: { from: 1981, to: 1987 } },
+  { style: "Prog Rock", country: "Italy", years: { from: 1971, to: 1977 } },
+  { style: "Zouk", country: "France", years: { from: 1979, to: 1990 } },
+  { style: "Downtempo", years: { from: 1994, to: 2004 } },
+];
+
+const ELSEWHERE = ["Japan", "Brazil", "France", "Italy", "UK", "US", "Germany"];
+
+/** How many entries to look at on each path. Several are usually pressings of one album. */
+const WIDTH = 24;
+const COLD_PATHS = 6;
+
+/** The entry at a place that moves with each dig, so digs differ but can be repeated in a test. */
+const rotate = <A>(values: ReadonlyArray<A>, by: number): ReadonlyArray<A> =>
+  values.length === 0 ? [] : [...values.slice(by % values.length), ...values.slice(0, by % values.length)];
+
+const describe = (parts: ReadonlyArray<string | null | undefined>) =>
+  parts.filter((part) => part !== undefined && part !== null && part !== "").join(" ");
+
+const around = (release: Release): Pick<CatalogQuery, "years"> =>
+  release.year === null ? {} : { years: { from: release.year - 5, to: release.year + 5 } };
+
+const inCountry = (country: string | null | undefined): Pick<CatalogQuery, "country"> =>
+  country === null || country === undefined ? {} : { country };
+
+const scenePath = (
+  scene: (typeof SCENES)[number],
+  lane: Lane,
+  depth: CatalogQuery["depth"],
+  page: number,
+): SearchPath => ({
+  lane,
+  query: {
+    text: describe([scene.style, scene.country]),
+    styles: [scene.style],
+    ...inCountry(scene.country),
+    years: scene.years,
+    depth,
+    page,
+    limit: WIDTH,
+  },
+});
+
+/** The records whose taste to follow: the newest like, then others by different artists. */
+const seedsOf = ({ digs, votes }: Listener, count: number): ReadonlyArray<Judged> => {
+  const likes = votes.filter(({ verdict }) => verdict === "like");
+  const [latest, ...older] = likes;
+  if (latest === undefined) return [];
+  const artists = new Set<string>();
+  return [latest, ...rotate(older, digs)]
+    .filter(({ release: { artist } }) => !artists.has(artist) && artists.add(artist))
+    .slice(0, count);
+};
+
+const followPath = (thread: ThreadRef, listener: Listener): SearchPath => {
+  const page = listener.digs % 2;
+  const query = { text: thread.name, page, limit: WIDTH } as const;
+  switch (thread.kind) {
+    case "player": {
+      const artistId = playerIdOf(thread);
+      return {
+        lane: "asked",
+        thread,
+        query: {
+          ...query,
+          depth: "wanted",
+          ...(artistId !== undefined && { credit: { artistId, name: thread.name } }),
+        },
+      };
+    }
+    case "artist":
+      return { lane: "asked", thread, query: { ...query, depth: "wanted", artist: thread.name } };
+    case "label":
+      return { lane: "asked", thread, query: { ...query, depth: "wanted", label: thread.name } };
+    case "place":
+      return { lane: "asked", thread, query: { ...query, depth: "wanted", ...placeOf(thread) } };
+    case "style":
+      return { lane: "asked", thread, query: { ...query, depth: "wanted", styles: [thread.name] } };
+  }
+};
+
+/** The musician on liked records to look for elsewhere. One who is on two of them comes first. */
+const playerPath = ({ digs, votes }: Listener): SearchPath | undefined => {
+  const likes = votes.filter(({ verdict }) => verdict === "like");
+  const counted = new Map<number, { readonly seed: Judged; readonly thread: ThreadRef; count: number }>();
+  for (const seed of likes) {
+    for (const player of playersOf(seed.release)) {
+      const known = counted.get(player.artistId);
+      if (known === undefined) counted.set(player.artistId, { seed, thread: playerThread(player), count: 1 });
+      else known.count += 1;
+    }
+  }
+  const all = [...counted.values()];
+  const shared = all.filter(({ count }) => count > 1);
+  const [chosen] = rotate(shared.length > 0 ? shared : all, digs);
+  const artistId = chosen && playerIdOf(chosen.thread);
+  if (chosen === undefined || artistId === undefined) return undefined;
+  const styles = stylesOf(chosen.seed.release).slice(0, 2);
+  return {
+    lane: "close",
+    seed: chosen.seed,
+    query: {
+      text: describe([chosen.thread.name, ...styles]),
+      credit: { artistId, name: chosen.thread.name },
+      // A common name matches many people. The style keeps it to the likely ones.
+      ...(styles[0] !== undefined && { styles: [styles[0]] }),
+      depth: "wanted",
+      limit: WIDTH,
+    },
+  };
+};
+
+const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath> => {
+  if (direction === null) return [];
+  const { countries, deep, search, styles, years } = direction.reading;
+  if (search === "") return [];
+  const base = { text: search, ...(years !== null && { years }), limit: WIDTH } as const;
+  const known = styles.length > 0 || countries.length > 0 || years !== null;
+  const places = countries.length === 0 ? [undefined] : countries;
+  return [
+    // By meaning, held to the facts it named.
+    ...places.slice(0, 2).map((country): SearchPath => ({
+      lane: "asked",
+      query: { ...base, ...(styles.length > 0 && { styles }), ...inCountry(country), depth: "deep" },
+    })),
+    // By the same facts, starting from what collectors want.
+    ...(known && !deep
+      ? places.slice(0, 2).map((country, index): SearchPath => {
+          const [style] = rotate(styles, digs + index);
+          return {
+            lane: "asked",
+            query: {
+              ...base,
+              ...(style !== undefined && { styles: [style] }),
+              ...inCountry(country),
+              depth: "wanted",
+              page: digs % 2,
+            },
+          };
+        })
+      : []),
+  ];
+};
+
+/**
+ * Chooses several places to look, not one blend of everything. In order: what
+ * the listener asked for, what is close to their likes, one step aside, and one
+ * that nothing points at.
+ */
+export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyArray<SearchPath> => {
+  const { digs, direction, stances } = listener;
+  // "Deeper cuts" can stand alone. Then it changes how every path looks, not where.
+  const deep = direction?.reading.deep === true;
+  const asked = directionPaths(listener);
+  const followed = stances
+    .filter(({ stance }) => stance === "more")
+    .slice(0, 3)
+    .map(({ thread }) => followPath(thread, listener));
+  const explored = stances
+    .filter(({ stance, thread }) => stance === "explore" && thread.kind === "style")
+    .slice(0, 2)
+    .map(({ thread }, index): SearchPath => {
+      const country = rotate(ELSEWHERE, digs + index)[0];
+      return {
+        lane: "side-step",
+        thread,
+        query: {
+          text: describe([thread.name, country]),
+          styles: [thread.name],
+          ...inCountry(country),
+          depth: "wanted",
+          limit: WIDTH,
+        },
+      };
+    });
+
+  const seeds = seedsOf(listener, asked.length > 0 ? 1 : 3);
+  const close = seeds.map((seed, index): SearchPath => {
+    const { release } = seed;
+    const styles = stylesOf(release).slice(0, 2);
+    // Every other path looks past the well-known records.
+    const depth = deep || (digs + index) % 2 === 1 ? "deep" : "wanted";
+    return {
+      lane: "close",
+      seed,
+      query: {
+        text: describe([...styles, release.country, release.label]),
+        ...(styles.length > 0 && { styles: depth === "wanted" ? styles.slice(0, 1) : styles }),
+        ...inCountry(release.country),
+        ...around(release),
+        depth,
+        page: Math.floor(digs / 2) % 3,
+        limit: WIDTH,
+      },
+    };
+  });
+  const labelSeed = seeds.find(({ release }) => release.label !== null);
+  const label: ReadonlyArray<SearchPath> =
+    asked.length > 0 || labelSeed?.release.label === undefined || labelSeed.release.label === null
+      ? []
+      : [
+          {
+            lane: "close",
+            seed: labelSeed,
+            query: {
+              text: describe([labelSeed.release.label, ...stylesOf(labelSeed.release).slice(0, 1)]),
+              label: labelSeed.release.label,
+              ...(stylesOf(labelSeed.release)[0] !== undefined && {
+                styles: stylesOf(labelSeed.release).slice(0, 1),
+              }),
+              depth: "wanted",
+              limit: WIDTH,
+            },
+          },
+        ];
+  const player = asked.length > 0 ? undefined : playerPath(listener);
+
+  const aside = rotate(seeds, digs)
+    .slice(0, 1)
+    .flatMap((seed): ReadonlyArray<SearchPath> => {
+      const [style] = rotate(stylesOf(seed.release), digs + 1);
+      const country = rotate(
+        ELSEWHERE.filter((place) => place !== seed.release.country),
+        digs,
+      )[0];
+      if (style === undefined || country === undefined) return [];
+      return [
+        {
+          lane: "side-step",
+          seed,
+          query: {
+            text: describe([style, country]),
+            styles: [style],
+            ...inCountry(country),
+            depth: "wanted",
+            limit: WIDTH,
+          },
+        },
+      ];
+    });
+
+  const heard = new Set(
+    listener.votes.flatMap(({ release, verdict }) => (verdict === "like" ? stylesOf(release) : [])),
+  );
+  const fresh = SCENES.filter(({ style }) => {
+    const stance = stanceOf({ id: `style:${style.toLowerCase()}`, kind: "style", name: style });
+    return !heard.has(style) && stance !== "less" && stance !== "pause";
+  });
+  const known = asked.length + followed.length + explored.length + close.length > 0;
+  const page = Math.floor(digs / Math.max(1, SCENES.length));
+  const scenes = rotate(fresh, known ? digs : digs * COLD_PATHS)
+    .slice(0, known ? 1 : COLD_PATHS)
+    .map((scene) => scenePath(scene, known ? "wildcard" : "start", deep ? "deep" : "wanted", page));
+
+  return [
+    ...asked,
+    ...followed,
+    ...(player === undefined ? [] : [player]),
+    ...close.slice(0, 1),
+    ...explored,
+    ...label,
+    ...close.slice(1),
+    ...(explored.length > 0 ? [] : aside),
+    ...scenes,
+  ];
+};
+
+/** The words Picky shows for a search. */
+export const describeQuery = ({ artist, country, credit, label, styles, text, years }: CatalogQuery) => {
+  const facts = [
+    credit && `credit: ${credit.name}`,
+    artist && `artist: ${artist}`,
+    label && `label: ${label}`,
+    styles?.join(" or "),
+    country,
+    years &&
+      (years.from === years.to
+        ? `${years.from}`
+        : decadeOf(years.from) === years.from && years.to === years.from + 9
+          ? `${years.from}s`
+          : `${years.from}–${years.to}`),
+  ].filter((fact) => fact !== undefined && fact !== "");
+  return facts.length === 0 ? text : facts.join(", ");
+};

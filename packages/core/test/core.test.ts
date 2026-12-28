@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Contracts from "@picky/contracts";
 import { albumKeyOf, PickyRpcs, ReleaseId, searchCatalog } from "@picky/contracts";
 import { Effect, Schema } from "effect";
 
@@ -13,6 +14,17 @@ describe("contracts", () => {
     assert.notStrictEqual(pressing(1, null), pressing(2, null));
     // A master and a release can share a number without being the same album.
     assert.notStrictEqual(pressing(9, null), pressing(1, 9));
+  });
+
+  it("keeps votes and taste out of the agent's reach", () => {
+    const writes = Object.values(Contracts).flatMap((value) =>
+      typeof value === "object" && "surfaces" in value && !value.readOnly ? [value] : [],
+    );
+    const forAgent = writes.filter(({ surfaces }) => surfaces.some((surface) => surface === "agent"));
+    assert.deepStrictEqual(
+      forAgent.map(({ name }) => name),
+      ["suggestRecord"],
+    );
   });
 
   it("bounds what a caller may search for", () => {
@@ -32,6 +44,13 @@ describe("contracts", () => {
         "castVote",
         "undoVote",
         "voteHistory",
+        "listLikes",
+        "readTaste",
+        "setThread",
+        "steerDig",
+        "digNow",
+        "importCollection",
+        "forgetCollection",
         "askAgent",
         "serviceStatus",
       ],

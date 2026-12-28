@@ -1,4 +1,11 @@
 export * as Capabilities from "./capabilities.ts";
+export { readCollection } from "./collection.ts";
+export { DiggerLayer } from "./digger.ts";
+export { readDirection } from "./direction.ts";
 export * from "./fixture.ts";
 export * from "./implement.ts";
 export * from "./ports.ts";
+export type { CatalogQuery, Origin } from "./plan.ts";
+export { judgementOf, threadsFor } from "./taste.ts";
+export type { Listener, OwnedRecord } from "./taste.ts";
+export { nameKeyOf, threadsOf } from "./threads.ts";

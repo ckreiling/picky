@@ -1,0 +1,181 @@
+import {
+  AlbumKey,
+  DigReport,
+  type Direction,
+  DirectionScope,
+  DirectionText,
+  Reading,
+  Release,
+  type Stance,
+  Stance as StanceSchema,
+  ThreadKind,
+  type ThreadRef,
+  Verdict,
+  VoteId,
+} from "@picky/contracts";
+import { ListenerStore, type OwnedRecord } from "@picky/core";
+import { DateTime, Effect, Layer, Schema } from "effect";
+import { SqlClient } from "effect/sql";
+
+import { SleeveRow } from "./crate-store.ts";
+import { decodeRows, storageFailed } from "./failure.ts";
+
+/** How many votes a direction for "this crate" lasts. About one full crate. */
+const CRATE_VOTES = 12;
+
+const JudgedRow = Schema.Struct({
+  voteId: VoteId,
+  albumKey: AlbumKey,
+  verdict: Verdict,
+  release: Schema.fromJsonString(Release),
+});
+
+const StanceRow = Schema.Struct({
+  id: Schema.String,
+  kind: ThreadKind,
+  name: Schema.String,
+  stance: StanceSchema,
+});
+
+const DirectionRow = Schema.Struct({
+  text: DirectionText,
+  scope: DirectionScope,
+  reading: Schema.fromJsonString(Reading),
+  votesSince: Schema.Int,
+});
+
+const OwnedRow = Schema.Struct({
+  releaseId: Schema.Int,
+  artist: Schema.String,
+  title: Schema.String,
+  label: Schema.NullOr(Schema.String),
+});
+
+const CountRow = Schema.Struct({ count: Schema.Int });
+
+const toDirection = ({ votesSince, ...row }: typeof DirectionRow.Type): Direction | null => {
+  if (row.scope === "lasting") return { ...row, votesLeft: null };
+  const votesLeft = CRATE_VOTES - votesSince;
+  return votesLeft > 0 ? { ...row, votesLeft } : null;
+};
+
+const count = (row: typeof CountRow.Type | undefined) => row?.count ?? 0;
+
+const makeListenerStore = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const listener = Effect.gen(function* () {
+    const votes = yield* sql`
+      SELECT vote_id AS "voteId", votes.album_key AS "albumKey", verdict, release
+      FROM votes JOIN sleeves ON sleeves.album_key = votes.album_key
+      WHERE retracted_at IS NULL ORDER BY vote_id DESC
+    `.pipe(Effect.flatMap(decodeRows(JudgedRow)));
+    const waiting = yield* sql`
+      SELECT album_key AS "albumKey", release, note, evidence, lane FROM sleeves
+      WHERE NOT EXISTS (
+        SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key AND retracted_at IS NULL
+      )
+      ORDER BY rank, position
+    `.pipe(Effect.flatMap(decodeRows(SleeveRow)));
+    const stances = yield* sql`
+      SELECT thread_id AS id, kind, name, stance FROM stances ORDER BY set_at DESC, thread_id
+    `.pipe(Effect.flatMap(decodeRows(StanceRow)));
+    // Votes taken back do not use up a direction.
+    const [direction] = yield* sql`
+      SELECT text, scope, reading, (
+        SELECT count(*) FROM votes WHERE vote_id > after_vote_id AND retracted_at IS NULL
+      ) AS "votesSince"
+      FROM directions WHERE cleared_at IS NULL ORDER BY direction_id DESC LIMIT 1
+    `.pipe(Effect.flatMap(decodeRows(DirectionRow)));
+    const owned = yield* sql`SELECT release_id AS "releaseId", artist, title, label FROM owned`.pipe(
+      Effect.flatMap(decodeRows(OwnedRow)),
+    );
+    const [digs] = yield* sql`SELECT count(*) AS count FROM digs`.pipe(Effect.flatMap(decodeRows(CountRow)));
+    return {
+      votes,
+      waiting,
+      stances: stances.map(({ stance, ...thread }) => ({ thread, stance })),
+      direction: direction === undefined ? null : toDirection(direction),
+      owned,
+      digs: count(digs),
+    };
+  }).pipe(
+    // One transaction, so a dig reasons about one moment.
+    sql.withTransaction,
+    storageFailed("read your taste"),
+    Effect.withSpan("ListenerStore.listener"),
+  );
+
+  const setStance = Effect.fn("ListenerStore.setStance")(function* (thread: ThreadRef, stance: Stance) {
+    if (stance === "auto") {
+      yield* sql`DELETE FROM stances WHERE thread_id = ${thread.id}`;
+      return;
+    }
+    const setAt = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`
+      INSERT INTO stances (thread_id, kind, name, stance, set_at)
+      VALUES (${thread.id}, ${thread.kind}, ${thread.name}, ${stance}, ${setAt})
+      ON CONFLICT (thread_id) DO UPDATE SET stance = excluded.stance, set_at = excluded.set_at
+    `;
+  }, storageFailed("save that choice"));
+
+  const steer = Effect.fn("ListenerStore.steer")(
+    function* (
+      direction: { readonly text: string; readonly scope: DirectionScope; readonly reading: Reading } | null,
+    ) {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`UPDATE directions SET cleared_at = ${now} WHERE cleared_at IS NULL`;
+      if (direction === null) return;
+      const reading = yield* Schema.encodeEffect(Schema.fromJsonString(Reading))(direction.reading);
+      yield* sql`
+        INSERT INTO directions (text, scope, reading, after_vote_id, set_at)
+        VALUES (
+          ${direction.text}, ${direction.scope}, ${reading},
+          (SELECT coalesce(max(vote_id), 0) FROM votes), ${now}
+        )
+      `;
+    },
+    sql.withTransaction,
+    storageFailed("save the direction"),
+  );
+
+  const replaceOwned = Effect.fn("ListenerStore.replaceOwned")(
+    function* (records: ReadonlyArray<OwnedRecord>) {
+      const [before] = yield* sql`SELECT count(*) AS count FROM owned`.pipe(
+        Effect.flatMap(decodeRows(CountRow)),
+      );
+      yield* sql`DELETE FROM owned`;
+      yield* Effect.forEach(
+        records,
+        ({ artist, label, releaseId, title }) =>
+          sql`INSERT INTO owned (release_id, artist, title, label) VALUES (${releaseId}, ${artist}, ${title}, ${label})`,
+        { discard: true },
+      );
+      return count(before);
+    },
+    // All or nothing: a failed import keeps the earlier list.
+    sql.withTransaction,
+    storageFailed("save your collection"),
+  );
+
+  const logDig = Effect.fn("ListenerStore.logDig")(function* (report: DigReport) {
+    const row = yield* Schema.encodeEffect(DigReport)(report);
+    yield* sql`
+      INSERT INTO digs (finished_at, looked, added, problem)
+      VALUES (${row.finishedAt}, ${row.looked}, ${row.added}, ${row.problem})
+    `;
+  }, storageFailed("log the dig"));
+
+  const lastDig = sql`
+    SELECT finished_at AS "finishedAt", looked, added, problem FROM digs ORDER BY dig_id DESC LIMIT 1
+  `.pipe(
+    Effect.flatMap(decodeRows(DigReport)),
+    Effect.map(([report]) => report ?? null),
+    storageFailed("read the last dig"),
+  );
+
+  return ListenerStore.of({ listener, setStance, steer, replaceOwned, logDig, lastDig });
+});
+
+/** What the listener said, over whichever SQLite client is provided. */
+export const ListenerStoreLayer = Layer.effect(ListenerStore, makeListenerStore);

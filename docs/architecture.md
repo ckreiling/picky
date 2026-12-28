@@ -29,7 +29,7 @@ To add a capability:
 | Package               | Holds                                                  | May import         |
 | --------------------- | ------------------------------------------------------ | ------------------ |
 | `packages/contracts`  | Schemas, typed failures, the RPC and HTTP definitions  | nothing            |
-| `packages/core`       | Handlers, ports and the fixture records                | contracts          |
+| `packages/core`       | Handlers, ports, the digger and the fixture records    | contracts          |
 | `packages/storage`    | The crate database, its migrations and the folder lock | contracts, core    |
 | `packages/connectors` | Discogs, Pinecone and OpenCode through the Sprite      | contracts, core    |
 | `packages/agent`      | The Pi Durable agent, its tools and its models         | contracts, core    |
@@ -46,8 +46,9 @@ SDKs, promises and raw IO stay at the edges: `packages/storage`, `packages/conne
 
 1. Hold the data folder. The lock is an open SQLite transaction, so the operating system frees it if the process dies.
 2. Open the crate database and run its migrations.
-3. Open the agent and its conversation.
-4. Listen for requests.
+3. Start the digger.
+4. Open the agent and its conversation.
+5. Listen for requests.
 
 Only this process opens the databases. Every command except `serve` and `doctor` calls it over RPC.
 
@@ -59,9 +60,35 @@ Votes are kept in order and never deleted. Undo marks the latest vote as retract
 
 Migrations in `packages/storage/src/migrations.ts` are append only.
 
+## Digging
+
+A dig is a plan, some searches, some lookups and a sort. It uses no model. `packages/core/src` has one file for each step:
+
+| File             | Does                                                                              |
+| ---------------- | --------------------------------------------------------------------------------- |
+| `threads.ts`     | Splits a release into threads: styles, artists, labels, players, a place and time |
+| `taste.ts`       | Scores each thread from likes, passes, what the listener said and what they own   |
+| `direction.ts`   | Turns plain words into styles, places, years and words to leave out               |
+| `plan.ts`        | Picks the searches: what was asked, close to a like, a shared player, a side step |
+| `crate-order.ts` | Chooses which finds to look up, and sorts the waiting records                     |
+| `notes.ts`       | Writes why a record was picked, only from facts in the catalog, with the evidence |
+| `digger.ts`      | Runs digs one at a time in a scoped fiber, so they stop with the service          |
+
+These rules hold:
+
+- **The front record stays.** A dig or a change of taste sorts only the records behind it.
+- **Every pick keeps its origin.** When a like is undone, waiting picks whose note relies on it are taken out.
+- **A dig has a budget.** It makes at most 22 release lookups, three at a time, because Discogs allows 60 requests a minute.
+- **A change of taste ends the running dig early.** The next one uses the new taste.
+- **A failing catalog is left alone.** Picky waits 45 seconds, then longer each time, up to 30 minutes. The page says when it will try again.
+
+`ReleaseCatalog` is the port for finding releases. In live mode Discogs searches by fact and Pinecone by meaning, and each stands in for the other where it can. Every release is looked up in Discogs before it goes in the crate, so only Discogs is required.
+
+`ListenerStore` holds what the listener said: thread stances, the direction and the records they own. It is in the same database as the crate.
+
 ## The agent
 
-The agent is one [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-durable) conversation, stored in `agent.sqlite`. It has three tools, all read-only: the crate, catalog search and release lookup.
+The agent is one [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-durable) conversation, stored in `agent.sqlite`. It has five tools: the crate, catalog search, release lookup, the listener's taste, and one that puts a release in the crate. It cannot vote or change the taste.
 
 - It handles one request at a time and refuses a second.
 - A request has at most 6 model turns and 150 seconds. If the caller leaves, the run stops.
@@ -80,14 +107,18 @@ Discovery is kept for a minute. A connector that seems to be missing is looked u
 
 Every request has a time limit, at most two retries and no redirects, and only failures that may pass are retried. Paid requests are handled by the agent library, with at most one retry. No request carries an `Authorization` header from Picky.
 
-Only public catalog data is read: single releases from Discogs and metadata search in Pinecone. Search text goes to Pinecone, and in live mode your messages to the agent go to OpenCode.
+Only public catalog data is read: search and single releases from Discogs, and metadata search in Pinecone. Search text goes to both, and it can name artists, labels and styles you like. In live mode the agent sends OpenCode your messages and what its tools return, which can include your taste and titles you like or own. Nothing else about you leaves the machine.
 
 ## The web app
 
+The page has three routes in the URL's hash: the crate, the likes and the taste. It asks for the crate every second while a dig runs, and every 15 seconds otherwise.
+
 The page talks to the service only through the RPC client in `apps/web/src/services/api.ts`. Queries read, commands write, and each command names the queries it makes stale. The service sends a strict content security policy and refuses requests that another website makes.
+
+Videos play in a frame from `youtube-nocookie.com`, which loads only after you press "Watch here". Covers come from Discogs' image host. The policy allows no other host. The fonts are in the bundle.
 
 ## Where the next parts go
 
-**Scheduled digs.** A dig finds records and calls `CrateStore.stock`, which skips albums that are already there. Make it a scoped fiber in its own layer, provided by `layerMode`, so it stops with the service. Give it a budget before it may use a paid model.
+**Scheduled digs.** The digger already runs in the background, but only when something asks it to. Give it a clock in `digger.ts`, and a budget before it may use a paid model.
 
 **Sandboxed tools.** Add a port in `packages/core` for running a bounded task, implement it in a new package, and expose it as a capability that lists only `agent`. Tools that write need a request id, because the agent can run a tool again after a crash.

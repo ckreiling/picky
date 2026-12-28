@@ -8,13 +8,13 @@ import {
 } from "@picky/agent";
 import { type CatalogLocation, ConnectorGateway, layerLiveCatalog, OpenCodeConsole } from "@picky/connectors";
 import type { Mode } from "@picky/contracts";
-import { CrateStore, FixtureCatalog, fixtureSleeves, ServiceInfo } from "@picky/core";
+import { CrateStore, DiggerLayer, FixtureCatalog, fixturePicks, ServiceInfo } from "@picky/core";
 import { holdDataDirectory, layerCrateDatabase } from "@picky/storage";
 import { Cause, DateTime, Effect, FileSystem, Layer, Schema } from "effect";
 import { FetchHttpClient, HttpRouter } from "effect/http";
 
 import { layerRoutes } from "./http.ts";
-import { type Address, clientUrl } from "./settings.ts";
+import { type Address, pageUrl } from "./settings.ts";
 import { VERSION } from "./version.ts";
 import { WEB_ROOT } from "./web-root.ts";
 
@@ -56,6 +56,8 @@ export interface ServiceOptions extends Address {
   readonly allowPaidInference: boolean;
   /** Where the built web app is. Tests point it at a small stand-in. */
   readonly webRoot?: string;
+  /** What live mode sends requests with. Tests answer them here instead of on the network. */
+  readonly fetch?: typeof fetch;
 }
 
 /** Creates the private data directory and holds it, so one service writes to it. */
@@ -72,14 +74,17 @@ const layerDataDirectory = (directory: string) =>
 const FixtureStock = Layer.effectDiscard(
   Effect.gen(function* () {
     const store = yield* CrateStore;
-    yield* store.stock(fixtureSleeves);
+    yield* store.stock(fixturePicks);
   }),
 );
 
-const ConnectorsLayer = OpenCodeConsole.layer.pipe(
-  Layer.provideMerge(ConnectorGateway.layer),
-  Layer.provideMerge(FetchHttpClient.layer),
-);
+const layerConnectors = (send: typeof fetch | undefined) =>
+  OpenCodeConsole.layer.pipe(
+    Layer.provideMerge(ConnectorGateway.layer),
+    // A client of its own. A shared one keeps whichever `fetch` it was first built with.
+    Layer.provideMerge(Layer.fresh(FetchHttpClient.layer)),
+    Layer.provideMerge(send === undefined ? Layer.empty : Layer.succeed(FetchHttpClient.Fetch, send)),
+  );
 
 const PaidModel = Effect.gen(function* () {
   const console = yield* OpenCodeConsole;
@@ -91,18 +96,24 @@ const PaidModel = Effect.gen(function* () {
 });
 
 /** The parts that differ between modes. Nothing else asks which mode it is. */
-const layerMode = ({ allowPaidInference, catalog, directory, mode }: ServiceOptions) => {
+const layerMode = ({ allowPaidInference, catalog, directory, fetch: send, mode }: ServiceOptions) => {
   const conversation = `${directory}/agent.sqlite`;
   if (mode === "fixture") {
     return layerAgent(conversation, makeScriptedModel()).pipe(
+      Layer.provideMerge(DiggerLayer),
       Layer.provideMerge(FixtureCatalog),
-      Layer.merge(FixtureStock),
+      // First, so the crate opens with the records that every fixture service has.
+      Layer.provideMerge(FixtureStock),
     );
   }
   const agent = allowPaidInference
     ? Layer.unwrap(PaidModel.pipe(Effect.map((model) => layerAgent(conversation, model))))
     : layerDisabledAgent(CONSOLE_MODEL);
-  return agent.pipe(Layer.provideMerge(layerLiveCatalog(catalog)), Layer.provide(ConnectorsLayer));
+  return agent.pipe(
+    Layer.provideMerge(DiggerLayer),
+    Layer.provideMerge(layerLiveCatalog(catalog)),
+    Layer.provide(layerConnectors(send)),
+  );
 };
 
 /**
@@ -122,7 +133,7 @@ export const layerService = (options: ServiceOptions) => {
     }),
   );
   const Ready = Layer.effectDiscard(
-    Effect.logInfo(`Picky ${VERSION} is running in ${options.mode} mode at ${clientUrl(options)}`),
+    Effect.logInfo(`Picky ${VERSION} is running in ${options.mode} mode at ${pageUrl(options)}`),
   );
   return Ready.pipe(
     Layer.provideMerge(

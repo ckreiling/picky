@@ -2,15 +2,22 @@ import type {
   AgentBusy,
   AgentFailed,
   AlbumKey,
+  DigReport,
+  DigStatus,
+  DirectionScope,
   Inference,
   InferenceDisabled,
+  Like,
   Mode,
+  Reading,
   Release,
   ReleaseId,
   ReleaseNotFound,
   Sleeve,
   SleeveNotCurrent,
+  Stance,
   StorageFailed,
+  ThreadRef,
   UpstreamUnavailable,
   Verdict,
   Vote,
@@ -20,28 +27,101 @@ import type {
 } from "@picky/contracts";
 import { Context, type DateTime, type Effect } from "effect";
 
+import type { CatalogQuery, Origin } from "./plan.ts";
+import type { Listener, OwnedRecord } from "./taste.ts";
+
+/** A record to put in the crate, and how it was found. */
+export interface Pick {
+  readonly sleeve: Sleeve;
+  readonly origin: Origin | null;
+}
+
 /** The crate queue and its votes. One process owns the database behind it. */
 export class CrateStore extends Context.Service<
   CrateStore,
   {
     readonly schemaVersion: number;
     readonly current: Effect.Effect<
-      { readonly sleeve: Sleeve | null; readonly remaining: number; readonly total: number },
+      {
+        readonly sleeve: Sleeve | null;
+        readonly nextCoverUrl: string | null;
+        readonly remaining: number;
+        readonly total: number;
+      },
       StorageFailed
     >;
     /** Adds albums that are not in the crate yet and returns how many were new. */
-    stock(sleeves: ReadonlyArray<Sleeve>): Effect.Effect<number, StorageFailed>;
+    stock(picks: ReadonlyArray<Pick>): Effect.Effect<number, StorageFailed>;
+    /**
+     * Puts the records after the current one in this order and takes some out.
+     * The current one, and any that has a vote, stay where they are.
+     */
+    arrange(
+      order: ReadonlyArray<AlbumKey>,
+      remove: ReadonlyArray<AlbumKey>,
+    ): Effect.Effect<void, StorageFailed>;
+    /** Takes out waiting records whose note relies on a like that was undone. */
+    dropPicksFrom(seed: AlbumKey): Effect.Effect<void, StorageFailed>;
     castVote(albumKey: AlbumKey, verdict: Verdict): Effect.Effect<Vote, SleeveNotCurrent | StorageFailed>;
     undoVote(voteId: VoteId): Effect.Effect<{ readonly albumKey: AlbumKey }, VoteNotLatest | StorageFailed>;
     readonly history: Effect.Effect<VoteHistory, StorageFailed>;
+    readonly likes: Effect.Effect<ReadonlyArray<Like>, StorageFailed>;
   }
 >()("@picky/core/CrateStore") {}
+
+/** What the listener told Picky, apart from their votes. It never leaves this machine. */
+export class ListenerStore extends Context.Service<
+  ListenerStore,
+  {
+    /** Everything known about the listener at this moment. */
+    readonly listener: Effect.Effect<Listener, StorageFailed>;
+    setStance(thread: ThreadRef, stance: Stance): Effect.Effect<void, StorageFailed>;
+    /** Replaces the current direction. `null` clears it. */
+    steer(
+      direction: {
+        readonly text: string;
+        readonly scope: DirectionScope;
+        readonly reading: Reading;
+      } | null,
+    ): Effect.Effect<void, StorageFailed>;
+    /** Replaces all owned records at once and returns how many there were before. */
+    replaceOwned(records: ReadonlyArray<OwnedRecord>): Effect.Effect<number, StorageFailed>;
+    logDig(report: DigReport): Effect.Effect<void, StorageFailed>;
+    readonly lastDig: Effect.Effect<DigReport | null, StorageFailed>;
+  }
+>()("@picky/core/ListenerStore") {}
+
+/** Fills the crate. One dig runs at a time. */
+export class Digger extends Context.Service<
+  Digger,
+  {
+    readonly status: Effect.Effect<DigStatus, StorageFailed>;
+    /** Asks for a dig in the background if the crate runs low. Returns at once. */
+    readonly topUp: Effect.Effect<void>;
+    /** Applies a change of taste: sorts the crate now, then digs in the background. */
+    readonly retune: Effect.Effect<void, StorageFailed>;
+    /** Starts a dig in the background, however full the crate is. */
+    readonly start: Effect.Effect<void>;
+    /** Digs and waits for the end. `null` means the crate was full enough. */
+    dig(force: boolean): Effect.Effect<DigReport | null, StorageFailed>;
+    /** Puts one release in the crate with someone else's note, unless it is known. */
+    place(
+      releaseId: ReleaseId,
+      note: string,
+    ): Effect.Effect<
+      { readonly added: boolean; readonly title: string },
+      ReleaseNotFound | StorageFailed | UpstreamUnavailable
+    >;
+  }
+>()("@picky/core/Digger") {}
 
 /** Public release metadata. Never a listener's own collection. */
 export class ReleaseCatalog extends Context.Service<
   ReleaseCatalog,
   {
     search(query: string, limit: number): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable>;
+    /** Finds releases by facts, by meaning or both. The best matches come first. */
+    find(query: CatalogQuery): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable>;
     lookUp(releaseId: ReleaseId): Effect.Effect<Release, ReleaseNotFound | UpstreamUnavailable>;
   }
 >()("@picky/core/ReleaseCatalog") {}

@@ -37,6 +37,12 @@ export const clientUrl = ({ host: listening, port: number }: Address) => {
   return `http://${name}:${number}`;
 };
 
+/**
+ * The URL to open in a browser on this machine. It has a name instead of an
+ * address, because some labels do not let their videos play on a page without one.
+ */
+export const pageUrl = (address: Address) => clientUrl(address).replace("//127.0.0.1:", "//localhost:");
+
 const mode = Flag.Literals("mode", ["fixture", "live"]).pipe(
   Flag.withDescription("fixture: invented records, offline. live: real connectors. Or PICKY_MODE"),
   Flag.withFallbackConfig(Config.Literals(["fixture", "live"], "PICKY_MODE")),

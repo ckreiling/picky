@@ -1,19 +1,34 @@
 import {
   askAgent,
+  CollectionUnreadable,
+  digNow,
+  DirectionText,
+  importCollection,
+  listLikes,
   lookUpRelease,
   openCrate,
+  readTaste,
   ReleaseId,
   searchCatalog,
   SearchLimit,
   serviceStatus,
+  steerDig,
 } from "@picky/contracts";
-import { Console, type Duration, Effect, Layer } from "effect";
+import { Console, type Duration, Effect, FileSystem, Layer, Option } from "effect";
 import { Argument, CliError, Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 
-import { AGENT_DEADLINE, callService, type connect } from "./client.ts";
+import { AGENT_DEADLINE, callService, DIG_DEADLINE, type connect } from "./client.ts";
 import { doctor } from "./doctor.ts";
-import { describeCrate, describeRelease, modeNote, printJson } from "./print.ts";
+import {
+  describeCrate,
+  describeDig,
+  describeDirection,
+  describeRelease,
+  describeTaste,
+  modeNote,
+  printJson,
+} from "./print.ts";
 import { layerService } from "./service.ts";
 import {
   type Address,
@@ -147,6 +162,122 @@ const ask = Command.make(
     ),
 ).pipe(Command.withDescription(askAgent.description));
 
+const dig = Command.make(
+  "dig",
+  {
+    ...addressFlags,
+    json,
+    force: Flag.Boolean("force").pipe(
+      Flag.withDescription("Dig even when the crate is full enough"),
+      Flag.withDefault(false),
+    ),
+  },
+  (flags) =>
+    withService(
+      flags,
+      (client) =>
+        Effect.gen(function* () {
+          const done = yield* client.digNow({ force: flags.force, wait: true });
+          yield* flags.json
+            ? printJson(digNow.output, done)
+            : Console.log(describeDig(done.report, done.remaining));
+        }),
+      DIG_DEADLINE,
+    ),
+).pipe(Command.withDescription(digNow.description));
+
+const likes = Command.make("likes", { ...addressFlags, json }, (flags) =>
+  withService(flags, (client) =>
+    Effect.gen(function* () {
+      const found = yield* client.listLikes({});
+      if (flags.json) return yield* printJson(listLikes.output, found);
+      const releases = found.likes.map(({ sleeve }) => describeRelease(sleeve.release)).join("\n");
+      yield* Console.log(`${modeNote(found.mode)}${releases || "Nothing liked yet."}`);
+    }),
+  ),
+).pipe(Command.withDescription(listLikes.description));
+
+const taste = Command.make("taste", { ...addressFlags, json }, (flags) =>
+  withService(flags, (client) =>
+    Effect.gen(function* () {
+      const found = yield* client.readTaste({});
+      yield* flags.json ? printJson(readTaste.output, found) : Console.log(describeTaste(found));
+    }),
+  ),
+).pipe(Command.withDescription(readTaste.description));
+
+const steer = Command.make(
+  "steer",
+  {
+    ...addressFlags,
+    json,
+    text: Argument.String("direction").pipe(
+      Argument.withDescription("Where to look, in plain words. Leave it out to clear the direction"),
+      Argument.withSchema(DirectionText),
+      Argument.optional,
+    ),
+    lasting: Flag.Boolean("lasting").pipe(
+      Flag.withDescription("Keep it until it is changed, instead of for this crate"),
+      Flag.withDefault(false),
+    ),
+  },
+  (flags) =>
+    withService(flags, (client) =>
+      Effect.gen(function* () {
+        const set = yield* client.steerDig({
+          text: Option.getOrNull(flags.text),
+          scope: flags.lasting ? "lasting" : "crate",
+        });
+        yield* flags.json ? printJson(steerDig.output, set) : Console.log(describeDirection(set.direction));
+      }),
+    ),
+).pipe(Command.withDescription("Say in plain words where to look next, or clear that"));
+
+const collection = Command.make(
+  "collection",
+  {
+    ...addressFlags,
+    json,
+    file: Argument.String("file").pipe(
+      Argument.withDescription("The CSV file from Discogs, under Settings, Export"),
+      Argument.optional,
+    ),
+    forget: Flag.Boolean("forget").pipe(
+      Flag.withDescription("Forget every record you said you own"),
+      Flag.withDefault(false),
+    ),
+  },
+  (flags) =>
+    Effect.gen(function* () {
+      if (flags.forget) {
+        return yield* withService(flags, (client) =>
+          client
+            .forgetCollection({})
+            .pipe(Effect.flatMap(({ forgotten }) => Console.log(`Forgot ${forgotten} records.`))),
+        );
+      }
+      if (Option.isNone(flags.file)) {
+        return yield* new CliError.UserError({
+          cause: undefined,
+          userMessage: "Name the exported file, or use --forget.",
+        });
+      }
+      const files = yield* FileSystem.FileSystem;
+      const csv = yield* files.readFileString(flags.file.value).pipe(
+        Effect.mapError(() => new CollectionUnreadable()),
+        readable,
+      );
+      yield* withService(flags, (client) =>
+        Effect.gen(function* () {
+          const read = yield* client.importCollection({ csv });
+          if (flags.json) return yield* printJson(importCollection.output, read);
+          const skipped = read.skippedRows === 0 ? "" : ` Skipped ${read.skippedRows} rows without an id.`;
+          yield* Console.log(`Picky will leave out the ${read.owned} records you own.${skipped}`);
+        }),
+      );
+    }),
+).pipe(Command.withDescription(importCollection.description));
+
 const health = Command.make("health", { ...addressFlags, json }, (flags) =>
   withService(flags, (client) =>
     Effect.gen(function* () {
@@ -186,5 +317,18 @@ export const picky = Command.make("picky").pipe(
   Command.withDescription(
     "Dig for vinyl. Settings come from flags, then PICKY_ variables, then the config file",
   ),
-  Command.withSubcommands([serve, crate, search, release, ask, health, doctorCommand]),
+  Command.withSubcommands([
+    serve,
+    crate,
+    dig,
+    likes,
+    taste,
+    steer,
+    collection,
+    search,
+    release,
+    ask,
+    health,
+    doctorCommand,
+  ]),
 );

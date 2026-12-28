@@ -1,8 +1,6 @@
 # Picky
 
-Picky is one agent that helps you dig for vinyl. It puts records in a crate, you like or pass on each one, and it keeps what you decided. It runs as one service on a [Sprite](https://sprites.dev) or any machine with Bun.
-
-This is the foundation, not the finished product. [What is not built yet](#what-is-not-built-yet) lists what is missing.
+Picky is one agent that helps you dig for vinyl. It fills a crate with real records and says why each one is there. You listen, like or pass, and the next records follow from that. It runs as one service on a [Sprite](https://sprites.dev) or any machine with Bun.
 
 ## Start it
 
@@ -16,9 +14,23 @@ bun install
 bun start
 ```
 
-Open <http://127.0.0.1:8080>. Use the buttons, or the left and right arrow keys, to vote. Stop the service with Ctrl+C; your votes are still there next time.
+Open <http://localhost:8080>. By default Picky runs in **fixture** mode: the records are invented, the agent follows a script, and nothing leaves your machine. For real records, use [live mode](#live-mode).
 
-By default Picky runs in **fixture** mode: the records are invented, the agent follows a script, and nothing leaves your machine.
+Stop the service with Ctrl+C. Your votes, taste and crate are still there next time.
+
+Use `localhost`, not `127.0.0.1`: YouTube refuses to play some videos on a page whose address is a bare number.
+
+## Dig
+
+- **Vote.** Swipe, use the buttons, or press the left and right arrow keys. Undo takes back the latest vote, and any pick that relied on it.
+- **Listen.** "Watch here" plays a video that Discogs lists for the release. Some videos may not play outside YouTube. Picky then tries the next one, and offers a link when none is left.
+- **Follow a thread.** The tags on a record, and the Taste page, let you ask for more or less of a style, an artist, a label, a player, or a place and time. You can also explore around one, or pause it.
+- **Tune the dig.** Say where to look in plain words, such as "Italian soundtracks from the 70s, no disco". Picky shows what it understood.
+- **Skip what you own.** Give the Taste page your Discogs collection export, a CSV file. Picky keeps the artist, title, label and release id of each record, on your machine. It does not ask Discogs for your collection.
+
+The record you are looking at never changes under you. Votes and tuning change the ones behind it.
+
+Picky looks for more records by itself when fewer than 6 are waiting. It has never heard any of them: its reasons come from the catalog, such as shared players, labels, styles and dates.
 
 ## The command line
 
@@ -26,6 +38,11 @@ By default Picky runs in **fixture** mode: the records are invented, the agent f
 
 ```sh
 bun run picky crate                     # the next record
+bun run picky dig                       # look for more records now
+bun run picky steer "Brazilian jazz"    # say where to look next
+bun run picky taste                     # what Picky thinks you like
+bun run picky likes
+bun run picky collection export.csv     # skip the records you own
 bun run picky search "French ambient"
 bun run picky release 3
 bun run picky ask "What is next?"
@@ -65,9 +82,11 @@ This repository is public. Keep your config file outside it. Picky does not read
 
 `bun start --mode live` uses real services through the Sprite's connectors. The Sprite attaches every credential, so Picky never sees one. Picky asks the Sprite which connectors it has each time it needs one.
 
+Digging needs only the Discogs connector, and no paid model. With a Pinecone catalog too, Picky also finds records by meaning and reaches less obvious ones.
+
 | Connector        | Used for                       | How Picky finds it                                    |
 | ---------------- | ------------------------------ | ----------------------------------------------------- |
-| Discogs          | Public release lookups         | Any connector whose host is `api.discogs.com`         |
+| Discogs          | Release search and lookups     | Any connector whose host is `api.discogs.com`         |
 | Pinecone         | Catalog search                 | The Pinecone connector, plus the two catalog settings |
 | OpenCode Go      | The agent, on a subscription   | A Custom API connector for `https://opencode.ai`      |
 | OpenCode Console | The agent, billed to a balance | The OpenCode Console connector                        |
@@ -95,12 +114,13 @@ sprite-env services create picky --http-port 8080 -- \
 
 Votes and the agent's conversation are SQLite files in `~/.local/share/picky`, with a separate folder for each mode. One service at a time can use a folder; a second one refuses to start.
 
-## What is not built yet
+## Limits
 
-- **The live crate is empty.** Nothing fills it yet, so live mode offers search, lookup and the agent. Fixture mode has six invented records.
+- **Picky digs only while the service runs**, and only when the crate runs low, you ask, or you change your taste. There is no nightly dig.
+- **Tuning understands styles, places, years and words to leave out.** It uses a list of words, not a model. It looks for anything else as plain text, and tells you so.
 - **The live agent has had one short test.** The model answered a greeting through OpenCode Go. Its use of Picky's tools is tested only offline.
-- **There are no scheduled digs and no sandboxed tools.** [The architecture](docs/architecture.md#where-the-next-parts-go) says where they fit.
-- **There is no music playback**, and Picky never reads your Discogs collection.
+- **Release years are pressing years.** Discogs dates the pressing, which can be later than the album.
+- **There are no sandboxed tools yet.** [The architecture](docs/architecture.md#where-the-next-parts-go) says where they fit.
 
 ## Contributing
 

@@ -45,6 +45,9 @@ const DEADLINE = "40 seconds";
 /** Longer than the 150 seconds the service gives the agent, plus finding its model. */
 export const AGENT_DEADLINE = "4 minutes";
 
+/** A dig sends about thirty requests, a few at a time. It may also wait for one that is under way. */
+export const DIG_DEADLINE = "3 minutes";
+
 /** Calls the running service once. Everything has to fit in the deadline, connecting included. */
 export const callService = <A, E, R>(
   url: string,

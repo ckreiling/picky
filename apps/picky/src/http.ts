@@ -16,6 +16,13 @@ const RpcHandlers = PickyRpcs.toLayer({
   castVote: Capabilities.castVote.run,
   undoVote: Capabilities.undoVote.run,
   voteHistory: Capabilities.voteHistory.run,
+  listLikes: Capabilities.listLikes.run,
+  readTaste: Capabilities.readTaste.run,
+  setThread: Capabilities.setThread.run,
+  steerDig: Capabilities.steerDig.run,
+  digNow: Capabilities.digNow.run,
+  importCollection: Capabilities.importCollection.run,
+  forgetCollection: Capabilities.forgetCollection.run,
   askAgent: Capabilities.askAgent.run,
   serviceStatus: Capabilities.serviceStatus.run,
 });

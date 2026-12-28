@@ -3,6 +3,7 @@ import { Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
 import { CrateStoreLayer } from "./crate-store.ts";
+import { ListenerStoreLayer } from "./listener-store.ts";
 import { migrations, SCHEMA_VERSION } from "./migrations.ts";
 
 export class DatabaseTooNew extends Schema.TaggedError<DatabaseTooNew, { readonly brand: unique symbol }>()(
@@ -34,7 +35,7 @@ const VersionGuard = Layer.effectDiscard(
  * commands go through the service, which keeps it the single writer.
  */
 export const layerCrateDatabase = (filename: string) =>
-  CrateStoreLayer.pipe(
+  Layer.merge(CrateStoreLayer, ListenerStoreLayer).pipe(
     Layer.provide(VersionGuard),
     Layer.provide(MigratorLayer),
     Layer.provide(SqliteClient.layer({ filename, foreignKeys: true })),

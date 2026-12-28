@@ -9,6 +9,8 @@ const SECURITY_HEADERS = {
     "font-src 'self'",
     "img-src 'self' data: https://i.discogs.com",
     "connect-src 'self'",
+    // The video player, and only after the listener asks for it.
+    "frame-src https://www.youtube-nocookie.com",
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",

@@ -4,6 +4,7 @@ import { defineContract } from "./contract.ts";
 import {
   AgentBusy,
   AgentFailed,
+  CollectionUnreadable,
   InferenceDisabled,
   ReleaseNotFound,
   SleeveNotCurrent,
@@ -11,7 +12,25 @@ import {
   UpstreamUnavailable,
   VoteNotLatest,
 } from "./failures.ts";
-import { AlbumKey, Crate, Mode, Release, ReleaseId, Verdict, Vote, VoteHistory, VoteId } from "./records.ts";
+import {
+  AlbumKey,
+  Crate,
+  DigReport,
+  Direction,
+  DirectionScope,
+  DirectionText,
+  Like,
+  Mode,
+  Release,
+  ReleaseId,
+  Stance,
+  Taste,
+  ThreadRef,
+  Verdict,
+  Vote,
+  VoteHistory,
+  VoteId,
+} from "./records.ts";
 
 export const openCrate = defineContract("openCrate", {
   description: "Show the next unreviewed record in the crate and how many are left.",
@@ -81,6 +100,93 @@ export const voteHistory = defineContract("voteHistory", {
   surfaces: ["rpc"],
   input: Schema.Struct({}),
   output: VoteHistory,
+  failure: StorageFailed,
+});
+
+export const listLikes = defineContract("listLikes", {
+  description: "List the liked records, newest first.",
+  readOnly: true,
+  surfaces: ["cli", "rpc"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({ mode: Mode, likes: Schema.Array(Like) }),
+  failure: StorageFailed,
+});
+
+export const readTaste = defineContract("readTaste", {
+  description:
+    "Read the listener's taste: the threads their likes and passes point at, what they said about each, and the current direction.",
+  readOnly: true,
+  surfaces: ["agent", "cli", "rpc"],
+  input: Schema.Struct({}),
+  output: Taste,
+  failure: StorageFailed,
+});
+
+// Taste, like votes, is the listener's to set. The agent only reads it.
+
+export const setThread = defineContract("setThread", {
+  description: "Ask for more or less of one thread, explore around it, pause it, or leave it to the votes.",
+  readOnly: false,
+  surfaces: ["rpc"],
+  input: Schema.Struct({ thread: ThreadRef, stance: Stance }),
+  output: Schema.Struct({ thread: ThreadRef, stance: Stance }),
+  failure: StorageFailed,
+});
+
+export const steerDig = defineContract("steerDig", {
+  description: "Say in plain words where to look next. An empty direction clears the current one.",
+  readOnly: false,
+  surfaces: ["cli", "rpc"],
+  input: Schema.Struct({ text: Schema.NullOr(DirectionText), scope: DirectionScope }),
+  output: Schema.Struct({ direction: Schema.NullOr(Direction) }),
+  failure: StorageFailed,
+});
+
+export const digNow = defineContract("digNow", {
+  description: "Look for new records. Does nothing when the crate is full enough, unless forced.",
+  readOnly: false,
+  surfaces: ["cli", "rpc"],
+  input: Schema.Struct({
+    force: Schema.Boolean,
+    /** Return when the dig is done, instead of at once. */
+    wait: Schema.Boolean,
+  }),
+  output: Schema.Struct({ remaining: Schema.Int, report: Schema.NullOr(DigReport) }),
+  failure: StorageFailed,
+});
+
+export const suggestRecord = defineContract("suggestRecord", {
+  description:
+    "Put one release in the crate for the listener to judge. Refuses records they already saw or own. The note must only say what tools returned.",
+  readOnly: false,
+  surfaces: ["agent"],
+  input: Schema.Struct({
+    releaseId: ReleaseId.annotate({ description: "The release id, from a search" }),
+    note: Schema.String.check(Schema.isMinLength(10), Schema.isMaxLength(400)).annotate({
+      description: "Why this record, in one or two plain sentences",
+    }),
+  }),
+  output: Schema.Struct({ added: Schema.Boolean, title: Schema.String }),
+  failure: Schema.Union([ReleaseNotFound, StorageFailed, UpstreamUnavailable]),
+});
+
+export const importCollection = defineContract("importCollection", {
+  description: "Read a Discogs collection export (CSV), so Picky skips what the listener owns.",
+  readOnly: false,
+  surfaces: ["cli", "rpc"],
+  input: Schema.Struct({
+    csv: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(12_000_000)),
+  }),
+  output: Schema.Struct({ owned: Schema.Int, skippedRows: Schema.Int }),
+  failure: Schema.Union([CollectionUnreadable, StorageFailed]),
+});
+
+export const forgetCollection = defineContract("forgetCollection", {
+  description: "Forget every record the listener said they own.",
+  readOnly: false,
+  surfaces: ["cli", "rpc"],
+  input: Schema.Struct({}),
+  output: Schema.Struct({ forgotten: Schema.Int }),
   failure: StorageFailed,
 });
 

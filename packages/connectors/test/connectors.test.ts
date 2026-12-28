@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ReleaseId } from "@picky/contracts";
-import { ReleaseCatalog } from "@picky/core";
+import { type CatalogQuery, ReleaseCatalog } from "@picky/core";
 import { Effect, Layer, Redacted } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -88,11 +88,47 @@ describe("Discogs", () => {
         genres: [],
         styles: [],
         coverUrl: null,
+        videos: [],
+        credits: [],
       });
       assert.deepStrictEqual(
         sent.map(({ method, url }) => `${method} ${new URL(url).pathname}`),
         ["GET /v1/gateway/custom_api/synthetic-connection/releases/7"],
       );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps the videos and credits it can use", () => {
+    const { layer } = scripted(() =>
+      json({
+        ...release,
+        images: [
+          { type: "secondary", uri: "https://i.discogs.com/front.jpg" },
+          { type: "secondary", uri: "https://i.discogs.com/back.jpg" },
+        ],
+        videos: [
+          { uri: "https://www.youtube.com/watch?v=abcdefghijk", title: "Side A", duration: 61, embed: true },
+          { uri: "https://youtu.be/abcdefghijk", title: "The same again", duration: 61, embed: true },
+          { uri: "https://www.youtube.com/watch?v=lmnopqrstuv", title: "", duration: 0, embed: true },
+          { uri: "https://www.youtube.com/watch?v=notembedded", title: "No", duration: 5, embed: false },
+          { uri: "https://elsewhere.example/watch?v=abcdefghij0", title: "No", duration: 5, embed: true },
+        ],
+        extraartists: [
+          { id: 5, name: "Ada Example (4)", role: "Drums", tracks: "A1" },
+          { id: 0, name: "Nobody", role: "Bass", tracks: "" },
+        ],
+      }),
+    );
+    return Effect.gen(function* () {
+      const found = yield* lookUp;
+      assert.strictEqual(found.coverUrl, "https://i.discogs.com/front.jpg");
+      assert.deepStrictEqual(found.videos, [
+        { youtubeId: "abcdefghijk", title: "Side A", seconds: 61 },
+        { youtubeId: "lmnopqrstuv", title: "Untitled video", seconds: null },
+      ]);
+      assert.deepStrictEqual(found.credits, [
+        { artistId: 5, name: "Ada Example", role: "Drums", tracks: "A1" },
+      ]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -129,6 +165,66 @@ describe("Discogs", () => {
       assert.strictEqual(sent.length, 1);
     }).pipe(Effect.provide(layer));
   });
+});
+
+const found = {
+  id: 21,
+  title: "The Placeholders (3) - Synthetic Tides - Live",
+  year: "1979",
+  country: "France",
+  master_id: 0,
+  label: ["Example (2)"],
+  format: ["Vinyl", "LP"],
+  style: ["Dub"],
+  user_data: { in_collection: true, in_wantlist: true },
+};
+
+const find = (query: Partial<CatalogQuery>) =>
+  Effect.gen(function* () {
+    const catalog = yield* ReleaseCatalog;
+    return yield* catalog.find({ text: "french dub", depth: "wanted", limit: 5, ...query });
+  });
+
+const isPinecone = ({ url }: Sent) => url.includes("/indexes/");
+
+describe("a dig's search", () => {
+  it.effect("asks Discogs for facts, and drops what it says about the connected account", () => {
+    const { layer, sent } = scripted(() => json({ results: [found] }));
+    return Effect.gen(function* () {
+      const [release] = yield* find({ styles: ["Dub"], country: "France", years: { from: 1975, to: 1985 } });
+      assert.deepInclude(release, {
+        artist: "The Placeholders",
+        title: "Synthetic Tides - Live",
+        year: 1979,
+        label: "Example",
+      });
+      assert.notInclude(JSON.stringify(release), "collection");
+      const { pathname, searchParams } = new URL(sent[0]?.url ?? "");
+      assert.isTrue(pathname.endsWith("/database/search"));
+      assert.deepInclude(Object.fromEntries(searchParams), {
+        type: "release",
+        style: "Dub",
+        country: "France",
+        year: "1975-1985",
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("carries on with one catalog when the other is down", () =>
+    Effect.gen(function* () {
+      const match = { _id: "12", artist: "Null Island", title: "Zero" };
+      const noDiscogs = scripted((sent) => (isPinecone(sent) ? json({ matches: [match] }) : json({}, 403)));
+      assert.strictEqual((yield* find({}).pipe(Effect.provide(noDiscogs.layer)))[0]?.title, "Zero");
+      const noIndex = scripted((sent) => (isPinecone(sent) ? json({}, 403) : json({ results: [found] })));
+      const deep = yield* find({ depth: "deep" }).pipe(Effect.provide(noIndex.layer));
+      assert.strictEqual(deep[0]?.artist, "The Placeholders");
+      // The index knows no credits. Guessing would put a wrong name in a note.
+      const failure = yield* Effect.flip(find({ credit: { artistId: 5, name: "Ada Example" } })).pipe(
+        Effect.provide(noDiscogs.layer),
+      );
+      assert.strictEqual(failure.upstream, "Discogs");
+    }),
+  );
 });
 
 describe("Pinecone", () => {

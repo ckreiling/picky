@@ -30,8 +30,56 @@ const createCrateAndVotes = Effect.gen(function* () {
   `;
 });
 
+const addTasteAndDigs = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The place in the crate is now separate from the order of arrival, so it can change.
+  yield* sql`ALTER TABLE sleeves ADD COLUMN rank INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`UPDATE sleeves SET rank = position`;
+  yield* sql`CREATE INDEX sleeves_by_rank ON sleeves (rank)`;
+  yield* sql`ALTER TABLE sleeves ADD COLUMN lane TEXT NOT NULL DEFAULT 'start'`;
+  yield* sql`ALTER TABLE sleeves ADD COLUMN origin TEXT CHECK (origin IS NULL OR json_valid(origin))`;
+  yield* sql`
+    CREATE TABLE stances (
+      thread_id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      stance TEXT NOT NULL CHECK (stance IN ('more', 'explore', 'less', 'pause')),
+      set_at TEXT NOT NULL
+    ) STRICT
+  `;
+  yield* sql`
+    CREATE TABLE directions (
+      direction_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      text TEXT NOT NULL,
+      scope TEXT NOT NULL CHECK (scope IN ('crate', 'lasting')),
+      reading TEXT NOT NULL CHECK (json_valid(reading)),
+      after_vote_id INTEGER NOT NULL,
+      set_at TEXT NOT NULL,
+      cleared_at TEXT
+    ) STRICT
+  `;
+  yield* sql`
+    CREATE TABLE owned (
+      release_id INTEGER PRIMARY KEY,
+      artist TEXT NOT NULL,
+      title TEXT NOT NULL,
+      label TEXT
+    ) STRICT
+  `;
+  yield* sql`
+    CREATE TABLE digs (
+      dig_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      finished_at TEXT NOT NULL,
+      looked INTEGER NOT NULL,
+      added INTEGER NOT NULL,
+      problem TEXT
+    ) STRICT
+  `;
+});
+
 export const migrations = {
   "0001_create_crate_and_votes": createCrateAndVotes,
+  "0002_add_taste_and_digs": addTasteAndDigs,
 };
 
 export const SCHEMA_VERSION = Object.keys(migrations).length;
