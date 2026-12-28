@@ -1,0 +1,17 @@
+# Local hooks. `bun install` sets them up when lefthook is on the PATH (`mise install`).
+# CI runs `bun run check` in full, so these only catch problems sooner.
+pre-commit:
+  parallel: true
+  jobs:
+    - name: format
+      glob: "*.{ts,js,json,md,css,html,yml,yaml}"
+      run: bun --bun oxfmt --check --no-error-on-unmatched-pattern {staged_files}
+    - name: lint
+      glob: "*.ts"
+      run: bun --bun oxlint --type-aware --deny-warnings {staged_files}
+    - name: secrets
+      run: gitleaks git --staged --redact --no-banner
+pre-push:
+  jobs:
+    - name: check
+      run: bun run check

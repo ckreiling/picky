@@ -1,0 +1,18 @@
+{
+  "name": "@picky/cli",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "picky": "./src/main.ts"
+  },
+  "type": "module",
+  "dependencies": {
+    "@effect/platform-bun": "4.2.2",
+    "@picky/agent": "workspace:*",
+    "@picky/connectors": "workspace:*",
+    "@picky/contracts": "workspace:*",
+    "@picky/core": "workspace:*",
+    "@picky/storage": "workspace:*",
+    "effect": "4.2.2"
+  }
+}

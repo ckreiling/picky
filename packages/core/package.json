@@ -1,0 +1,13 @@
+{
+  "name": "@picky/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@picky/contracts": "workspace:*",
+    "effect": "4.2.2"
+  }
+}

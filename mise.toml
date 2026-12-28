@@ -1,0 +1,8 @@
+# The toolchain for developing and running Picky. `mise install` provides all of it.
+# npm packages, including oxlint, oxfmt and vitest, are pinned in bun.lock instead:
+# their versions have to match the packages they load.
+[tools]
+bun = "1.4.2"
+lefthook = "2.3.3"
+actionlint = "1.7.12"
+gitleaks = "8.30.1"
