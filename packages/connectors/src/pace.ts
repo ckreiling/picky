@@ -42,6 +42,12 @@ export const makePace = Effect.fnUntraced(function* (
   let started: ReadonlyArray<number> = [];
   /** Starts that someone else made, as of the newest request with an answer. */
   let others = { count: 0, asOf: -Infinity };
+  /** When each request started that has an answer, so the other side has surely counted it. */
+  let counted: ReadonlyArray<number> = [];
+  /** The answers that may be about the newest moment. Requests under way together can arrive in any order. */
+  let latest: ReadonlyArray<{ readonly at: number; readonly used: number }> = [];
+  /** How many of what the listener just asked for are in the queue. Only they are worth a probe. */
+  let asking = 0;
   let probed: ReadonlyArray<number> = [];
   /** Lets those who wait look again, because the other side counted something else. */
   const news = yield* Latch.make(false);
@@ -54,7 +60,7 @@ export const makePace = Effect.fnUntraced(function* (
       : oldest + span;
   };
   /** Starts at the first moment when fewer than `most` did lately. Says whether that was before `end`. */
-  const start = (most: number, end = Infinity, mayProbe = false): Effect.Effect<boolean> =>
+  const start = (most: number, end = Infinity): Effect.Effect<boolean> =>
     Effect.flatMap(Clock.currentTimeMillis, (now) => {
       if (now >= end) return Effect.succeed(false);
       const passes = others.asOf + span - now;
@@ -65,7 +71,7 @@ export const makePace = Effect.fnUntraced(function* (
       const wait = elsewhere > 0 ? Math.min(own, passes) : own;
       const ours = started.filter((at) => at > now - span).length;
       // Only the others are in the way, and what they left is enough for one more, or it would be refused.
-      const isUseful = mayProbe && ours < most && ours + elsewhere < limit + probes.most;
+      const isUseful = asking > 0 && most === limit && ours < most && ours + elsewhere < limit + probes.most;
       const probeIn = isUseful ? probeAt(now) - now : Infinity;
       if (wait <= 0 || probeIn <= 0) {
         if (wait > 0) probed = [...probed, now];
@@ -74,18 +80,29 @@ export const makePace = Effect.fnUntraced(function* (
       }
       return Effect.sleep(Duration.millis(Math.min(wait, probeIn, end - now))).pipe(
         Effect.raceFirst(news.await),
-        Effect.andThen(start(most, end, mayProbe)),
+        Effect.andThen(start(most, end)),
       );
     });
   // Each kind of work keeps its own order, and none holds up another's queue.
   const front = yield* Semaphore.make(1);
-  const atOnce = Effect.asVoid(front.withPermit(start(limit, Infinity, true)));
+  const inFront = Effect.asVoid(front.withPermit(start(limit)));
+  const atOnce = Effect.acquireUseRelease(
+    Effect.suspend(() => {
+      asking += 1;
+      return news.release;
+    }),
+    () => inFront,
+    () =>
+      Effect.sync(() => {
+        asking -= 1;
+      }),
+  );
   const leaving = (kept: number) =>
     Effect.map(Semaphore.make(1), (queue) =>
       queue.withPermit(
         Clock.currentTimeMillis.pipe(
           Effect.flatMap((now) => start(limit - kept, now + span)),
-          Effect.flatMap((hasStarted) => (hasStarted ? Effect.void : atOnce)),
+          Effect.flatMap((hasStarted) => (hasStarted ? Effect.void : inFront)),
         ),
       ),
     );
@@ -105,12 +122,13 @@ export const makePace = Effect.fnUntraced(function* (
   const turns: Turns = {
     inTurn: (self) => Effect.andThen(next, self),
     learn: (used, sentAt) =>
-      Effect.suspend(() => {
-        // Answers can overtake each other. An older one says nothing about what is known since.
-        if (sentAt < others.asOf) return Effect.void;
-        const own = started.filter((at) => at > sentAt - span && at <= sentAt).length;
-        const count = Math.max(0, used - own);
-        others = { count: sentAt === others.asOf ? Math.max(others.count, count) : count, asOf: sentAt };
+      Effect.flatMap(Clock.currentTimeMillis, (now) => {
+        counted = [...counted, sentAt].filter((at) => at > now - span);
+        // What was answered before this one was sent is older for sure. Of the others, the highest
+        // number is the safe one: whichever came last had all of these requests before it.
+        latest = [...latest.filter(({ at }) => at >= sentAt), { at: now, used }];
+        const most = Math.max(...latest.map((answer) => answer.used));
+        others = { count: Math.max(0, most - counted.length), asOf: now };
         return Effect.asVoid(news.release);
       }),
   };

@@ -69,7 +69,7 @@ const second: Answer = {
   albumKey: AlbumKey.make("discogs/release/2"),
   artist: "Null Island",
   title: "Second",
-  match: { facts: ["Soundtrack"], guesses: [], unheard: [], byMeaning: false },
+  match: { facts: ["Soundtrack"], found: null, guesses: [], unheard: [], byMeaning: false },
 };
 
 const trailsAt = (stance: Stance): Crate["trails"] => [
@@ -147,7 +147,7 @@ export const FakeService = Layer.effect(
                   waiting: position === 0 ? 1 : 0,
                   match:
                     position === 1
-                      ? { facts: ["Soundtrack"], guesses: [], unheard: [], byMeaning: false }
+                      ? { facts: ["Soundtrack"], found: null, guesses: [], unheard: [], byMeaning: false }
                       : null,
                   answers: position === 0 && direction !== null && next !== undefined ? [second] : [],
                   hasMeaning: false,

@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ReleaseId } from "@picky/contracts";
 import { type CatalogQuery, InBackground, ReleaseCatalog } from "@picky/core";
-import { Effect, Fiber, Latch, Layer, Redacted } from "effect";
+import { Duration, Effect, Fiber, Latch, Layer, Redacted } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -39,10 +39,12 @@ const scripted = (
   answer: (sent: Sent, count: number) => Response,
   list: unknown = everyConnector,
   location: CatalogLocation | null = LOCATION,
+  /** How long an answer takes. */
+  delay: (count: number) => Duration.Input = () => 0,
 ) => {
   const sent: Array<Sent> = [];
   const http = HttpClient.make((request, url) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
       if (url.pathname === "/v1/gateway/list") return HttpClientResponse.fromWeb(request, json(list));
       const { body } = request;
       const entry: Sent = {
@@ -52,7 +54,10 @@ const scripted = (
         body: body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : undefined,
       };
       sent.push(entry);
-      return HttpClientResponse.fromWeb(request, answer(entry, sent.length));
+      const count = sent.length;
+      const response = HttpClientResponse.fromWeb(request, answer(entry, count));
+      const wait = Duration.fromInputUnsafe(delay(count));
+      return Duration.toMillis(wait) === 0 ? response : yield* Effect.as(Effect.sleep(wait), response);
     }),
   );
   const layer = Layer.merge(layerLiveCatalog(location ?? undefined), OpenCodeConsole.layer).pipe(
@@ -381,6 +386,32 @@ describe("the pace next to others on the same account", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("takes the highest count of requests that were under way together, whichever came first", () => {
+    // Four go out together. Discogs gets the last one first, on top of 56 by something else.
+    const { layer, sent } = scripted(
+      (_, count) =>
+        json({ ...release, id: count }, 200, {
+          "x-discogs-ratelimit-used": `${count > 4 ? 61 : 61 - count}`,
+        }),
+      everyConnector,
+      LOCATION,
+      (count) => `${10 - count} millis`,
+    );
+    return Effect.gen(function* () {
+      const catalog = yield* ReleaseCatalog;
+      for (let id = 1; id <= 4; id += 1) {
+        yield* Effect.forkChild(catalog.lookUp(ReleaseId.make(id)));
+        yield* TestClock.adjust("1 millis");
+      }
+      yield* TestClock.adjust("1 second");
+      const more = yield* Effect.forkChild(lookUpMany(100, 10));
+      yield* TestClock.adjust("50 seconds");
+      assert.strictEqual(sent.length, 4);
+      yield* TestClock.adjust("5 minutes");
+      yield* Fiber.interrupt(more);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("finds out soon that the others stopped, for what the listener asked", () => {
     let others = 45;
     const { layer, sent } = scripted((_, count) =>
@@ -397,16 +428,22 @@ describe("the pace next to others on the same account", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("sends no probes for work that nobody waits for", () => {
+  it.effect("sends no probes for work that nobody waits for, however long it waited", () => {
     const { layer, sent } = scripted((_, count) =>
-      json({ ...release, id: count }, 200, { "x-discogs-ratelimit-used": `${count + 40}` }),
+      json({ ...release, id: count }, 200, { "x-discogs-ratelimit-used": `${count + 54}` }),
     );
     return Effect.gen(function* () {
       const dig = yield* Effect.forkChild(
         lookUpMany(100, 10).pipe(Effect.provideService(InBackground, yield* makeErrand)),
       );
+      yield* TestClock.adjust("30 seconds");
+      assert.strictEqual(sent.length, 1);
+      // What the listener opens may be a probe, and brings a fresh count.
+      yield* lookUpMany(1000, 1);
+      assert.strictEqual(sent.length, 2);
+      // The dig joins the queue in front after a minute, which is no reason to go past the limit.
       yield* TestClock.adjust("50 seconds");
-      assert.isAtMost(sent.length, 4);
+      assert.strictEqual(sent.length, 2);
       yield* TestClock.adjust("5 minutes");
       yield* Fiber.interrupt(dig);
     }).pipe(Effect.provide(layer));

@@ -605,9 +605,10 @@ export const writeNote = (
     return say("asked", enrich(plain("direction", text, evidence), release, tie));
   }
   if (followed !== undefined) return say("asked", followed);
-  if (direction !== null && judgement.isFoundFor(release, direction)) {
+  if (match !== undefined && listener.direction !== null) {
     // A mood was not part of what the catalog looked for, unless by meaning.
-    const text = quote(byMeaning ? direction : leftToFind(direction).join(" ") || direction);
+    const asked = listener.direction.text;
+    const text = quote(match.byMeaning ? asked : leftToFind(asked).join(" ") || asked);
     const catalog = release.source._tag === "Fixture" ? "The invented catalog" : "Discogs";
     return say(
       "asked",
@@ -615,15 +616,17 @@ export const writeNote = (
         plain(
           "direction",
           join(
-            byMeaning
+            match.byMeaning
               ? `The catalog puts this near ${text}, though its tags do not say so outright.`
               : `${catalog} lists this for ${text}, though its tags do not say so outright.`,
-            match === undefined || match.unheard.length === 0
-              ? ""
-              : `Nothing in the catalog says ${list(match.unheard)}.`,
+            match.unheard.length === 0 ? "" : `Nothing in the catalog says ${list(match.unheard)}.`,
             sentence(edition(release), filedUnder(release)),
           ),
-          [`Your direction: ${direction}`, ...(match?.guesses ?? [])],
+          [
+            `Your direction: ${asked}`,
+            ...(match.found === null ? [] : [`What speaks for it: ${match.found}`]),
+            ...match.guesses.map((guess) => `A guess at the mood: ${guess}`),
+          ],
         ),
         release,
         tie,
@@ -660,14 +663,14 @@ export const writeNote = (
         STALE,
         join(
           isStillAsked
-            ? `Found for ${what}, but it is from another time or place.`
+            ? `Found for ${what}, but the catalog does not say that it matches.`
             : `Found earlier, when you asked for ${what === "" ? "something else" : what}.`,
           sentence(edition(release), filedUnder(release)),
           whoPlays(release),
         ),
         [
           isStillAsked
-            ? `Your direction: ${direction}. This does not match it`
+            ? `Your direction: ${direction}. Nothing shows that this matches it`
             : "You no longer ask for this, and none of your likes leads here",
         ],
       ),

@@ -28,11 +28,11 @@ Use `localhost`, not `127.0.0.1`: YouTube refuses to play some videos on a page 
 - **Go down a rabbit hole.** Under each note are the players and the label worth following, with the records you liked that they are also on. "Follow" digs for more of them, and the top of the crate says for each one whether this record is on it and how many are waiting.
 - **Follow any thread.** The tags on a record, and the Taste page, let you ask for more or less of a style, an artist, a label, a player, or a place and time, or pause it. You can also explore around a style.
 - **Tune the dig.** Say where to look in plain words, such as "Italian soundtracks from the 70s, no disco". Picky shows what it understood, whether the record on top fits, and which waiting records do. "Undo" puts back what you had before.
-- **Ask for a mood.** "Warm spiritual jazz, late at night" has one fact in it, the style, and two moods. No catalog says how a record feels, so Picky keeps the two apart: "This record fits" goes by facts alone, and a mood is always called a guess, with what it goes by. Open the list of waiting records in the panel to see every one with its reason, and press one to bring it up now.
+- **Ask for a mood.** "Warm spiritual jazz, late at night" has one fact in it, the style, and two moods. No catalog says how a record feels, so Picky keeps the two apart: "This record fits" goes by facts alone, and a mood is always called a guess, with what it goes by. Open the list in the panel to see the first eight that fit, and every one found by meaning, each with its reason. Press one to bring it up now.
 - **Change your mind.** The Taste page starts with everything you asked for: your direction, and each thread you follow, explore, turned down or paused, with what it does. Each can be changed or stopped there, and undone. Earlier directions are kept, so you can go back to one.
 - **Skip what you own.** Give the Taste page your Discogs collection export, a CSV file. The whole file goes from your browser to your Picky service, which keeps only the artist, title, label and release id of each record. Picky does not ask Discogs for your collection.
 
-The bar at the top has one tick for each record: your last votes, this one, and those that wait. The high, coloured ones ahead are what you tuned to, hollow when a mood guess is part of it. The lower brown ones are on a thread you follow. The bar grows when a dig adds some.
+The bar at the top has one tick for each record: your last votes, this one, and those that wait. The high, coloured ones ahead are what you tuned to, hollow when a guess is part of it. The lower brown ones are on a thread you follow. The bar grows when a dig adds some.
 
 The record you are looking at never changes under you. Votes and tuning change the ones behind it. If it does not fit what you just asked for, "Skip to it" takes you to one that does and keeps this one for later. If it fits but nothing says that it has the mood, "Try it" takes you to one that may.
 
@@ -117,7 +117,7 @@ Discogs finds records by fact: a style, a country, a year, a label, a player. Wi
 3. Run `bun run picky doctor --live`. It searches the catalog as a dig does, and fails if Discogs had to stand in.
 4. Restart Picky. The log says whether it searches by meaning.
 
-To see it work, tune the dig to something no tag says, such as "warm spiritual jazz, late at night". The records found by meaning come first, the panel at the top counts them and always lists every one, and "Why this record" says how each was found. Without a catalog, moods are guessed from titles and tags alone, and the list says so. If Pinecone fails, Discogs stands in and the same line says why.
+To see it work, tune the dig to something no tag says, such as "warm spiritual jazz, late at night". The records found by meaning come first, the panel at the top counts and lists them, and "Why this record" says how each was found. Without a catalog, moods are guessed from titles and tags alone, and the list says so. If Pinecone fails, Discogs stands in and the same line says why.
 
 Each document in the index stands for one Discogs release and has a `description` that Pinecone embeds. [`pinecone.ts`](packages/connectors/src/pinecone.ts) has the other fields.
 

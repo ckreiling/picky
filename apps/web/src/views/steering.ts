@@ -27,10 +27,15 @@ export interface Verdict {
 }
 
 /** Why a record answers, with what the catalog says apart from what Picky guesses. */
-const matchText = ({ facts, guesses }: Match) =>
+const matchText = ({ byMeaning, facts, found, guesses }: Match) =>
   [
     facts.join(", "),
-    guesses.length === 0 ? "" : `${facts.length === 0 ? "A guess" : "mood guess"}: ${guesses.join(", ")}`,
+    found === null ? "" : `A guess: ${found}`,
+    guesses.length === 0
+      ? ""
+      : `${facts.length === 0 && found === null ? "A guess" : "mood guess"}: ${guesses.join(", ")}`,
+    // The guesses say so themselves.
+    byMeaning && found === null && guesses.length === 0 ? "found by meaning" : "",
   ]
     .filter((part) => part !== "")
     .join(" · ");
@@ -65,7 +70,10 @@ export const directionAnswer = (crate: Crate): Verdict | undefined => {
   if (sleeve !== null && match !== null) {
     return match.facts.length > 0
       ? { fits: "yes", text: `This record fits: ${match.facts.join(", ")}` }
-      : { fits: "guess", text: `This record may fit, a guess: ${match.guesses.join(", ")}` };
+      : {
+          fits: "guess",
+          text: `This record may fit, a guess: ${[match.found, ...match.guesses].filter((why) => why !== null).join(", ")}`,
+        };
   }
   const missing = answers.length > 0 ? "" : missingText(crate);
   return {
@@ -74,20 +82,25 @@ export const directionAnswer = (crate: Crate): Verdict | undefined => {
   };
 };
 
-/** With only a mood to go by, nobody can say that one fits. */
-export const fitText = (answers: ReadonlyArray<Answer>) => {
-  if (answers.every(({ match }) => match.facts.length === 0)) return "may fit";
-  return answers.length === 1 ? "fits" : "fit";
+/** How many fit, and how many only may: with no fact to go by, nobody can say that one does. */
+export const fitText = (answers: ReadonlyArray<Answer>, what = "") => {
+  const fit = answers.filter(({ match }) => match.facts.length > 0).length;
+  const may = answers.length - fit;
+  return [
+    fit === 0 ? "" : `${fit}${what} ${fit === 1 ? "fits" : "fit"}`,
+    may === 0 ? "" : `${may}${fit === 0 ? what : ""} may fit`,
+  ]
+    .filter((text) => text !== "")
+    .join(", ");
 };
 
 /** How many records wait for the direction, and how many of those by a guess. */
 export const answersText = (answers: ReadonlyArray<Answer>) => {
   const meant = answers.filter(({ match }) => match.byMeaning).length;
-  const guesses = answers.filter(({ match }) => match.guesses.length > 0).length;
-  const isGuess = answers.every(({ match }) => match.facts.length === 0);
-  const count = `${answers.length} waiting ${fitText(answers)}`;
+  const guesses = answers.filter(({ match }) => match.facts.length > 0 && match.guesses.length > 0).length;
+  const count = fitText(answers, " waiting");
   if (meant > 0) return `${count}, ${meant} found by meaning`;
-  return guesses === 0 || isGuess ? count : `${count}, ${guesses} with a mood guess`;
+  return guesses === 0 ? count : `${count}, ${guesses} with a mood guess`;
 };
 
 /** What a direction without a search does. */

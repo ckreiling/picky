@@ -299,7 +299,7 @@ const simple = (text: string) =>
     .toLowerCase()
     .replace(/[-–/]/g, " ")
     // The end of a part, so that "dub, jazz" is two things and "dub jazz" is one.
-    .replace(/[.,;:!?]+(?=\s|$)/g, " | ")
+    .replace(/[,;](?!\d)|[.:!?]+(?=\s|$)/g, " | ")
     .replace(/[^\p{L}\p{N}&|\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()} `;

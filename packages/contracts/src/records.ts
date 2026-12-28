@@ -245,6 +245,8 @@ export type Follow = typeof Follow.Type;
  */
 export const Match = Schema.Struct({
   facts: Schema.Array(Schema.String),
+  /** The search that found it, when there are no facts and only that speaks for it. */
+  found: Schema.NullOr(Schema.String),
   guesses: Schema.Array(Schema.String),
   unheard: Schema.Array(Schema.String),
   byMeaning: Schema.Boolean,
@@ -262,7 +264,7 @@ export type Answer = typeof Answer.Type;
 
 /**
  * A record behind the one on top: `asked` when the catalog says that it answers
- * the direction, `guess` when Picky guesses that it suits the mood, `followed`
+ * the direction, `guess` when only a search or a guess at the mood speaks for it, `followed`
  * when it is only on a followed thread, `later` when the listener put it at the
  * back, and `open` otherwise.
  */

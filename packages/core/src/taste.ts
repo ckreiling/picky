@@ -189,8 +189,6 @@ export interface Judgement {
   isAsked(release: Release): boolean;
   /** Where the release has the name that the direction asks for. */
   named(release: Release): Named | undefined;
-  /** Whether a search for the current direction found the release, and nothing about it says otherwise. */
-  isFoundFor(release: Release, asked: string | null): boolean;
   /** How a release answers the direction, by fact and by guess, or `undefined` when it does not. */
   matchOf(
     release: Release,
@@ -328,33 +326,26 @@ export const judgementOf = (listener: Listener): Judgement => {
   const matchOf: Judgement["matchOf"] = (release, origin) => {
     if (reading === undefined || reading.search === "" || isUnwanted(release)) return undefined;
     const name = named(release);
-    if (name !== undefined)
-      return { facts: [nameFact(release, name)], guesses: [], unheard: [], byMeaning: false };
     const isFound = isFoundFor(release, origin?.direction ?? null);
     const isMeant = (isFound && origin?.byMeaning === true) || isFoundFor(release, origin?.meantFor ?? null);
+    if (name !== undefined)
+      return { facts: [nameFact(release, name)], found: null, guesses: [], unheard: [], byMeaning: isMeant };
     const mood = moodOf(release);
     const guesses = [
       // The catalog compares descriptions, for all of the moods at once.
       ...(isMeant && moods.length > 0 ? [`close in meaning to “${moods.join(", ")}”`] : []),
       ...mood.reasons,
     ];
-    const guess = {
-      guesses,
-      unheard: isMeant ? [] : mood.unheard,
-      byMeaning: isMeant && moods.length > 0,
-    };
+    const guess = { found: null, guesses, unheard: isMeant ? [] : mood.unheard, byMeaning: isMeant };
     // Every fact that was asked for has to be right. No search makes up for one that is not.
     if (asksFacts && hasFacts(release)) return { facts: factsOf(release), ...guess };
-    // The catalog may not know a year or a place. Then only the words it was found by speak for it.
-    const isOpen = asksFacts && isMaybeName && isFound && isOfSort(release);
-    if (asksFacts && !isOpen) return undefined;
+    // The catalog may not know a year or a place. Then the other words can speak for it, if a search
+    // compared them. One by facts leaves them out.
+    if (asksFacts && !(isMaybeName && isMeant && isOfSort(release))) return undefined;
     if (isMoodAlone) return guesses.length === 0 ? undefined : { facts: [], ...guess };
-    if (isMeant && moods.length === 0)
-      return { facts: [], guesses: ["close in meaning to your words"], unheard: [], byMeaning: true };
     if (!isFound && !isMeant) return undefined;
-    return isMeant
-      ? { facts: [], ...guess }
-      : { facts: [], ...guess, guesses: [`a search for “${words}” found it`, ...guesses] };
+    if (!isMeant) return { facts: [], ...guess, found: `a search for “${words}” found it` };
+    return { facts: [], ...guess, found: moods.length === 0 ? "close in meaning to your words" : null };
   };
   const isDirected = ({ origin, release }: Waiting) => matchOf(release, origin) !== undefined;
 
@@ -370,7 +361,6 @@ export const judgementOf = (listener: Listener): Judgement => {
         ? followed(sleeve.release) !== undefined
         : isDirected(sleeve)),
     named,
-    isFoundFor,
     matchOf,
     stanceOf,
     settled: (thread) =>

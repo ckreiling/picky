@@ -40,7 +40,13 @@ const dubAnswer = (id: number, title: string, guesses: ReadonlyArray<string>) =>
   albumKey: AlbumKey.make(`discogs/release/${id}`),
   artist: "Null Island",
   title,
-  match: { facts: ["Dub"], guesses, unheard: guesses.length === 0 ? ["late night"] : [], byMeaning: false },
+  match: {
+    facts: ["Dub"],
+    found: null,
+    guesses,
+    unheard: guesses.length === 0 ? ["late night"] : [],
+    byMeaning: false,
+  },
 });
 
 const opened = Effect.gen(function* () {
@@ -294,7 +300,7 @@ describe("CratePage, without a service", () => {
       s.expect(Locator.text("No search by meaning is set up", { exact: false })).toExist();
 
       // From a record that only fits by its tags, the next stop is one with a guess.
-      const match = { facts: ["Dub"], guesses: [], unheard: ["late night"], byMeaning: false };
+      const match = { facts: ["Dub"], found: null, guesses: [], unheard: ["late night"], byMeaning: false };
       s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers, match } }));
       s.expect(Locator.text("This record fits: Dub")).toExist();
       s.expect(Locator.text("Mood unknown: nothing says late night")).toExist();
@@ -320,6 +326,7 @@ describe("CratePage, without a service", () => {
         ...dubAnswer(30, "Afterglow", []),
         match: {
           facts: ["Dub"],
+          found: null,
           guesses: ["close in meaning to “late night”"],
           unheard: [],
           byMeaning: true,
@@ -345,6 +352,27 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers: [guess] } }));
       s.expect(Locator.text("1 waiting may fit, 1 found by meaning")).toExist();
       s.expect(Locator.text("2 to go · 1 may fit")).toExist();
+
+      // A find by plain words is a guess, but not at a mood that nobody asked for.
+      const loose = {
+        ...meant,
+        match: {
+          ...meant.match,
+          facts: [],
+          guesses: [],
+          found: "a search for “piano” found it",
+          byMeaning: false,
+        },
+      };
+      const named = dubAnswer(31, "Piano", []);
+      s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers: [named, loose] } }));
+      s.expect(Locator.text("1 waiting fits, 1 may fit")).toExist();
+      s.expect(Locator.text("A guess: a search for “piano” found it")).toExist();
+      s.loaded(
+        "crate",
+        crateAt(0, { direction, steering: { ...steering, answers: [loose], match: named.match } }),
+      );
+      s.expect(Locator.text("Closer to the mood", { exact: false })).toBeAbsent();
 
       // What is left of the dig is not for the direction, so nothing promises more for it.
       s.loaded("crate", crateAt(0, { direction, dig }));

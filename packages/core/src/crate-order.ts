@@ -106,18 +106,24 @@ const isAskedArtist = (release: Release, judgement: Judgement) =>
 
 /** Whether a record was found for something the listener no longer asks for, and nothing else speaks for it. */
 export const isStale = (sleeve: Waiting, listener: Listener, judgement: Judgement) =>
-  writeNote(sleeve.release, foundOf(sleeve), listener, judgement).about === STALE;
+  !judgement.fits(sleeve) && writeNote(sleeve.release, foundOf(sleeve), listener, judgement).about === STALE;
 
 /**
  * Lets go of the least of too many. What fits goes last, and the few on a
  * followed thread go after that: the next dig would only look for them again.
  */
-const trimmed = (queue: ReadonlyArray<Waiting>, judgement: Judgement): ReadonlyArray<Waiting> => {
+const trimmed = (
+  queue: ReadonlyArray<Waiting>,
+  { stances }: Listener,
+  judgement: Judgement,
+): ReadonlyArray<Waiting> => {
   const kept = [...queue];
-  const isScarce = ({ release }: Waiting) => {
-    const thread = judgement.followed(release);
-    return thread !== undefined && kept.filter((other) => isOn(other.release, thread)).length <= FOLLOWED;
-  };
+  const followed = stances.filter(({ stance }) => stance === "more").map(({ thread }) => thread);
+  const isScarce = ({ release }: Waiting) =>
+    followed.some(
+      (thread) =>
+        isOn(release, thread) && kept.filter((other) => isOn(other.release, thread)).length <= FOLLOWED,
+    );
   while (kept.length > MOST_WAITING) {
     const unfit = kept.findLastIndex((sleeve) => !judgement.fits(sleeve));
     const plenty = unfit >= 0 ? unfit : kept.findLastIndex((sleeve) => !isScarce(sleeve));
@@ -199,7 +205,7 @@ export const arrangeCrate = (
         lane,
         fits,
         answers: judgement.answers(sleeve),
-        isMeant: match?.byMeaning === true,
+        isMeant: match !== undefined && match.byMeaning && match.guesses.length > 0,
         score:
           judgement.score(sleeve.release) +
           weight +
@@ -272,10 +278,11 @@ export const arrangeCrate = (
 
   const queue = ordered.slice(current === undefined ? 0 : 1);
   // Found for something the listener no longer asks for, and nothing else speaks for it.
-  const fresh = queue.filter(({ about }) => about !== STALE);
+  const fresh = queue.filter(({ about, sleeve }) => about !== STALE || judgement.fits(sleeve));
   const kept = [
     ...trimmed(
       (isSettled && fresh.length >= ENOUGH ? fresh : queue).map(({ sleeve }) => sleeve),
+      listener,
       judgement,
     ),
     // The listener was told that these wait, so they do, even when a request now rules them out.
@@ -337,6 +344,8 @@ interface Line {
   readonly isMeant: boolean;
   taken: number;
 }
+
+const isNamed = ({ path }: Line) => Number(path.isName === true);
 
 /**
  * Chooses which finds to look at closely, one at a time, while more of them
@@ -428,7 +437,8 @@ export const makeChooser = (listener: Listener, judgement: Judgement) => {
     },
     /** The next one worth a closer look, or `undefined` when there is none for now. `isMeant` asks for one by mood. */
     next: (isMeant = false): Candidate | undefined => {
-      for (const line of lines.toSorted((a, b) => a.taken - b.taken)) {
+      // Something with the very name is worth more than anything close to it.
+      for (const line of lines.toSorted((a, b) => isNamed(b) - isNamed(a) || a.taken - b.taken)) {
         if (isMeant && !line.isMeant) continue;
         const candidate = take(line);
         if (candidate !== undefined) return candidate;

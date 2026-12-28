@@ -44,7 +44,9 @@ export const openCrate = implement(
       return match === null ? [] : [{ albumKey, artist: release.artist, title: release.title, match }];
     });
     const guessed = new Set(
-      answers.filter(({ match }) => match.guesses.length > 0).map(({ albumKey }) => albumKey),
+      answers
+        .filter(({ match }) => match.facts.length === 0 || match.guesses.length > 0)
+        .map(({ albumKey }) => albumKey),
     );
     const kindOf = (sleeve: Waiting) => {
       if (sleeve.isAside) return "later";

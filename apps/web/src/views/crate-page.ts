@@ -121,7 +121,7 @@ const leftText = ({ ahead, remaining, steering: { answers } }: Crate) => {
   const followed = ahead.filter((kind) => kind === "followed").length;
   return [
     remaining === 0 ? "" : `${remaining} to go`,
-    answers.length === 0 ? "" : `${answers.length} ${fitText(answers)}`,
+    fitText(answers),
     followed === 0 ? "" : `${followed} followed`,
   ]
     .filter((text) => text !== "")

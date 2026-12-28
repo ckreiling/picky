@@ -816,14 +816,13 @@ describe("notes", () => {
       "Soundtrack released in Italy, as you asked. A 1978 release, also filed under Funk and Jazz-Funk.",
     );
     const unknown = release(2, { country: null });
-    assert.include(writeNote(unknown, searched, asked, judgement).note, "do not say so outright");
-    assert.isTrue(judgement.isFoundFor(unknown, "Italian soundtracks"));
+    const { note } = writeNote(unknown, searched, asked, judgement);
+    assert.include(note, "the catalog does not say that it matches");
     // One that is known to be from elsewhere is not passed off as an answer, whatever found it.
     const elsewhere = release(3, { country: "Brazil" });
     const said = writeNote(elsewhere, searched, asked, judgement);
-    assert.include(said.note, "but it is from another time or place");
+    assert.include(said.note, "the catalog does not say that it matches");
     assert.notInclude(said.evidence.join(), "no longer ask");
-    assert.isFalse(judgement.isFoundFor(elsewhere, "Italian soundtracks"));
   });
 
   it("repeats a fresh direction once, then puts what is special first and the answer after it", () => {
@@ -1001,6 +1000,7 @@ describe("a mood", () => {
     const plain = matchOf(spiritual, release(1, { styles: ["Spiritual Jazz"] }));
     assert.deepStrictEqual(plain, {
       facts: ["Spiritual Jazz"],
+      found: null,
       guesses: [],
       unheard: ["warm", "late at night"],
       byMeaning: false,
@@ -1019,6 +1019,28 @@ describe("a mood", () => {
     const later = release(2, { styles: ["Spiritual Jazz"], year: 1991 });
     const dated = `${spiritual}, from the 70s`;
     assert.isUndefined(matchOf(dated, later, { ...asAnswer, direction: dated, meantFor: dated }));
+  });
+
+  it("lets a missing place pass only when a search compared the other words", () => {
+    const text = "dub piano from Japan";
+    const unknown = release(1, { styles: ["Dub"], country: null });
+    // A search by facts leaves "piano" out, so nothing speaks for that.
+    assert.isUndefined(matchOf(text, unknown, { lane: "asked", direction: text }));
+    const meant = matchOf(text, unknown, { lane: "asked", direction: text, byMeaning: true });
+    assert.deepInclude(meant, { facts: [], found: "close in meaning to your words", byMeaning: true });
+    const elsewhere = { ...unknown, country: "Brazil" };
+    assert.isUndefined(matchOf(text, elsewhere, { lane: "asked", direction: text, byMeaning: true }));
+  });
+
+  it("is no part of a request without one, however the record was found", () => {
+    const fact = matchOf("dub", release(1, { styles: ["Dub"] }), {
+      lane: "asked",
+      direction: "dub",
+      byMeaning: true,
+    });
+    assert.deepInclude(fact, { facts: ["Dub"], guesses: [], byMeaning: true });
+    const loose = matchOf("piano", release(2), { lane: "asked", direction: "piano" });
+    assert.deepInclude(loose, { facts: [], guesses: [], found: "a search for “piano” found it" });
   });
 
   it("counts a tag or a word once, however many moods it leans towards", () => {
@@ -1094,7 +1116,9 @@ describe("a mood", () => {
 
 describe("the end of a part in a direction", () => {
   it("keeps two styles apart, and one style together", () => {
-    assert.deepInclude(readDirection("dub, jazz"), { styles: ["Dub"], genres: ["Jazz"] });
+    for (const text of ["dub, jazz", "dub,jazz", "dub; jazz"]) {
+      assert.deepInclude(readDirection(text), { styles: ["Dub"], genres: ["Jazz"] });
+    }
     assert.deepInclude(readDirection("modal jazz"), { styles: ["Modal"], genres: [] });
   });
 
@@ -1120,6 +1144,21 @@ describe("a crate with too much in it", () => {
   });
 });
 
+describe("a record that is on two followed threads", () => {
+  it("stays when it is the only one on the older of them", () => {
+    const dubs = Array.from({ length: 28 }, (_, index) => sleeve(release(index + 10, { styles: ["Dub"] })));
+    const both = sleeve(release(2, { styles: ["Dub", "Fusion"], artist: "Artist 10" }));
+    const asked = listener({
+      waiting: [sleeve(release(1, { styles: ["Folk"] })), ...dubs, both],
+      stances: [
+        { thread: style("Dub"), stance: "more" },
+        { thread: style("Fusion"), stance: "more" },
+      ],
+    });
+    assert.include(arrangeCrate(asked, judgementOf(asked)).order, both.albumKey);
+  });
+});
+
 describe("finds for an earlier direction", () => {
   const fresh = Array.from({ length: 6 }, (_, index) => sleeve(release(index + 10, { styles: ["Dub"] })));
   const stale = sleeve(release(2, { styles: ["Disco"] }), {
@@ -1137,5 +1176,18 @@ describe("finds for an earlier direction", () => {
     assert.deepStrictEqual(removedBy(false), []);
     assert.deepStrictEqual(removedBy(true, { ...asked, waiting: [stale, ...fresh] }), []);
     assert.deepStrictEqual(removedBy(true, { ...asked, waiting: [sleeve(release(1)), stale] }), []);
+  });
+
+  it("stay when a search by meaning came close to them for the new one", () => {
+    const text = "warm piano";
+    const again = {
+      ...stale,
+      origin: { ...foundBy({ lane: "asked", direction: "disco" }), score: 0, meantFor: text },
+    };
+    const asked = listener({ waiting: [sleeve(release(1)), again, ...fresh], direction: direct(text) });
+    const { notes, remove } = arrangeCrate(asked, judgementOf(asked), undefined, true);
+    assert.deepStrictEqual(remove, []);
+    const note = notes.find(({ albumKey }) => albumKey === again.albumKey);
+    assert.include(note?.note, "The catalog puts this near “warm piano”");
   });
 });
