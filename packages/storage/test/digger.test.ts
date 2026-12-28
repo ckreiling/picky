@@ -55,7 +55,8 @@ const NO_ORIGIN = {
   meantFor: null,
 };
 
-const fusion: ThreadRef = { id: "style:fusion", kind: "style", name: "Fusion" };
+const style = (name: string): ThreadRef => ({ id: `style:${name.toLowerCase()}`, kind: "style", name });
+const fusion = style("Fusion");
 
 const toward = (text: string) => ({ text, scope: "lasting", reading: readDirection(text) }) as const;
 
@@ -1360,6 +1361,151 @@ describe("Digger", () => {
         yield* stock(Array.from({ length: 12 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
         yield* settle;
         yield* stock([album(15, "Dub", "Kite")]);
+        const text = "warm dub piano";
+        state.albums = Array.from({ length: 12 }, (_, index) => album(index + 20, "Dub", `Mark ${index}`));
+        state.onSearch = (query) =>
+          query.styles === undefined || query.depth === "deep" ? Effect.never : Effect.void;
+        yield* digger.retune(listeners.steer(toward(text)), "always");
+        yield* pass(3);
+        const { waiting } = yield* listeners.listener;
+        assert.strictEqual(waiting.filter(({ origin }) => origin?.direction === text).length, 2);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("finds something on a thread that was just followed, however much there is on an older one", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(false);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 3 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        yield* digger.retune(listeners.setStance(style("Dub"), "more"), "always");
+        yield* pass(2);
+        const dubs = Array.from({ length: 20 }, (_, index) => album(index + 20, "Dub", `Mark ${index}`));
+        const others = Array.from({ length: 3 }, (_, index) => album(index + 60, "Fusion", `Sign ${index}`));
+        state.meant = [...dubs, ...others];
+        state.onSearch = ({ text }) =>
+          Effect.sync(() => {
+            state.albums = text === "Fusion" ? others : dubs;
+          }).pipe(Effect.andThen(text === "Fusion" ? Effect.sleep("2 seconds") : Effect.void));
+        yield* digger.retune(listeners.setStance(fusion, "more"), "always");
+        yield* pass(5);
+        const { waiting } = yield* listeners.listener;
+        assert.isAtLeast(waiting.filter(({ release }) => release.styles.includes("Fusion")).length, 2);
+        assert.isTrue(waiting.some(({ release }) => release.styles.includes("Dub")));
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("leaves a direction with enough answers alone while the search by meaning is down", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(true);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 12 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        yield* stock(Array.from({ length: 3 }, (_, index) => album(index + 20, "Dub", `Mark ${index}`)));
+        state.meaningTrouble = new UpstreamUnavailable({ upstream: "Pinecone", reason: "timeout" });
+        yield* digger.retune(listeners.steer(lateDub), "always");
+        yield* pass(2);
+        const { searches } = state;
+        yield* TestClock.adjust("2 hours");
+        yield* settle;
+        assert.strictEqual(state.searches, searches);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not look again and again for more than the crate can hold", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(false);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 1 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        yield* stock(Array.from({ length: 24 }, (_, index) => album(index + 20, "Dub", `Mark ${index}`)));
+        yield* digger.retune(listeners.steer(dub), "if-low");
+        yield* pass(1);
+        state.albums = Array.from({ length: 40 }, (_, index) => album(index + 100, "Dub", `Sign ${index}`));
+        yield* digger.retune(listeners.setStance(fusion, "less"), "always");
+        yield* pass(2);
+        const { lookups } = state;
+        yield* TestClock.adjust("2 hours");
+        yield* settle;
+        assert.strictEqual(state.lookups, lookups);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("knows a release that the search by meaning has without its master", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(true);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 12 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        const ballad = album(20, "Ballad", "Mark");
+        state.albums = [ballad];
+        state.meant = [
+          { ...ballad, source: { _tag: "Discogs", releaseId: ReleaseId.make(20), masterId: null } },
+        ];
+        yield* digger.retune(listeners.steer(toward("warm")), "always");
+        yield* pass(5);
+        const { waiting } = yield* listeners.listener;
+        assert.isTrue(waiting.some(({ origin }) => origin?.meantFor === "warm"));
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("lets go of the finds for a direction once votes have ended it", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makeWorldWith(false);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 16 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        const store = yield* CrateStore;
+        yield* store.stock(
+          Array.from({ length: 3 }, (_, index) => album(index + 40, "Dub", `Mark ${index}`)).map(
+            (release) => ({
+              sleeve: {
+                albumKey: albumKeyOf(release.source),
+                release,
+                note: "",
+                evidence: [],
+                lane: "asked",
+              },
+              origin: { ...NO_ORIGIN, lane: "asked", direction: "dub", query: "Dub" },
+            }),
+          ),
+        );
+        yield* digger.retune(listeners.steer({ ...dub, scope: "crate", votesLeft: 1 }), "if-low");
+        yield* pass(2);
+        const [front] = yield* crateKeys;
+        assert.isDefined(front);
+        yield* digger.follow(store.castVote(front, "pass"));
+        assert.isNull((yield* listeners.listener).direction);
+        const [, ...behind] = (yield* listeners.listener).waiting;
+        assert.isFalse(behind.some(({ note }) => note.includes("Found earlier")));
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("leaves two places for what fits in a small dig as well", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(true);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 12 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        yield* stock(Array.from({ length: 5 }, (_, index) => album(index + 14, "Dub", `Kite ${index}`)));
         const text = "warm dub piano";
         state.albums = Array.from({ length: 12 }, (_, index) => album(index + 20, "Dub", `Mark ${index}`));
         state.onSearch = (query) =>

@@ -271,23 +271,27 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
   // With only a mood to go by, the search starts from the styles that lean towards it.
   const leaning = hasFacts || moods.length === 0 || words !== "" ? [] : rotate(stylesFor(moods), digs);
   const isInWords = !hasFacts && moods.length > 0 && words !== "";
-  const sorts: ReadonlyArray<Pick<CatalogQuery, "genres" | "styles">> = [
-    ...styles.map((style) => ({ styles: [style] })),
-    ...genres.map((genre) => ({ genres: [genre] })),
-    ...leaning.map((style) => ({ styles: [style] })),
-  ];
+  // The wide search starts with one of what was asked for, and the others with the next, so that
+  // one dig looks for more than one half of "dub, jazz". Discogs takes one style or genre at a time.
+  const turn = rotate(
+    [...[...styles, ...leaning].map((style) => ({ style })), ...genres.map((genre) => ({ genre }))],
+    digs,
+  );
   const wide: Pick<CatalogQuery, "genres" | "styles"> =
-    genres.length > 0 && (styles.length === 0 || digs % 2 === 1)
-      ? { genres }
-      : styles.length + leaning.length > 0
-        ? { styles: [...styles, ...leaning] }
-        : {};
+    turn[0] === undefined
+      ? {}
+      : "genre" in turn[0]
+        ? { genres: turn.flatMap((sort) => ("genre" in sort ? [sort.genre] : [])) }
+        : { styles: turn.flatMap((sort) => ("style" in sort ? [sort.style] : [])) };
+  const sorts = turn.map((sort): Pick<CatalogQuery, "genres" | "styles"> =>
+    "genre" in sort ? { genres: [sort.genre] } : { styles: [sort.style] },
+  );
   const byFacts = (country: string | undefined, index: number): SearchPath => ({
     ...asked,
     query: {
       text: isInWords ? words : search,
       ...when,
-      ...rotate(sorts, digs + index)[0],
+      ...rotate(sorts, index + 1)[0],
       ...inCountry(country),
       depth: "wanted",
       page: digs % 2,
@@ -465,7 +469,9 @@ export const describeQuery = ({
     credit && `credit: ${credit.name}`,
     artist && `artist: ${artist}`,
     label && `label: ${label}`,
-    [...styles, ...genres].join(" or "),
+    // Discogs takes only one of each.
+    styles[0],
+    genres[0],
     country,
     years &&
       (years.from === years.to

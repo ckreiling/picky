@@ -1027,7 +1027,7 @@ describe("a mood", () => {
     // A search by facts leaves "piano" out, so nothing speaks for that.
     assert.isUndefined(matchOf(text, unknown, { lane: "asked", direction: text }));
     const meant = matchOf(text, unknown, { lane: "asked", direction: text, byMeaning: true });
-    assert.deepInclude(meant, { facts: [], found: "close in meaning to your words", byMeaning: true });
+    assert.deepInclude(meant, { facts: [], found: "close in meaning to “piano”", byMeaning: true });
     const elsewhere = { ...unknown, country: "Brazil" };
     assert.isUndefined(matchOf(text, elsewhere, { lane: "asked", direction: text, byMeaning: true }));
   });
@@ -1052,6 +1052,29 @@ describe("a mood", () => {
     const { evidence, note } = writeNote(release(1), found, asked, judgementOf(asked));
     assert.include(note, "Discogs lists this for “piano”");
     assert.include(evidence, "Found by looking for: piano");
+  });
+
+  it("is not what a search by meaning for the other words compared", () => {
+    const text = "warm piano";
+    const found = matchOf(text, release(1), { lane: "asked", direction: text, byMeaning: true });
+    assert.deepInclude(found, {
+      found: "close in meaning to “piano”",
+      guesses: [],
+      unheard: ["warm"],
+      byMeaning: true,
+    });
+    // One that did compare it is only about what was asked for, not about what to leave out.
+    const without = "warm piano, no disco";
+    const how = foundBy({ lane: "asked", direction: without, byMeaning: true, meantFor: without });
+    const asked = listener({ direction: direct(without) });
+    assert.include(writeNote(release(1), how, asked, judgementOf(asked)).note, "near “warm piano”");
+  });
+
+  it("names the one style that a search by facts looks for", () => {
+    const asked = listener({ direction: direct("warm") });
+    const [first] = planDig(asked, judgementOf(asked));
+    assert.isAbove(first?.query.styles?.length ?? 0, 1);
+    assert.strictEqual(first === undefined ? "" : describeQuery(first.query), first?.query.styles?.[0]);
   });
 
   it("sorts what a search for the other words found", () => {
@@ -1100,7 +1123,7 @@ describe("a mood", () => {
   it("can be all there is, and then takes more than one tag or a find by meaning", () => {
     const soul = release(1, { styles: ["Soul-Jazz"] });
     assert.isUndefined(matchOf("late at night", soul));
-    const asAnswer = { lane: "asked", direction: "late at night", byMeaning: true } as const;
+    const asAnswer = { lane: "asked", direction: "late at night", meantFor: "late at night" } as const;
     const meant = matchOf("late at night", soul, asAnswer);
     assert.deepStrictEqual(meant?.facts, []);
     assert.isNotEmpty(meant?.guesses);
@@ -1138,6 +1161,18 @@ describe("the end of a part in a direction", () => {
       assert.deepInclude(readDirection(text), { styles: ["Dub"], genres: ["Jazz"] });
     }
     assert.deepInclude(readDirection("modal jazz"), { styles: ["Modal"], genres: [] });
+  });
+
+  it("looks for both of two kinds of music in every dig", () => {
+    for (const text of ["dub, jazz", "dub, samba"]) {
+      for (const digs of [0, 1, 2, 3]) {
+        const asked = listener({ direction: direct(text), digs });
+        const firsts = planDig(asked, judgementOf(asked))
+          .filter(({ isDirection }) => isDirection === true)
+          .map(({ query }) => query.styles?.[0] ?? query.genres?.[0]);
+        assert.strictEqual(new Set(firsts).size, 2, `${text}, dig ${digs}`);
+      }
+    }
   });
 
   it("does not take one word of a title for all of it", () => {
