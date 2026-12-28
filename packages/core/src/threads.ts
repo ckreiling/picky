@@ -200,6 +200,18 @@ export const threadsOf = remembered((release): ReadonlyArray<ThreadRef> => [
   ...playersOf(release).map(playerThread),
 ]);
 
+/**
+ * The thread of a record with this name, also of someone who is on it without
+ * a thread of their own there, such as one of two artists on the cover.
+ */
+export const threadNamed = (release: Release, name: string): ThreadRef | undefined => {
+  const own = threadsOf(release).find((known) => known.name === name);
+  if (own !== undefined) return own;
+  const person = peopleOf(release).find((known) => known.name === name);
+  if (person !== undefined) return thread("player", name, `player:${person.artistId}`);
+  return release.artist.split(", ").includes(name) ? thread("artist", name) : undefined;
+};
+
 /** The parts of a place thread, such as "Japan, 1970s". */
 export const placeOf = ({ name }: ThreadRef) => {
   const found = /^(?<country>.+), (?<decade>\d{4})s$/.exec(name)?.groups;

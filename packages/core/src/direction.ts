@@ -106,8 +106,9 @@ const recognise = (text: string) => {
   return { styles: unique(styles), countries: unique(countries), rest };
 };
 
-const DECADE = /(?:(?<part>early|mid|late)[\s-]+)?(?:the\s+)?(?:(?<century>19|20))?(?<tens>\d)0'?s\b/gi;
-const YEAR = /\b(?:19[2-9]\d|20[0-3]\d)\b(?!'?s)/g;
+const DECADE =
+  /(?:(?<part>early|mid|late)[\s-]+)?(?:the\s+)?['’‘]?(?:(?<century>19|20))?(?<tens>\d)0['’]?s\b/gi;
+const YEAR = /\b(?:19[2-9]\d|20[0-3]\d)\b(?!['’]?s)/g;
 
 const yearsIn = (text: string): Reading["years"] => {
   const spans: Array<{ from: number; to: number }> = [];
@@ -153,10 +154,15 @@ const DECADE_NAME = new RegExp(
   "gi",
 );
 
+/** Words that only say something about a time, when there is one. */
+const TIME_WORD = /^(?:after|around|before|between|circa|early|era|late|mid|since|till?|to|until)$/;
+
 /** Whether some words say more than styles, places and years, so that they may be a name. */
-export const mayBeName = (search: string) =>
-  wordsToFind(recognise(search.replace(DECADE, " ").replace(DECADE_NAME, " ").replace(YEAR, " ")).rest)
-    .length > 0;
+export const mayBeName = (search: string) => {
+  const isDated = yearsIn(search) !== null;
+  const timeless = search.replace(DECADE, " ").replace(DECADE_NAME, " ").replace(YEAR, " ");
+  return wordsToFind(recognise(timeless).rest).some((word) => !isDated || !TIME_WORD.test(word));
+};
 
 /** Reads a direction. The search words leave out what the listener does not want. */
 export const readDirection = (text: string): Reading => {

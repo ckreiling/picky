@@ -19,7 +19,7 @@ import {
   isVarious,
   makeLeaderKeys,
   peopleOf,
-  threadsOf,
+  threadNamed,
 } from "./threads.ts";
 
 /** Waiting records past this many are let go. A later dig can find them again. */
@@ -60,7 +60,7 @@ const askedFor = (
   const name = factAfter(evidence, lane === "asked" ? "You follow: " : "You asked to explore: ");
   return {
     direction: lane === "asked" ? (factAfter(evidence, "Your direction: ") ?? null) : null,
-    thread: threadsOf(release).find((known) => known.name === name) ?? null,
+    thread: (name === undefined ? undefined : threadNamed(release, name)) ?? null,
   };
 };
 

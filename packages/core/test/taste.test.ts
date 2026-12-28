@@ -154,6 +154,21 @@ describe("a direction in plain words", () => {
   });
 });
 
+describe("a decade", () => {
+  it("is read in each of its spellings", () => {
+    for (const text of [
+      "late 70s",
+      "late '70s",
+      "late ’70s",
+      "late 70’s",
+      "late-1970s",
+      "the late seventies",
+    ]) {
+      assert.deepStrictEqual(readDirection(text).years, { from: 1976, to: 1979 }, text);
+    }
+  });
+});
+
 describe("ranking", () => {
   it("prefers what was liked, and moves with what the listener says about a thread", () => {
     const votes = [judged("like", release(1, { styles: ["Dub"] }))];
@@ -345,7 +360,17 @@ describe("a request for a name", () => {
 
   it("finds a title that is a number, but not a year", () => {
     assert.match(answerTo("21", release(1, { title: "21" })) ?? "", /This one is called 21\./);
-    for (const title of ["The 70s", "Late Seventies", "The Early Seventies", "Late 70's", "1975"]) {
+    for (const title of [
+      "The 70s",
+      "Late ’70s",
+      "late '70s",
+      "The ‘70s",
+      "Mid to Late 70s",
+      "Late Seventies",
+      "The Early Seventies",
+      "Late 70's",
+      "1975",
+    ]) {
       assert.isUndefined(answerTo(title, release(1, { title, year: 1999 })), title);
     }
   });
@@ -477,6 +502,11 @@ describe("what an older version stored", () => {
     assert.match(correctNotes([before], listener({ votes }))[0]?.note ?? "", /^You asked for “dub”\./);
     const followed = { ...before, evidence: ["You follow: Dub"] };
     assert.match(correctNotes([followed], listener({ votes }))[0]?.note ?? "", /^You follow Dub\./);
+    const joint = { ...liked, artist: "Ada, Bea" };
+    const byOne = { ...before, release: joint, evidence: ["You follow: Ada"] };
+    const [ofAda] = correctNotes([byOne], listener({ votes }));
+    assert.match(ofAda?.note ?? "", /^You follow Ada\./);
+    assert.deepInclude(ofAda?.found.thread, { kind: "artist", name: "Ada" });
     const [note] = correctNotes([old], listener({ votes }));
     assert.match(note?.note ?? "", /^You liked Seed\. This one shares Dub/);
     assert.notMatch([note?.note, ...(note?.evidence ?? [])].join(" "), /none/);
