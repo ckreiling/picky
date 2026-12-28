@@ -88,6 +88,8 @@ const makeWorldWith = Effect.fnUntraced(function* (hasMeaning: boolean) {
     failing: (_query: CatalogQuery): UpstreamUnavailable | undefined => undefined,
     /** Why the search by meaning does not work, so that the one by facts stands in for it. */
     meaningTrouble: Option.getOrNull(Option.none<UpstreamUnavailable>()),
+    /** Why searches by facts fail, so that one by meaning stands in for them. */
+    outage: Option.getOrUndefined(Option.none<UpstreamUnavailable>()),
     /** What the search by meaning finds, seconds after the one by facts. */
     meant: Array.of<Release>(),
   };
@@ -115,6 +117,8 @@ const makeWorldWith = Effect.fnUntraced(function* (hasMeaning: boolean) {
             yield* Effect.sleep("3 seconds");
             return { releases: state.meant, byMeaning: true, trouble: null };
           }
+          const { outage } = state;
+          if (outage !== undefined) return { releases: state.meant, byMeaning: true, trouble: null, outage };
           return { releases: albums.slice(0, limit), byMeaning: false, trouble: null };
         }),
       lookUp: (releaseId) =>
@@ -583,7 +587,7 @@ describe("Digger", () => {
         const digger = yield* Digger;
         const store = yield* CrateStore;
         const listeners = yield* ListenerStore;
-        yield* stock(many(24), "asked");
+        yield* stock(many(24));
         yield* settle;
         yield* digger.dig(true);
         assert.isNotNull((yield* digger.status).nextTryAt);
@@ -735,7 +739,7 @@ describe("Digger", () => {
         const digger = yield* Digger;
         const store = yield* CrateStore;
         const listeners = yield* ListenerStore;
-        yield* stock(many(9), "asked");
+        yield* stock(many(9));
         yield* settle;
         const vote = Effect.fnUntraced(function* (verdict: "like" | "pass") {
           const [front] = yield* crateKeys;
@@ -1515,6 +1519,206 @@ describe("Digger", () => {
         const { waiting } = yield* listeners.listener;
         assert.strictEqual(waiting.filter(({ origin }) => origin?.direction === text).length, 2);
       }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("asks again when a search by meaning stood in for one by facts without a find", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(true);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 12 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        const outage = new UpstreamUnavailable({ upstream: "Discogs", reason: "rate-limited" });
+        state.outage = outage;
+        yield* digger.retune(listeners.steer(toward("warm fusion")), "always");
+        yield* pass(5);
+        assert.strictEqual((yield* listeners.lastDig)?.problem, outage.message);
+        assert.isNotNull((yield* digger.status).nextTryAt);
+        state.outage = undefined;
+        state.albums = [album(40, "Fusion", "Kite")];
+        yield* TestClock.adjust("1 minute");
+        yield* pass(5);
+        const { waiting } = yield* listeners.listener;
+        assert.isTrue(waiting.some(({ release }) => release.title === "Album 40"));
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not dig again and again for a full crate after a follow or a cleared direction", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(false);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 25 }, (_, index) => album(index + 1, "Dub", `Label ${index}`)));
+        yield* settle;
+        state.albums = Array.from({ length: 40 }, (_, index) => album(index + 100, "Dub", `Sign ${index}`));
+        const isLeftAlone = Effect.gen(function* () {
+          yield* pass(2);
+          const { lookups, searches } = state;
+          yield* TestClock.adjust("2 hours");
+          yield* settle;
+          return state.lookups === lookups && state.searches === searches;
+        });
+        yield* digger.retune(listeners.setStance(style("Dub"), "more"), "always");
+        assert.isTrue(yield* isLeftAlone);
+        yield* digger.retune(listeners.steer(null), "always");
+        assert.isTrue(yield* isLeftAlone);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not forget a followed thread that failed when another is followed", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(false);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 7 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        const down = new UpstreamUnavailable({ upstream: "Discogs", reason: "timeout" });
+        let isBroken = true;
+        const dubs = Array.from({ length: 20 }, (_, index) => album(index + 20, "Dub", `Mark ${index}`));
+        const others = [album(60, "Fusion", "Kite"), album(61, "Fusion", "Heron")];
+        state.meant = [...dubs, ...others];
+        state.failing = ({ text }) => (isBroken && text === "Fusion" ? down : undefined);
+        state.onSearch = ({ text }) =>
+          Effect.sync(() => {
+            state.albums = text === "Fusion" ? others : dubs;
+          });
+        yield* digger.retune(listeners.setStance(fusion, "more"), "always");
+        yield* pass(2);
+        yield* digger.retune(listeners.setStance(style("Dub"), "more"), "always");
+        yield* TestClock.adjust("1 minute");
+        yield* pass(2);
+        assert.isNotNull((yield* digger.status).nextTryAt);
+        isBroken = false;
+        yield* TestClock.adjust("5 minutes");
+        yield* pass(2);
+        const { waiting } = yield* listeners.listener;
+        assert.strictEqual(waiting.filter(({ release }) => release.styles.includes("Fusion")).length, 2);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("looks for every thread in one dig when many are followed at once", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(false);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 12 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        const names = ["Dub", "Fusion", "Bossanova", "Highlife", "Cumbia"];
+        const finds = new Map(
+          names.map((name, at) => [
+            name,
+            [0, 1, 2].map((index) => album(100 + at * 10 + index, name, `${name} ${index}`)),
+          ]),
+        );
+        state.onSearch = ({ text }) =>
+          Effect.sync(() => {
+            state.albums = finds.get(text) ?? [];
+          });
+        yield* digger.retune(
+          Effect.forEach(names, (name) => listeners.setStance(style(name), "more"), { discard: true }),
+          "always",
+        );
+        yield* pass(2);
+        const { waiting } = yield* listeners.listener;
+        for (const name of names)
+          assert.isAtLeast(waiting.filter(({ release }) => release.styles.includes(name)).length, 1, name);
+        // Nothing failed, so there is nothing to try again.
+        assert.isNull((yield* digger.status).nextTryAt);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("fills up a crate that is mostly finds for a direction that votes ended", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(false);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 6 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        const store = yield* CrateStore;
+        yield* store.stock(
+          Array.from({ length: 4 }, (_, index) => album(index + 40, "Dub", `Mark ${index}`)).map(
+            (release) => ({
+              sleeve: {
+                albumKey: albumKeyOf(release.source),
+                release,
+                note: "",
+                evidence: [],
+                lane: "asked",
+              },
+              origin: { ...NO_ORIGIN, lane: "asked", direction: "dub", query: "Dub" },
+            }),
+          ),
+        );
+        yield* digger.retune(listeners.steer({ ...dub, scope: "crate", votesLeft: 1 }), "if-low");
+        yield* pass(2);
+        state.albums = Array.from({ length: 20 }, (_, index) => album(index + 60, "Folk", `Sign ${index}`));
+        const [front] = yield* crateKeys;
+        assert.isDefined(front);
+        yield* digger.follow(store.castVote(front, "pass"));
+        yield* pass(2);
+        const [, ...behind] = (yield* listeners.listener).waiting;
+        assert.isTrue(behind.some(({ release }) => release.styles.includes("Folk")));
+        assert.isFalse(behind.some(({ note }) => note.includes("Found earlier")));
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("leaves places for what fits when the search by meaning is the faster one", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorldWith(true);
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 12 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        const text = "warm dub, jazz";
+        state.albums = Array.from({ length: 15 }, (_, index) =>
+          Object.assign(album(index + 20, "Bop", `Mark ${index}`), { genres: ["Jazz"] }),
+        );
+        state.meant = Array.from({ length: 10 }, (_, index) => album(index + 40, "Dub", `Sign ${index}`));
+        // The one by meaning takes three seconds.
+        state.onSearch = ({ depth }) => (depth === "wanted" ? Effect.sleep("5 seconds") : Effect.void);
+        yield* digger.retune(listeners.steer(toward(text)), "always");
+        yield* pass(4);
+        const answers = Effect.map(listeners.listener, ({ waiting }) =>
+          waiting.filter(({ origin }) => origin?.direction === text),
+        );
+        assert.strictEqual((yield* answers).length, 6);
+        yield* pass(3);
+        assert.strictEqual(
+          (yield* answers).filter(({ release }) => release.genres.includes("Jazz")).length,
+          2,
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not offer to skip to a record that was set aside", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        const store = yield* CrateStore;
+        yield* settle;
+        const own = album(1, "Fusion", "Kite");
+        yield* stock([own, album(2, "Soul", "Heron")]);
+        yield* digger.follow(store.setAside(albumKeyOf(own.source)));
+        yield* digger.retune(listeners.setStance(fusion, "more"), "if-low");
+        const { ahead, steering } = yield* Capabilities.openCrate.run({});
+        assert.deepStrictEqual(ahead, ["later"]);
+        assert.deepInclude(steering, { waiting: 0, nextFits: false });
+      }).pipe(Effect.provide(layer), Effect.provideService(ServiceInfo, testInfo));
     }),
   );
 

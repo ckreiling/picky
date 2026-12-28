@@ -40,7 +40,14 @@ export const layerLiveCatalog = (location: CatalogLocation | undefined) =>
         const meant = byMeaning(location, query);
         return query.depth === "deep"
           ? meant.pipe(Effect.catch((failure) => byFact(query, failure)))
-          : byFact(query).pipe(Effect.catch((failure) => meant.pipe(Effect.mapError(() => failure))));
+          : byFact(query).pipe(
+              Effect.catch((failure) =>
+                meant.pipe(
+                  Effect.map((found): Finds => ({ ...found, outage: failure })),
+                  Effect.mapError(() => failure),
+                ),
+              ),
+            );
       };
       return ReleaseCatalog.of({
         hasMeaning: location !== undefined,

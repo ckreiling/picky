@@ -76,7 +76,7 @@ export const openCrate = implement(
             waiting: behind.filter(({ isAside, release }) => !isAside && isOn(release, thread)).length,
           })),
         currentFits: current !== undefined && judgement.answers(current),
-        nextFits: next !== undefined && judgement.answers(next),
+        nextFits: next !== undefined && !next.isAside && judgement.answers(next),
         waiting: behind.filter((sleeve) => !sleeve.isAside && judgement.answers(sleeve)).length,
         match: current === undefined ? null : matchOf(current),
         answers,

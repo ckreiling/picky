@@ -150,6 +150,8 @@ export interface Finds {
   readonly byMeaning: boolean;
   /** Why a search by meaning that was due could not be used. The other catalog stood in for it. */
   readonly trouble: UpstreamUnavailable | null;
+  /** The other way round: why a search by facts failed, so that one by meaning stood in for it. */
+  readonly outage?: UpstreamUnavailable;
 }
 
 /** How much some work matters. Both can open halfway. */

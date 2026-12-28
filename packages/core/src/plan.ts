@@ -293,7 +293,7 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
       ...when,
       ...rotate(sorts, index + 1)[0],
       ...inCountry(country),
-      depth: "wanted",
+      depth: deep ? "deep" : "wanted",
       page: digs % 2,
       limit: WIDE,
     },
@@ -318,24 +318,36 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
       },
     })),
     // By the same facts, starting from what collectors want.
-    ...((hasFacts || leaning.length > 0 || isInWords) && !deep ? places.map(byFacts) : []),
+    // Looking deeper is what the search above does already, unless there is another kind to look for.
+    ...((deep ? hasFacts && turn.length > 1 : hasFacts || leaning.length > 0 || isInWords)
+      ? places.map(byFacts)
+      : []),
   ];
 };
 
 /**
  * Chooses several places to look, not one blend of everything. In order: what
  * the listener asked for, what is close to their likes, one step aside, and one
- * that nothing points at.
+ * that nothing points at. `owed` are the threads that were followed since the
+ * last dig. Each of them gets its place, however many there are.
  */
-export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyArray<SearchPath> => {
+export const planDig = (
+  listener: Listener,
+  { stanceOf }: Judgement,
+  owed: ReadonlySet<string> = new Set(),
+): ReadonlyArray<SearchPath> => {
   const { digs, direction, stances } = listener;
   // "Deeper cuts" can stand alone. Then it changes how every path looks, not where.
   const deep = direction?.reading.deep === true;
   const asked = directionPaths(listener);
   // The newest is always searched for. The others take turns, so none is followed in name only.
-  const [newest, ...older] = stances.filter(({ stance }) => stance === "more");
-  const followed = (newest === undefined ? [] : [newest, ...rotate(older, digs * (MOST_FOLLOWED - 1))])
-    .slice(0, MOST_FOLLOWED)
+  const [newest, ...others] = stances.filter(({ stance }) => stance === "more");
+  const fresh = others.filter(({ thread }) => owed.has(thread.id));
+  const older = others.filter(({ thread }) => !owed.has(thread.id));
+  const followed = (
+    newest === undefined ? [] : [newest, ...fresh, ...rotate(older, digs * (MOST_FOLLOWED - 1))]
+  )
+    .slice(0, Math.max(MOST_FOLLOWED, fresh.length + 1))
     .map(({ thread }) => followPath(thread, listener));
   const explored = rotate(
     stances.filter(({ stance, thread }) => stance === "explore" && thread.kind === "style"),
@@ -430,13 +442,13 @@ export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyAr
   const heard = new Set(
     listener.votes.flatMap(({ release, verdict }) => (verdict === "like" ? stylesOf(release) : [])),
   );
-  const fresh = SCENES.filter(({ style }) => {
+  const unheard = SCENES.filter(({ style }) => {
     const stance = stanceOf({ id: `style:${style.toLowerCase()}`, kind: "style", name: style });
     return !heard.has(style) && stance !== "less" && stance !== "pause";
   });
   const known = asked.length + followed.length + explored.length + close.length > 0;
   const page = Math.floor(digs / Math.max(1, SCENES.length));
-  const scenes = rotate(fresh, known ? digs : digs * COLD_PATHS)
+  const scenes = rotate(unheard, known ? digs : digs * COLD_PATHS)
     .slice(0, known ? 1 : COLD_PATHS)
     .map((scene) => scenePath(scene, known ? "wildcard" : "start", deep ? "deep" : "wanted", page));
 

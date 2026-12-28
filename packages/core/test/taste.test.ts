@@ -1063,6 +1063,11 @@ describe("a mood", () => {
       unheard: ["warm"],
       byMeaning: true,
     });
+    const asWords = foundBy({ lane: "asked", direction: text, byMeaning: true });
+    const warm = listener({ direction: direct(text) });
+    const { note } = writeNote(release(1), asWords, warm, judgementOf(warm));
+    assert.include(note, "near “piano”");
+    assert.include(note, "Nothing in the catalog says warm");
     // One that did compare it is only about what was asked for, not about what to leave out.
     const without = "warm piano, no disco";
     const how = foundBy({ lane: "asked", direction: without, byMeaning: true, meantFor: without });
@@ -1164,7 +1169,7 @@ describe("the end of a part in a direction", () => {
   });
 
   it("looks for both of two kinds of music in every dig", () => {
-    for (const text of ["dub, jazz", "dub, samba"]) {
+    for (const text of ["dub, jazz", "dub, samba", "deeper cuts dub, jazz"]) {
       for (const digs of [0, 1, 2, 3]) {
         const asked = listener({ direction: direct(text), digs });
         const firsts = planDig(asked, judgementOf(asked))

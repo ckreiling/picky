@@ -529,6 +529,16 @@ describe("Pinecone", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("says so when it stands in for a search by facts that failed", () => {
+    const { layer } = scripted((request) => (isPinecone(request) ? json({ matches: [] }) : json({}, 429)));
+    return Effect.gen(function* () {
+      const finds = yield* find({ depth: "wanted", styles: ["Fusion"] });
+      assert.isTrue(finds.byMeaning);
+      assert.isNull(finds.trouble);
+      assert.strictEqual(finds.outage?.reason, "rate-limited");
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("holds a search to the facts, unless they only describe what is meant", () => {
     const { layer, sent } = scripted(() => json({ matches: [] }));
     const facts = { depth: "deep", styles: ["Dub"], country: "France" } as const;
