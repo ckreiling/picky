@@ -129,6 +129,19 @@ describe("VideoPanel, after a video was heard", () => {
     }),
   );
 
+  it.effect("nor to one that played, whatever it did after that", () =>
+    Effect.gen(function* () {
+      const picker = HtmlLocator.role("combobox");
+      const buffered = yield* panel([]);
+      buffered.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "playing" });
+      buffered.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "starting" });
+      buffered.click(button("Try the next video")).expect(picker).toHaveValue("1");
+      buffered.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "failed" });
+      buffered.emitted(VideoPanelEvents.Failed({ youtubeId: "bbbbbbbbbbb" }));
+      buffered.expect(picker).toHaveValue("1").expect(button("Try again")).toExist();
+    }),
+  );
+
   it.effect("tries the rest when a dead one came between two that were held back", () =>
     Effect.gen(function* () {
       const s = yield* panel([], ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]);

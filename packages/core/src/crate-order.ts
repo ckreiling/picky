@@ -160,6 +160,7 @@ export const arrangeCrate = (
         about,
         lane,
         fits,
+        answers: judgement.answers(sleeve),
         score:
           judgement.score(sleeve.release) +
           weight +
@@ -170,8 +171,8 @@ export const arrangeCrate = (
     });
 
   type Scored = (typeof scored)[number];
-  const ordered: Array<Pick<Scored, "about" | "sleeve">> =
-    current === undefined ? [] : [{ about: "", sleeve: current }];
+  const ordered: Array<Pick<Scored, "about" | "answers" | "sleeve">> =
+    current === undefined ? [] : [{ about: "", answers: judgement.answers(current), sleeve: current }];
   /** What a record loses for being like the ones just before it. */
   const repeats = ({ about, sleeve: { release } }: Scored) =>
     ordered
@@ -191,13 +192,31 @@ export const arrangeCrate = (
         );
       }, 0);
   const left = [...scored];
+  const isSeeking = direction !== null && direction.reading.search !== "";
+  /** Whether a record repeats the leader of an answer just before it, whom nobody asked for by name. */
+  const isSameAgain = ({ sleeve: { release } }: Scored) => {
+    const before = ordered.at(-1);
+    return (
+      before?.answers === true &&
+      before.sleeve.release.artist === release.artist &&
+      !isAskedArtist(release, judgement)
+    );
+  };
   while (left.length > 0) {
+    // What the listener asked for comes before anything they only follow or like. With follows alone,
+    // it comes right after the record on screen when that is none of it, and is mixed in from there.
+    const isAnswerDue = isSeeking || (ordered.length === 1 && ordered[0]?.answers === false);
+    const answers = isAnswerDue
+      ? left.filter((candidate) => candidate.answers && !isSameAgain(candidate))
+      : [];
     // With a direction the listener said where to look, so surprises wait their turn.
     const wantsSurprise = direction === null && (ordered.length - 1) % SURPRISE_EVERY === SURPRISE_EVERY - 2;
     const pool =
-      wantsSurprise && left.some(({ lane }) => isSurprise(lane))
-        ? left.filter(({ lane }) => isSurprise(lane))
-        : left;
+      answers.length > 0
+        ? answers
+        : wantsSurprise && left.some(({ lane }) => isSurprise(lane))
+          ? left.filter(({ lane }) => isSurprise(lane))
+          : left;
     const [next] = pool
       .map((candidate) => ({ candidate, worth: candidate.score - repeats(candidate) }))
       .toSorted((a, b) => b.worth - a.worth);

@@ -146,8 +146,9 @@ const FILLER =
 /** The words that can point at something, compared without case or accents. */
 export const wordsToFind = (text: string) => wordsOf(text).filter((word) => !FILLER.test(word));
 
+/** How people say what they do not want. No Wave is a style, so its "no" refuses nothing. */
 const REFUSAL =
-  /\b(?:no more|nothing|not so much|less|fewer|without|avoid|skip|except|not|no)\b(?<what>[^.,;!?]*?)(?=$|[.,;!?]|\b(?:but|more|just|only|please)\b)/gi;
+  /\b(?:no more|nothing|not so much|less|fewer|without|avoid|skip|except|not|no(?![\s-]+wave\b))\b(?<what>[^.,;!?]*?)(?=$|[.,;!?]|\b(?:but|more|just|only|please)\b)/gi;
 
 const DECADE_NAME = new RegExp(
   `(?:\\b(?:early|mid|late)[\\s-]+)?(?:the\\s+)?\\b(?:${Object.keys(DECADES).join("|")})\\b`,

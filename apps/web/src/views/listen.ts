@@ -110,7 +110,7 @@ export const VideoPanel = Html.component({
     held: Schema.Array(Schema.String),
     /** Whether the last one was held back. One may be private. Two in a row are about the connection. */
     wasHeld: Schema.Boolean,
-    /** Videos that played to their end, or that the listener left while they did. Nothing goes back to these either. */
+    /** Videos that played, to their end or not. Once left, nothing goes back to these either. */
     heard: Schema.Array(Schema.String),
     /** Counts the tries, so that a new one loads the player again. */
     attempt: Schema.Int,
@@ -138,18 +138,15 @@ export const VideoPanel = Html.component({
     return VideoPanelMessage.match(message, {
       PickedVideo: ({ index: picked }) => {
         const left = videos[index]?.youtubeId;
-        const others = (ids: ReadonlyArray<string>, isMore: boolean) =>
-          [...ids, ...(isMore && left !== undefined ? [left] : [])].filter(
-            (id) => id !== videos[picked]?.youtubeId,
-          );
+        const others = (ids: ReadonlyArray<string>) => ids.filter((id) => id !== videos[picked]?.youtubeId);
         return $.set({
           index: picked,
           state: "starting",
           skipped: 0,
-          held: others(held, isStuck(state)),
+          held: others(left !== undefined && isStuck(state) ? [...held, left] : held),
           wasHeld: false,
-          // One that never got to play is not heard, and may still get its turn.
-          heard: others(heard, state === "playing" || state === "paused" || state === "ended"),
+          // One that never got to play is not among these, and may still get its turn.
+          heard: others(heard),
           attempt: attempt + 1,
         });
       },
@@ -157,16 +154,19 @@ export const VideoPanel = Html.component({
         // A late report about a video the listener already left changes nothing.
         if (videos[index]?.youtubeId !== youtubeId) return $.model;
         const done = [...broken, ...heard, ...held, youtubeId];
+        // A video that played was heard, also when it buffers, stops or fails after that.
+        const isHeard = reported === "playing" || reported === "paused" || reported === "ended";
+        const heardNow = isHeard && !heard.includes(youtubeId) ? [...heard, youtubeId] : heard;
         if (reported === "ended") {
           const next = nextOf(videos.slice(index + 1), 0, done);
           return next === undefined
-            ? $.evolve({ state: reported, heard: [...heard, youtubeId] })
+            ? $.evolve({ state: reported, heard: heardNow })
             : $.evolve({
                 index: index + 1 + next,
                 state: "starting",
                 skipped: 0,
                 wasHeld: false,
-                heard: [...heard, youtubeId],
+                heard: heardNow,
               });
         }
         const next = nextOf(videos, index, done);
@@ -175,7 +175,7 @@ export const VideoPanel = Html.component({
             ? $.evolve({ state: reported, held: [...held, youtubeId] })
             : $.evolve({ index: next, state: "starting", held: [...held, youtubeId], wasHeld: true });
         }
-        if (reported !== "failed") return $.evolve({ state: reported });
+        if (reported !== "failed") return $.evolve({ state: reported, heard: heardNow });
         return $.evolve(
           next === undefined
             ? { state: reported }

@@ -154,6 +154,16 @@ describe("a direction in plain words", () => {
   });
 });
 
+describe("a style with a refusal in its name", () => {
+  it("is asked for, and can still be refused", () => {
+    for (const text of ["No Wave from Japan", "no-wave, japanese"]) {
+      assert.deepInclude(readDirection(text), { styles: ["No Wave"], countries: ["Japan"], avoid: [] }, text);
+    }
+    assert.deepInclude(readDirection("Japanese punk, no No Wave"), { styles: ["Punk"], avoid: ["No Wave"] });
+    assert.deepInclude(readDirection("punk but no new wave"), { styles: ["Punk"], avoid: ["New Wave"] });
+  });
+});
+
 describe("a decade", () => {
   it("is read in each of its spellings", () => {
     for (const text of [
@@ -215,6 +225,38 @@ describe("ranking", () => {
       [a, c, b].map(({ source }) => albumKeyOf(source)),
     );
     assert.deepStrictEqual(remove, []);
+  });
+
+  it("puts what answers a direction before what is only on a followed thread, however strong", () => {
+    const kite: ThreadRef = { id: "label:paper kite", kind: "label", name: "Paper Kite" };
+    const ada: ThreadRef = { id: "player:7", kind: "player", name: "Ada Example" };
+    const front = release(1, { styles: ["Folk"] });
+    const followed = release(2, {
+      styles: ["Folk"],
+      label: "Paper Kite",
+      credits: [player(7, "Ada Example")],
+    });
+    const plain = release(3, { styles: ["Folk"] });
+    const dubs = [release(4, { styles: ["Dub"] }), release(5, { styles: ["Dub"] })];
+    const waiting = [front, followed, plain, ...dubs].map((record) => sleeve(record));
+    const stances = [kite, ada].map((thread) => ({ thread, stance: "more" as const }));
+    const asked = listener({ waiting, stances, direction: direct("dub") });
+    const keys = arrangeCrate(asked, judgementOf(asked)).order;
+    assert.sameMembers(
+      keys.slice(0, 2),
+      dubs.map(({ source }) => albumKeyOf(source)),
+    );
+    assert.strictEqual(keys[2], albumKeyOf(followed.source));
+
+    // Without a direction, following is what was asked for, also against a style that is liked a lot.
+    const votes = [20, 21, 22, 23].map((id) => judged("like", release(id, { styles: ["Folk"] }), id));
+    const lone = release(6, { styles: ["Techno"], label: "Paper Kite", country: "Peru" });
+    const following = listener({
+      votes,
+      waiting: [front, plain, lone].map((record) => sleeve(record)),
+      stances: [{ thread: kite, stance: "more" }],
+    });
+    assert.strictEqual(arrangeCrate(following, judgementOf(following)).order[0], albumKeyOf(lone.source));
   });
 
   it("says anew why the record on screen is there when it answers a request, and again when that ends", () => {
