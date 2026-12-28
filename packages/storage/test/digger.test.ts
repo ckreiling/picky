@@ -809,8 +809,10 @@ describe("Digger", () => {
         const seen = { asked: Array.of<boolean>(), rest: Array.of<boolean>() };
         state.onSearch = (query) =>
           InBackground.pipe(
-            Effect.map((isInBackground) =>
-              (query.styles?.includes("Dub") === true ? seen.asked : seen.rest).push(isInBackground),
+            Effect.map((wanted) =>
+              (query.styles?.includes("Dub") === true ? seen.asked : seen.rest).push(
+                wanted !== null && !wanted.isOpen(),
+              ),
             ),
           );
         yield* digger.retune(listeners.steer(dub), "always");
@@ -824,6 +826,36 @@ describe("Digger", () => {
         yield* digger.dig(true);
         assert.isNotEmpty(seen.rest);
         assert.notInclude(seen.rest, true);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("gets on with a dig it began by itself, once the listener waits for one", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const crate = yield* CrateStore;
+        const digger = yield* Digger;
+        yield* settle;
+        const start = Array.from({ length: 4 }, (_, index) => album(index + 1, "Soul", `Label ${index}`));
+        const waits = Array.of<Latch.Latch | null>();
+        const isUnwanted = () => waits.every((wanted) => wanted?.isOpen() === false);
+        state.onSearch = () => InBackground.pipe(Effect.map((wanted) => waits.push(wanted)));
+        yield* gate.close;
+        yield* stock(start);
+        // Few are left, so Picky looks for more on its own.
+        const [first] = start;
+        assert.isDefined(first);
+        yield* digger.follow(crate.castVote(albumKeyOf(first.source), "pass"));
+        yield* TestClock.adjust("10 minutes");
+        assert.isTrue((yield* digger.status).digging);
+        assert.isNotEmpty(waits);
+        assert.isTrue(isUnwanted());
+        const asked = yield* Effect.forkChild(digger.dig(true));
+        yield* settle;
+        assert.isFalse(isUnwanted());
+        yield* gate.open;
+        yield* Fiber.join(asked);
       }).pipe(Effect.provide(layer));
     }),
   );

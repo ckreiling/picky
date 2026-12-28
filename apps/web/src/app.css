@@ -335,8 +335,15 @@ label.outlined:has(:focus-visible) {
   flex: 1;
   max-width: 34px;
   height: 4px;
-  background: #d8d3c3;
+  background: #b9b39f;
   border-radius: 2px;
+}
+
+.meter span {
+  align-self: center;
+  margin-left: 2px;
+  font: 700 11px/9px var(--mono);
+  color: var(--dim);
 }
 
 .meter .like {
@@ -352,8 +359,10 @@ label.outlined:has(:focus-visible) {
   background: var(--ink);
 }
 
+/* Higher as well as brighter, for eyes that do not see the difference in colour. */
 .meter .asked {
-  background: #ffa98f;
+  height: 7px;
+  background: #d94a1e;
 }
 
 .meter .later {
@@ -493,6 +502,7 @@ label.outlined:has(:focus-visible) {
 
   position: sticky;
   top: 18px;
+  z-index: 1;
 }
 
 /* What was asked for takes room above the sleeve, so the buttons still fit under it. */
@@ -815,6 +825,7 @@ label.outlined:has(:focus-visible) {
 
 .details {
   min-width: 0;
+  scroll-margin-top: 18px;
 }
 
 .details h2 {
@@ -923,13 +934,13 @@ label.outlined:has(:focus-visible) {
   color: var(--rust);
 }
 
-.chip[aria-pressed="true"] {
+.chip.chosen {
   color: var(--paper);
   background: var(--ink);
   border-color: var(--ink);
 }
 
-.chip[aria-pressed="true"] .chip-mark {
+.chip.chosen .chip-mark {
   color: #ffa98f;
 }
 
@@ -1034,7 +1045,7 @@ label.outlined:has(:focus-visible) {
   border-radius: 20px;
 }
 
-.hole[aria-pressed="true"] .chip-mark {
+.hole.chosen .chip-mark {
   color: var(--paper);
   background: var(--ink);
   border-color: var(--ink);
@@ -1045,6 +1056,15 @@ label.outlined:has(:focus-visible) {
 .dock {
   display: grid;
   gap: 12px;
+}
+
+/* In a window too low for all of the sleeve, they go over the lower part of it instead of out of sight. */
+.artboard:not(.artboard-video) + .dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 8px 0;
+  background: var(--paper);
 }
 
 .listen {
@@ -1888,8 +1908,18 @@ dialog::backdrop {
 }
 
 /* On a phone, upright or on its side, the buttons stay at the bottom of the window. */
-@media (width <= 800px), (height <= 560px) {
-  .dock {
+@media (width <= 800px), (height <= 620px) {
+  /* What gets the focus stops above them, and so does the end of the page. */
+  :root:has(.dock) {
+    scroll-padding-bottom: calc(var(--dock, 122px) + 26px);
+  }
+
+  .crate:has(.dock) {
+    padding-bottom: calc(var(--dock, 122px) + 14px);
+  }
+
+  .dock,
+  .artboard:not(.artboard-video) + .dock {
     position: fixed;
     right: 0;
     bottom: 0;
@@ -1915,14 +1945,38 @@ dialog::backdrop {
     background: linear-gradient(to top, var(--paper), transparent);
   }
 
-  /* The end of the page stops above them. */
-  .crate:has(.dock) {
-    padding-bottom: calc(136px + env(safe-area-inset-bottom));
+  .video-panel {
+    scroll-margin-bottom: 60px;
   }
 }
 
-/* A phone on its side: two columns, and one row of buttons. */
-@media (width > 800px) and (height <= 560px) {
+/* A low window has room for one row of buttons, or two when the words need it. */
+@media (height <= 620px) {
+  .dock,
+  .artboard:not(.artboard-video) + .dock {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .dock > .listen,
+  .dock > .listen-none {
+    flex: 1 0 auto;
+    max-width: 490px;
+  }
+
+  .dock > .ready {
+    flex-grow: 0;
+  }
+
+  .actions {
+    flex: 1 0 236px;
+    max-width: 560px;
+  }
+}
+
+/* A phone on its side: two columns. */
+@media (width > 800px) and (height <= 620px) {
   .bar {
     height: 56px;
   }
@@ -1936,16 +1990,8 @@ dialog::backdrop {
     --sleeve: clamp(180px, calc(100svh - 130px), 457px);
   }
 
-  .crate:has(.dock) {
-    padding-bottom: 84px;
-  }
-
   .stage + .hint {
     display: none;
-  }
-
-  .dock {
-    grid-template-columns: auto minmax(0, 560px);
   }
 
   .verdict {
@@ -1953,17 +1999,7 @@ dialog::backdrop {
   }
 }
 
-/* A low window has room for one row of buttons. */
 @media (width <= 800px) and (height <= 620px) {
-  .dock {
-    grid-template-columns: auto minmax(0, 420px);
-    align-items: center;
-  }
-
-  .crate:has(.dock) {
-    padding-bottom: 76px;
-  }
-
   .listen {
     gap: 6px;
     padding: 6px 12px;
@@ -1985,7 +2021,6 @@ dialog::backdrop {
   }
 
   .listen-none {
-    grid-column: 1 / -1;
     font-size: 12px;
   }
 

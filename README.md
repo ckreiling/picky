@@ -31,7 +31,7 @@ Use `localhost`, not `127.0.0.1`: YouTube refuses to play some videos on a page 
 - **Change your mind.** The Taste page starts with everything you asked for: your direction, and each thread you follow, explore, turned down or paused, with what it does. Each can be changed or stopped there, and undone. Earlier directions are kept, so you can go back to one.
 - **Skip what you own.** Give the Taste page your Discogs collection export, a CSV file. The whole file goes from your browser to your Picky service, which keeps only the artist, title, label and release id of each record. Picky does not ask Discogs for your collection.
 
-The bar at the top has one tick for each record: your last votes, this one, and those that wait. The coloured ones ahead are what you asked for, and the bar grows when a dig adds some.
+The bar at the top has one tick for each record: your last votes, this one, and those that wait. The high, coloured ones ahead are what you asked for, and the bar grows when a dig adds some.
 
 The record you are looking at never changes under you. Votes and tuning change the ones behind it. If it does not fit what you just asked for, "Skip to it" takes you to one that does and keeps this one for later.
 

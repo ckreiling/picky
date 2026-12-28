@@ -7,6 +7,8 @@ import { Locator, TestHost } from "effect/ui/testing";
 
 import { CastVote } from "../src/commands/cast-vote.ts";
 import { Refresh } from "../src/commands/refresh.ts";
+import { SetThread } from "../src/commands/set-thread.ts";
+import { DockHeight } from "../src/ui/dock-height.ts";
 import { RecordShown } from "../src/ui/record-shown.ts";
 import { SwipeSleeve } from "../src/ui/swipe.ts";
 import { CratePage, CratePageNoDeps } from "../src/views/crate-page.ts";
@@ -37,6 +39,7 @@ const opened = Effect.gen(function* () {
     .loaded("crate", crateAt(0))
     .loaded("history", noVotes)
     .expectMount(swipe)
+    .expectMount(DockHeight({}))
     .mounted(RecordShown, keyAt(0));
 });
 
@@ -55,6 +58,7 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(0, { sleeve: { ...sleeve, release } }))
         .loaded("history", noVotes)
         .expectMount(swipe)
+        .expectMount(DockHeight({}))
         .mounted(RecordShown, keyAt(0));
       s.expect(Locator.text("Brasilian Skies")).toExist();
       s.expect(Locator.text("ブラジリアン・スカイズ")).toExist();
@@ -71,6 +75,7 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(0))
         .loaded("history", noVotes)
         .expectMount(swipe)
+        .expectMount(DockHeight({}))
         .mounted(RecordShown, keyAt(0));
       s.expect(heading("First")).toExist().expect(undo).toBeDisabled();
     }),
@@ -150,7 +155,10 @@ describe("CratePage, without a service", () => {
       // Nor must an empty crate in between.
       s.click(watch).expect(watch).toBeAbsent();
       s.loaded("crate", crateAt(2)).mounted(RecordShown, { albumKey: null });
-      s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
+      s.loaded("crate", crateAt(0))
+        .expectMount(swipe)
+        .expectMount(DockHeight({}))
+        .mounted(RecordShown, keyAt(0));
       s.expect(watch).toExist();
     }),
   );
@@ -163,13 +171,42 @@ describe("CratePage, without a service", () => {
       const silent = { ...sleeve, release: { ...sleeve.release, videos: [] } };
       s.loaded(
         "crate",
-        crateAt(0, { sleeve: silent, ahead: ["asked", "asked", "open", "later"], remaining: 5 }),
+        crateAt(0, {
+          sleeve: silent,
+          ahead: ["asked", "asked", ...Array.from({ length: 30 }, () => "open" as const)],
+          remaining: 33,
+        }),
       )
         .loaded("history", noVotes)
         .expectMount(swipe)
+        .expectMount(DockHeight({}))
         .mounted(RecordShown, keyAt(0));
-      s.expect(Locator.text("5 to go · 2 you asked for")).toExist();
+      s.expect(Locator.text("33 to go · 2 you asked for")).toExist();
+      s.expect(Locator.text("+2")).toExist();
       s.expect(HtmlLocator.role("link", { name: "Search YouTube ↗" })).toExist();
+    }),
+  );
+
+  it.effect("says what a thread is when it is turned down, and takes one change at a time", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CratePageNoDeps, {});
+      const [style, player] = crateAt(0).trails;
+      assert(style !== undefined && player !== undefined);
+      s.loaded("crate", crateAt(0, { trails: [style, { ...player, stance: "pause" }] }))
+        .loaded("history", noVotes)
+        .expectMount(swipe)
+        .expectMount(DockHeight({}))
+        .mounted(RecordShown, keyAt(0));
+      const paused = button("Ada Null: Pause. Leave it to your votes again");
+      s.expect(paused).toExist().expect(button("Follow Ada Null")).toBeAbsent();
+      s.click(button("More Dub"));
+      const count = s.pending.length;
+      // Until the page shows the first change, Undo would not know what the second one replaced.
+      s.keepPending(SetThread).click(paused);
+      assert.strictEqual(s.pending.length, count);
+      s.resolve(SetThread, { thread: style.thread, stance: "more" });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.expect(button("Undo that change")).toBeEnabled();
     }),
   );
 

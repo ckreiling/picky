@@ -64,6 +64,7 @@ const failed = (error: { readonly _tag: string; readonly message: string }) =>
   TastePageMessage.Failed({ reason: failureText(error) });
 
 const quiet = { problem: null, notice: "", before: null };
+const changing = { ...quiet, changing: true };
 
 interface Done {
   readonly notice: string;
@@ -73,11 +74,13 @@ interface Done {
 const setThread = (thread: ThreadRef, stance: Stance, done: Done) =>
   SetThread.make({ thread, stance }).pipe(
     Command.match({ onSuccess: () => TastePageMessage.Changed(done), onFailure: failed }),
+    Command.afterRefetch("5 seconds"),
   );
 
 const steer = (input: Parameters<typeof SteerDig.make>[0], done: Done) =>
   SteerDig.make(input).pipe(
     Command.match({ onSuccess: () => TastePageMessage.Changed(done), onFailure: failed }),
+    Command.afterRefetch("5 seconds"),
   );
 
 /** The direction as it is before a change, to go back to. */
@@ -134,6 +137,11 @@ export const TastePageNoDeps = Html.component({
     /** Whether the whole list of what the votes say is open. */
     all: Schema.Boolean,
     notice: Schema.String,
+    /**
+     * Whether a change is on its way. The next one waits until the page shows it, or Undo
+     * would go back to what was there before both.
+     */
+    changing: Schema.Boolean,
     /** What the last change replaced, until the next one. */
     before: Schema.NullOr(Before),
     problem: Schema.NullOr(Schema.String),
@@ -141,33 +149,37 @@ export const TastePageNoDeps = Html.component({
   message: TastePageMessage,
   queries: { taste: { query: TasteQuery, args: () => ({}) } },
 }).make({
-  init: () => ({ tuning: false, all: false, notice: "", before: null, problem: null }),
+  init: () => ({ tuning: false, all: false, changing: false, notice: "", before: null, problem: null }),
   update: {
     ChoseStance: ($, { stance, thread, was }) =>
-      stance === was
+      stance === was || $.model.changing
         ? $.model
-        : $.evolve(quiet).run(
+        : $.evolve(changing).run(
             setThread(thread, stance, {
               notice: stanceNotice(thread, stance),
               before: { _tag: "Thread", thread, stance: was },
             }),
           ),
     ChoseEarlier: ($, { earlier }) =>
-      $.evolve(quiet).run(
-        steer(earlier, { notice: "Turned that way.", before: directionNow($.queries.taste) }),
-      ),
+      $.model.changing
+        ? $.model
+        : $.evolve(changing).run(
+            steer(earlier, { notice: "Turned that way.", before: directionNow($.queries.taste) }),
+          ),
     ClearedDirection: ($) =>
-      $.evolve(quiet).run(
-        steer(steeringTo(null), {
-          notice: "Back to a little of everything.",
-          before: directionNow($.queries.taste),
-        }),
-      ),
+      $.model.changing
+        ? $.model
+        : $.evolve(changing).run(
+            steer(steeringTo(null), {
+              notice: "Back to a little of everything.",
+              before: directionNow($.queries.taste),
+            }),
+          ),
     TookBack: ($) => {
       const { before } = $.model;
-      if (before === null) return $.model;
+      if (before === null || $.model.changing) return $.model;
       const done = { notice: "Back to how it was.", before: null };
-      return $.evolve(quiet).run(
+      return $.evolve(changing).run(
         before._tag === "Direction"
           ? steer(steeringTo(before.direction), done)
           : setThread(before.thread, before.stance, done),
@@ -204,8 +216,8 @@ export const TastePageNoDeps = Html.component({
     OpenedTune: ($) => $.evolve({ tuning: true }),
     ClosedTune: ($) => $.evolve({ tuning: false }),
     Noted: ($, { notice }) => $.evolve({ notice, before: null }),
-    Changed: ($, { before, notice }) => $.evolve({ notice, before, tuning: false }),
-    Failed: ($, { reason }) => $.evolve({ ...quiet, problem: reason }),
+    Changed: ($, { before, notice }) => $.evolve({ notice, before, tuning: false, changing: false }),
+    Failed: ($, { reason }) => $.evolve({ ...quiet, changing: false, problem: reason }),
   },
   view: (h, model) => {
     const row = (entry: Thread) =>
@@ -289,7 +301,6 @@ export const TastePageNoDeps = Html.component({
                           .key(earlier.text)
                           .class("chip")
                           .attrs({ type: "button", dir: "auto" })
-                          .disabled(h.isRunning(SteerDig))
                           .on("click", TastePageMessage.ChoseEarlier({ earlier }))
                           .children(h.span(earlier.text)),
                       ),
@@ -396,7 +407,7 @@ export const TastePageNoDeps = Html.component({
               .key("back")
               .class("link")
               .attrs({ type: "button", "aria-label": "Undo that change" })
-              .disabled(h.isRunning(SteerDig) || h.isRunning(SetThread))
+              .disabled(model.changing)
               .on("click", TastePageMessage.TookBack())
               .children("Undo"),
         ),

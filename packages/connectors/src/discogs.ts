@@ -1,8 +1,9 @@
 import { Release, type ReleaseId, ReleaseNotFound, UpstreamUnavailable } from "@picky/contracts";
 import type { CatalogQuery } from "@picky/core";
-import { Array, Cache, type Duration, Effect, Exit, Redacted, Schema } from "effect";
+import { Array, Effect, Redacted, Schema } from "effect";
 import { type HttpClient, HttpClientRequest } from "effect/http";
 
+import { askOnce } from "./ask-once.ts";
 import { call, type InTurn } from "./call.ts";
 import type { ConnectorGateway } from "./gateway.ts";
 import { makePace } from "./pace.ts";
@@ -140,12 +141,6 @@ const unavailable = (reason: UpstreamUnavailable["reason"]) =>
 // data. The connector can reach the owner's collection, and nothing here can
 // ask for it.
 
-/** A failure is asked again the next time. */
-const keepGoodAnswers =
-  (time: Duration.Input) =>
-  <A, E>(exit: Exit.Exit<A, E>): Duration.Input =>
-    Exit.isSuccess(exit) ? time : 0;
-
 /** Discogs allows 60 requests in any minute. The rest is for someone else on the same account. */
 const REQUESTS_A_MINUTE = 54;
 /** What the listener just asked for finds this many free, however much was dug before. */
@@ -161,17 +156,11 @@ export const makeDiscogs = Effect.fnUntraced(function* (
   gateway: ConnectorGateway["Service"],
 ) {
   const inTurn = yield* makePace(REQUESTS_A_MINUTE, "1 minute", KEPT_FOR_REQUESTS);
-  const releases = yield* Cache.makeWith(
-    (releaseId: ReleaseId) => readRelease(http, gateway, inTurn)(releaseId),
-    { capacity: 500, timeToLive: keepGoodAnswers("1 hour") },
-  );
-  const pages = yield* Cache.makeWith((params: string) => readSearchPage(http, gateway, inTurn)(params), {
-    capacity: 300,
-    timeToLive: keepGoodAnswers("10 minutes"),
-  });
   return {
-    readRelease: (releaseId: ReleaseId) => Cache.get(releases, releaseId),
-    searchReleases: searchReleases((params) => Cache.get(pages, params)),
+    readRelease: yield* askOnce(readRelease(http, gateway, inTurn), { capacity: 500, keep: "1 hour" }),
+    searchReleases: searchReleases(
+      yield* askOnce(readSearchPage(http, gateway, inTurn), { capacity: 300, keep: "10 minutes" }),
+    ),
   };
 });
 

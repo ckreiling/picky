@@ -82,7 +82,7 @@ These rules hold:
 - **What was asked comes first.** A dig searches for the direction and the followed threads before anything else, and puts each find in the crate at once. It searches at most three followed threads: the newest one always, and the others in turn.
 - **Artists and labels go by id when it is known.** Two of them can have one name. Search results, collections and records stored by older versions only have names, so those are matched by name, and `settleStances` gives an older choice its id once a liked record shows which one was meant.
 - **Every pick keeps its origin.** Undoing a like takes out the waiting picks whose note relies on it, in the same transaction. A record that ever had a vote is hidden instead of deleted.
-- **A dig has a budget.** It makes at most 22 release lookups, four at a time. `pace.ts` keeps all requests to Discogs, retries included, to 54 in any minute, and answers are cached: a release for an hour, a page of search results for ten minutes. The part of a dig that nobody waits for runs with `InBackground` set, and may not use the last 18 of those 54. So the next tune or follow finds something in seconds, even right after a big dig.
+- **A dig has a budget.** It makes at most 22 release lookups, four at a time. `pace.ts` keeps all requests to Discogs, retries included, to 54 in any minute, and answers are cached: a release for an hour, a page of search results for ten minutes. The part of a dig that nobody waits for runs with `InBackground` set, and leaves 18 of those 54 free. So the next tune or follow finds something in seconds, even right after a big dig. `InBackground` is a latch: once someone does wait, because they asked for a dig, liked something or have nothing left to judge, the running dig stops holding back.
 - **A dig never adds what the listener just ruled out.** An undo, a stance, a direction or an import goes through `Digger.retune`. The running dig is cut short, adds nothing more and starts over with the new taste. Votes go through `Digger.follow`, so none lands in the middle of such a change.
 - **A dig that is due is not forgotten.** What is left to do is kept as state, so a caller who leaves or a failure cannot lose it. Each new like gets one dig as long as nothing in the crate follows from a like.
 - **A failing catalog is left alone.** Picky waits 45 seconds, then longer each time, up to 30 minutes. Changes of taste sort the crate at once and dig after the wait. Only "Dig now" and `picky dig` skip it. A dig that found nothing new waits 5 minutes first, and a change of taste ends that wait. The page says when Picky will try again.
@@ -120,7 +120,9 @@ The page has three routes in the URL's hash: the crate, the likes and the taste.
 
 `Crate.steering` answers the direction and each followed thread apart, because a record can fit one and not the other. `Crate.ahead` has one entry for each waiting record, in order, and the bar at the top draws them.
 
-"Listen" and the votes are one dock. It stays at the bottom of a phone or a low window, with room for it under the page, and beside the record on a wide one. It never covers what you read.
+"Listen" and the votes are one dock. It stays at the bottom of a phone or a low window, and under the sleeve on a wide one, where it covers the lower part of the picture if the window is not high enough. At the bottom, `DockHeight` tells the CSS how high it is, so the end of the page and whatever has the focus stop above it.
+
+A change of direction or of a thread waits for the one before it, until the page shows that one. Otherwise Undo would skip a step.
 
 The page talks to the service only through the RPC client in `apps/web/src/services/api.ts`. Queries read, commands write, and each command names the queries it makes stale. The service sends a strict content security policy and refuses requests that another website makes.
 

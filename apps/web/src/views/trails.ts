@@ -33,17 +33,26 @@ type Toggle<M> = (thread: ThreadRef, stance: Stance) => M;
 /** One press asks for more, the next leaves it to the votes again. */
 const toggled = (stance: Stance): Stance => (stance === "auto" ? "more" : "auto");
 
+/** What a button says and does. Turned down or paused is not the same as pressed. */
+const spoken = (
+  { stance, thread: { name } }: Trail,
+  verb: string,
+): { readonly "aria-label": string; readonly "aria-pressed"?: "true" | "false" } => {
+  if (stance === "auto") return { "aria-label": `${verb} ${name}`, "aria-pressed": "false" };
+  if (stance === "more") return { "aria-label": `${verb} ${name}`, "aria-pressed": "true" };
+  return { "aria-label": `${name}: ${stanceText[stance]}. Leave it to your votes again` };
+};
+
 /** Ways on from a record, each with what it has to do with it. */
 export const holeButtons = <M>(h: Html.H<M>, trails: ReadonlyArray<Trail>, onToggle: Toggle<M>) =>
   trails.map((trail) => {
     const { stance, thread } = trail;
     return h.li.key(thread.id).children(
       h.button
-        .class("hole")
+        .class(stance === "auto" ? "hole" : "hole chosen")
         .attrs({
           type: "button",
-          "aria-label": `Follow ${thread.name}`,
-          "aria-pressed": `${stance !== "auto"}`,
+          ...spoken(trail, "Follow"),
           title: stance === "auto" ? `Dig for more with ${thread.name}` : "Leave it to your votes again",
         })
         .on("click", onToggle(thread, toggled(stance)))
@@ -62,19 +71,19 @@ export const holeButtons = <M>(h: Html.H<M>, trails: ReadonlyArray<Trail>, onTog
   });
 
 export const trailChips = <M>(h: Html.H<M>, trails: ReadonlyArray<Trail>, onToggle: Toggle<M>) =>
-  trails.map(({ stance, thread }) =>
-    h.button
+  trails.map((trail) => {
+    const { stance, thread } = trail;
+    return h.button
       .key(thread.id)
-      .class("chip")
+      .class(stance === "auto" ? "chip" : "chip chosen")
       .attrs({
         type: "button",
-        "aria-label": `More ${thread.name}`,
-        "aria-pressed": `${stance !== "auto"}`,
+        ...spoken(trail, "More"),
         title: stance === "auto" ? `Ask for more ${thread.name}` : `Leave ${thread.name} to your votes`,
       })
       .on("click", onToggle(thread, toggled(stance)))
       .children(
         h.span.attr("dir", "auto").children(thread.name),
         h.span.class("chip-mark").children(mark(stance)),
-      ),
-  );
+      );
+  });

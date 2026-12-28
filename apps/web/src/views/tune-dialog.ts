@@ -59,6 +59,7 @@ export const TuneDialog = Html.component({
               onSuccess: ({ direction }) => TuneMessage.Steered({ direction, before }),
               onFailure: (error) => TuneMessage.Failed({ reason: failureText(error) }),
             }),
+            Command.afterRefetch("5 seconds"),
           ),
         );
       };

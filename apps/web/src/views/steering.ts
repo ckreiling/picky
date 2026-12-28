@@ -48,11 +48,12 @@ const quietText = (direction: Direction | null) =>
         .join(" ");
 
 /** How the crate answers one followed thread. */
-export const followAnswer = ({ here, waiting }: Follow, { dig, sleeve }: Crate): Answer => {
+export const followAnswer = ({ here, waiting }: Follow, { sleeve }: Crate): Answer => {
   const more = waitingText(waiting);
   if (here) return { fits: true, text: ["On this record", more].filter(Boolean).join(" · ") };
   if (waiting > 0) return { fits: false, text: sleeve === null ? more : `Not on this record · ${more}` };
-  return { fits: false, text: dig.digging ? "Digging for some…" : "None in the crate yet" };
+  // A dig looks for a few of them at a time, so do not promise that this one is among those.
+  return { fits: false, text: "None in the crate yet" };
 };
 
 /** What the listener asked for, each request with its own answer, and the ways out. */

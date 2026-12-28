@@ -295,12 +295,13 @@ describe("ListenerStore", () => {
     inMemory(
       Effect.gen(function* () {
         const listeners = yield* ListenerStore;
-        for (const text of ["dub", "Brazilian jazz", "Dub"]) {
+        for (const text of ["dub", "été", "Brazilian jazz", "Été", "Dub"]) {
           yield* listeners.steer({ text, scope: text === "Dub" ? "lasting" : "crate", reading });
         }
         yield* listeners.steer(null);
         assert.deepStrictEqual(yield* listeners.earlierDirections, [
           { text: "Dub", scope: "lasting" },
+          { text: "Été", scope: "crate" },
           { text: "Brazilian jazz", scope: "crate" },
         ]);
       }),
