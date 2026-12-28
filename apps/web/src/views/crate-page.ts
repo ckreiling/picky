@@ -16,6 +16,7 @@ import { HistoryQuery } from "../queries/history-query.ts";
 import { AppRoute } from "../routes.ts";
 import { failureText } from "../services/api.ts";
 import { icon } from "../ui/icon.ts";
+import { RecordShown } from "../ui/record-shown.ts";
 import { SwipeSleeve } from "../ui/swipe.ts";
 import { lastingText, readingText } from "./direction.ts";
 import { evidenceList, laneText, pressingOf, stanceNotice, stanceText, notice } from "./facts.ts";
@@ -29,7 +30,8 @@ const CratePageMessage = UiSchema.TaggedEnum({
   RequestedUndo: {},
   ToggledEvidence: { open: Schema.Boolean },
   ToggledThread: { thread: ThreadRef, stance: Stance },
-  OpenedVideo: {},
+  OpenedVideo: { albumKey: AlbumKey },
+  CameUp: { albumKey: AlbumKey },
   ClosedVideo: {},
   PressedEscape: {},
   OpenedTune: {},
@@ -163,7 +165,10 @@ export const CratePageNoDeps = Html.component({
             }),
           ),
         ),
-      OpenedVideo: () => $.evolve({ watching: crate?.sleeve?.albumKey ?? null }),
+      OpenedVideo: ({ albumKey }) => (leaving === null ? $.evolve({ watching: albumKey }) : $.model),
+      // Coming back to a record later must not start its player again.
+      CameUp: ({ albumKey }) =>
+        $.model.watching === null || $.model.watching === albumKey ? $.model : $.evolve({ watching: null }),
       ClosedVideo: closeVideo,
       PressedEscape: () => ($.model.watching === null ? $.model : closeVideo()),
       OpenedTune: () => $.evolve({ tuning: true }),
@@ -360,6 +365,11 @@ export const CratePageNoDeps = Html.component({
             h.div
               .class("details")
               .key(current.albumKey)
+              .onMount(
+                RecordShown({ albumKey: current.albumKey }).pipe(
+                  Mount.map(({ albumKey }) => CratePageMessage.CameUp({ albumKey })),
+                ),
+              )
               .children(
                 h.p.class("mono spec").children(pressingOf(release)),
                 h.h2(release.title),
@@ -401,7 +411,7 @@ export const CratePageNoDeps = Html.component({
                 listenLinks(h, {
                   release,
                   playing,
-                  onOpen: CratePageMessage.OpenedVideo(),
+                  onOpen: CratePageMessage.OpenedVideo({ albumKey: current.albumKey }),
                   onClose: CratePageMessage.ClosedVideo(),
                 }),
               ),

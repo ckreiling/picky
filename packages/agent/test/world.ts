@@ -24,6 +24,7 @@ export const layerWorld = (mode: Mode, sleeve: Sleeve | null) =>
       listener: Effect.succeed({
         votes: [],
         waiting: [],
+        grounded: 0,
         stances: [],
         direction: null,
         owned: [],
@@ -38,7 +39,7 @@ export const layerWorld = (mode: Mode, sleeve: Sleeve | null) =>
     Layer.succeed(Digger, {
       status: Effect.succeed({ digging: false, last: null, nextTryAt: null }),
       topUp: Effect.die("not expected"),
-      follow: Effect.die("not expected"),
+      follow: () => Effect.die("not expected"),
       retune: () => Effect.die("not expected"),
       start: Effect.die("not expected"),
       dig: () => Effect.die("not expected"),

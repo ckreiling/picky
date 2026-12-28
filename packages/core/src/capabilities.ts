@@ -54,11 +54,9 @@ export const castVote = implement(
   Contracts.castVote,
   Effect.fnUntraced(function* ({ albumKey, verdict }) {
     const store = yield* CrateStore;
-    const vote = yield* store.castVote(albumKey, verdict);
-    // The next record stays the same. Only what comes after it is sorted and dug again.
     const digger = yield* Digger;
-    yield* digger.follow;
-    return vote;
+    // The next record stays the same. Only what comes after it is sorted and dug again.
+    return yield* digger.follow(store.castVote(albumKey, verdict));
   }),
 );
 

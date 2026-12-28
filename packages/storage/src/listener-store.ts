@@ -77,6 +77,12 @@ const makeListenerStore = Effect.gen(function* () {
       )
       ORDER BY rank, position
     `.pipe(Effect.flatMap(decodeRows(SleeveRow)));
+    const [grounded] = yield* sql`
+      SELECT count(*) AS count FROM sleeves
+      WHERE removed_at IS NULL AND json_array_length(origin, '$.seeds') > 0 AND NOT EXISTS (
+        SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key AND retracted_at IS NULL
+      )
+    `.pipe(Effect.flatMap(decodeRows(CountRow)));
     const stances = yield* sql`
       SELECT thread_id AS id, kind, name, stance FROM stances ORDER BY set_at DESC, thread_id
     `.pipe(Effect.flatMap(decodeRows(StanceRow)));
@@ -94,6 +100,7 @@ const makeListenerStore = Effect.gen(function* () {
     return {
       votes,
       waiting,
+      grounded: count(grounded),
       stances: stances.map(({ stance, ...thread }) => ({ thread, stance })),
       direction: direction === undefined ? null : toDirection(direction),
       owned,

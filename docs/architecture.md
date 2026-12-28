@@ -79,7 +79,7 @@ These rules hold:
 - **The front record stays.** Votes, digs and changes of taste sort only the records behind it.
 - **Every pick keeps its origin.** Undoing a like takes out the waiting picks whose note relies on it, in the same transaction. A record that ever had a vote is hidden instead of deleted.
 - **A dig has a budget.** It makes at most 22 release lookups, three at a time, because Discogs allows 60 requests a minute.
-- **A dig never adds what the listener just ruled out.** An undo, a stance, a direction or an import goes through `Digger.retune`. The running dig then adds nothing more and starts over with the new taste.
+- **A dig never adds what the listener just ruled out.** An undo, a stance, a direction or an import goes through `Digger.retune`. The running dig then adds nothing more and starts over with the new taste. Votes go through `Digger.follow`, so none lands in the middle of such a change.
 - **A failing catalog is left alone.** Picky waits 45 seconds, then longer each time, up to 30 minutes. Changes of taste sort the crate at once and dig after the wait. Only "Dig now" and `picky dig` skip it. A dig that found nothing new waits 5 minutes first, and a change of taste ends that wait. The page says when Picky will try again.
 
 `ReleaseCatalog` is the port for finding releases. In live mode Discogs searches by fact and Pinecone by meaning, and each stands in for the other where it can. Every release is looked up in Discogs before it goes in the crate, so only Discogs is required.

@@ -1,5 +1,6 @@
 import {
   albumKeyOf,
+  type AlbumKey,
   type DigReport,
   type Release,
   type ReleaseId,
@@ -52,47 +53,39 @@ const SETTLE = Duration.millis(700);
 
 const sentence = (failure: UpstreamUnavailable) => failure.message;
 
-interface Request {
-  /** Dig even when the crate is full enough. */
-  readonly force: boolean;
-  /** Dig even when the catalog failed a moment ago. Only for a listener who asks for it. */
-  readonly now: boolean;
-}
-
-/** A break between digs, and the dig that follows it. */
+/** A break between digs. */
 interface Pause {
   readonly until: DateTime.Utc;
-  readonly force: boolean;
-  /** The last dig failed. Otherwise it worked and found nothing new, which a change of taste can fix. */
+  /** The last dig failed. Otherwise it worked and added nothing, which a change of taste can fix. */
   readonly failed: boolean;
 }
 
-interface Outcome {
-  readonly report: DigReport;
-  readonly failed: boolean;
-}
-
-/** Whether the crate was filled before the first like, so nothing in it follows from one yet. */
-const isUninformed = ({ votes, waiting }: Listener) =>
-  waiting.length < FULL + FRESH &&
-  votes.some(({ verdict }) => verdict === "like") &&
-  waiting.every(({ lane }) => lane === "start" || lane === "wildcard");
+/** Whether the listener liked something and nothing that waits follows from a like yet. */
+const isUninformed = ({ grounded, votes, waiting }: Listener) =>
+  grounded === 0 && waiting.length < FULL + FRESH && votes.some(({ verdict }) => verdict === "like");
 
 const make = Effect.gen(function* () {
   const crate = yield* CrateStore;
   const listeners = yield* ListenerStore;
   const catalog = yield* ReleaseCatalog;
 
-  const requests = yield* Queue.unbounded<Request>();
+  // What is left to do is state, not messages: a wake-up can be lost or doubled
+  // without harm, because each dig decides what it owes once it has its turn.
+  const wakeUps = yield* Queue.sliding<void>(1);
+  const wake = Effect.asVoid(Queue.offer(wakeUps, undefined));
   const turn = yield* Semaphore.make(1);
   const digging = yield* Ref.make(false);
-  /** Held while the taste changes and while a dig adds records, so neither sees half of the other. */
+  /** Held while a vote or a change of taste is made, and while a dig adds records. Taken after `turn`. */
   const change = yield* Semaphore.make(1);
   /** Goes up with each change of taste. A dig that was planned under an earlier one adds nothing. */
   const taste = yield* Ref.make(0);
+  /** A dig is due however full the crate is. It stays due until one has added something. */
+  const owed = yield* Ref.make(false);
+  /** The listener asked for a dig now, so a pause does not hold it back. */
+  const asked = yield* Ref.make(false);
+  const pause = yield* Ref.make<Pause | null>(null);
   /** Digs in a row that added nothing. */
   const fruitless = yield* Ref.make(0);
-  const pause = yield* Ref.make<Pause | null>(null);
 
   /** Sorts the crate. The caller holds `change`. */
   const arrange = Effect.gen(function* () {
@@ -100,6 +93,10 @@ const make = Effect.gen(function* () {
     const { order, remove } = arrangeCrate(listener, judgementOf(listener));
     yield* crate.arrange(order, remove);
   });
+
+  const waitingKeys = listeners.listener.pipe(
+    Effect.map(({ waiting }) => new Set(waiting.map(({ albumKey }) => albumKey))),
+  );
 
   /** Adds records, unless the taste they were chosen for has changed. Then it returns `null`. */
   const stock = (picks: ReadonlyArray<Pick>, planned: number) =>
@@ -130,6 +127,7 @@ const make = Effect.gen(function* () {
     const judgement = judgementOf(listener);
     const known = knownAlbums(listener);
     const silent: Array<Pick> = [];
+    const placed: Array<AlbumKey> = [];
     let added = 0;
     let problem: string | null = null;
 
@@ -173,21 +171,45 @@ const make = Effect.gen(function* () {
         if (isComplete(release)) ready.push(pick);
         else if (release.coverUrl !== null) silent.push(pick);
       }
-      added += (yield* stock(ready.slice(0, goal - added), planned)) ?? 0;
+      const picks = ready.slice(0, goal - added);
+      placed.push(...picks.map(({ sleeve }) => sleeve.albumKey));
+      added += (yield* stock(picks, planned)) ?? 0;
     }
     if (added < goal) {
-      added += (yield* stock(silent.slice(0, Math.min(MOST_SILENT, goal - added)), planned)) ?? 0;
+      const picks = silent.slice(0, Math.min(MOST_SILENT, goal - added));
+      placed.push(...picks.map(({ sleeve }) => sleeve.albumKey));
+      yield* stock(picks, planned);
     }
-    return { added, problem };
+    return { placed, problem };
   });
 
-  /** One attempt. `null` means there was no need, `"outdated"` that the taste changed on the way. */
-  const attempt = Effect.fnUntraced(function* (force: boolean) {
-    const { listener, planned } = yield* change.withPermit(
-      Effect.all({ listener: listeners.listener, planned: Ref.get(taste) }),
+  /** Puts off the next dig. The listener is told when it comes, so one that was due stays due. */
+  const rest = Effect.fnUntraced(function* (force: boolean, failed: boolean) {
+    const count = yield* Ref.updateAndGet(fruitless, (count) => count + 1);
+    const wait = Duration.min(
+      Duration.times(failed ? FIRST_RETRY : FIRST_REST, 2 ** Math.min(count - 1, 10)),
+      LONGEST_WAIT,
     );
+    if (force) yield* Ref.set(owed, true);
+    yield* Ref.set(pause, { until: DateTime.addDuration(yield* DateTime.now, wait), failed });
+    // The worker may be waiting without an end. This makes it look at the clock.
+    yield* wake;
+  });
+
+  /**
+   * One attempt. `null` means there was no need, and `"outdated"` that the taste
+   * changed on the way. `wanted` digs even when the crate is full enough.
+   */
+  const attempt = Effect.fnUntraced(function* (wanted: boolean) {
+    const { isOwed, listener, planned } = yield* change.withPermit(
+      Effect.all({ listener: listeners.listener, planned: Ref.get(taste), isOwed: Ref.get(owed) }),
+    );
+    const force = wanted || isOwed;
     const waiting = listener.waiting.length;
-    if (!force && waiting >= LOW && !isUninformed(listener)) return null;
+    if (!force && waiting >= LOW && !isUninformed(listener)) {
+      yield* Ref.set(pause, null);
+      return null;
+    }
     const judgement = judgementOf(listener);
     const finds = yield* search(planDig(listener, judgement));
     const releases = finds.flatMap(({ path, result }) =>
@@ -196,94 +218,78 @@ const make = Effect.gen(function* () {
     const [failure] = finds.flatMap(({ result }) => (Result.isFailure(result) ? [result.failure] : []));
     const goal = Math.max(FULL - waiting, force || waiting >= LOW ? FRESH : 0);
     const candidates = chooseCandidates(releases, listener, judgement, MOST_LOOKUPS);
-    const { added, problem: stopped } = yield* enrich(candidates, listener, goal, planned);
+    const { placed, problem: stopped } = yield* enrich(candidates, listener, goal, planned);
     const problem = stopped ?? (failure === undefined ? null : sentence(failure));
-    // A failing catalog is not asked again at once, whatever changed.
-    if (problem === null && (yield* Ref.get(taste)) !== planned) return "outdated" as const;
-    yield* change.withPermit(arrange);
-    const report: DigReport = {
-      finishedAt: yield* DateTime.now,
-      looked: releases.reduce((sum, { releases: { length } }) => sum + length, 0),
-      added,
-      problem,
-    };
-    yield* listeners.logDig(report);
-    yield* Effect.logInfo(
-      `A dig looked at ${report.looked} releases and added ${added}${problem === null ? "" : `. ${problem}`}`,
-    );
-    return { report, failed: stopped !== null || (added === 0 && problem !== null) } satisfies Outcome;
-  });
-
-  /** Plans the next dig after one that failed or found nothing, and lets the worker know. */
-  const rest = Effect.fnUntraced(function* (force: boolean, failed: boolean) {
-    const count = yield* Ref.updateAndGet(fruitless, (count) => count + 1);
-    const wait = Duration.min(
-      Duration.times(failed ? FIRST_RETRY : FIRST_REST, 2 ** Math.min(count - 1, 10)),
-      LONGEST_WAIT,
-    );
-    yield* Ref.set(pause, { until: DateTime.addDuration(yield* DateTime.now, wait), force, failed });
-    // The worker may be waiting for a request without an end. This one makes it look at the clock.
-    yield* Queue.offer(requests, { force: false, now: false });
-  });
-
-  /** One dig, started by the worker or by a caller who waits, with what has to happen after it. */
-  const dig = Effect.fn("Digger.dig")((force: boolean) =>
-    turn.withPermit(
+    // One step, so a change of taste comes either before all of this or after it.
+    return yield* change.withPermit(
       Effect.gen(function* () {
-        yield* Ref.set(digging, true);
-        let outcome = yield* attempt(force);
-        while (outcome === "outdated") {
-          yield* Effect.sleep(SETTLE);
-          outcome = yield* attempt(force);
-        }
-        if (outcome === null) {
-          yield* Ref.set(pause, null);
-          return null;
-        }
-        const { failed, report } = outcome;
-        if (failed || report.added === 0) {
-          // A retry after a failure owes the listener the same dig. A second empty one can wait for need.
-          yield* rest(force && failed, failed);
-        } else {
+        const isOutdated = (yield* Ref.get(taste)) !== planned;
+        // A failing catalog is not asked again at once, whatever changed.
+        if (isOutdated && problem === null) return "outdated" as const;
+        yield* arrange;
+        // Sorting lets go of what does not fit, so count what stayed.
+        const kept = yield* waitingKeys;
+        const report: DigReport = {
+          finishedAt: yield* DateTime.now,
+          looked: releases.reduce((sum, { releases: { length } }) => sum + length, 0),
+          added: placed.filter((albumKey) => kept.has(albumKey)).length,
+          problem,
+        };
+        yield* listeners.logDig(report);
+        const failed = stopped !== null || (report.added === 0 && problem !== null);
+        if (failed || report.added === 0) yield* rest(force, failed);
+        else {
           yield* Ref.set(fruitless, 0);
           yield* Ref.set(pause, null);
+          if (!isOutdated) yield* Ref.set(owed, false);
         }
+        yield* Effect.logInfo(
+          `A dig looked at ${report.looked} releases and added ${report.added}${problem === null ? "" : `. ${problem}`}`,
+        );
         return report;
-      }).pipe(
-        Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : rest(force, true))),
-        Effect.ensuring(Ref.set(digging, false)),
-      ),
-    ),
-  );
-
-  /** Waits for a request, or for the end of the pause. */
-  const nextRequest = Effect.gen(function* () {
-    const paused = yield* Ref.get(pause);
-    if (paused === null) return yield* Queue.take(requests);
-    const wait = Math.max(0, DateTime.toEpochMillis(paused.until) - (yield* Clock.currentTimeMillis));
-    return yield* Queue.take(requests).pipe(
-      Effect.timeoutOrElse({
-        duration: Duration.millis(wait),
-        orElse: () => Effect.succeed<Request>({ force: false, now: false }),
       }),
     );
   });
 
-  const work = Effect.gen(function* () {
-    const first = yield* nextRequest;
-    // Several requests that came during one dig are answered by the next one.
-    const all = [first, ...(yield* Queue.clear(requests))];
-    const force = all.some((request) => request.force);
-    const paused = yield* Ref.get(pause);
-    if (paused !== null && !all.some((request) => request.now)) {
-      const isOver = (yield* Clock.currentTimeMillis) >= DateTime.toEpochMillis(paused.until);
-      if (!isOver && (paused.failed || !force)) {
-        // Not now, but not forgotten either.
-        if (force) yield* Ref.update(pause, (current) => current && { ...current, force: true });
-        return;
+  /** One dig. The caller holds `turn`. */
+  const digInTurn = Effect.fnUntraced(
+    function* (force: boolean) {
+      yield* Ref.set(digging, true);
+      let wanted = force;
+      for (;;) {
+        if (yield* Ref.getAndSet(asked, false)) wanted = true;
+        const outcome = yield* attempt(wanted).pipe(
+          Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : rest(wanted, true))),
+        );
+        if (outcome !== "outdated") return outcome;
+        yield* Effect.sleep(SETTLE);
       }
-    }
-    yield* dig(force || paused?.force === true);
+    },
+    Effect.ensuring(Ref.set(digging, false)),
+  );
+
+  const work = Effect.gen(function* () {
+    const paused = yield* Ref.get(pause);
+    const nextWakeUp = Queue.take(wakeUps);
+    yield* paused === null
+      ? nextWakeUp
+      : nextWakeUp.pipe(
+          Effect.timeoutOption(
+            Duration.millis(
+              Math.max(0, DateTime.toEpochMillis(paused.until) - (yield* Clock.currentTimeMillis)),
+            ),
+          ),
+        );
+    yield* turn.withPermit(
+      Effect.gen(function* () {
+        // Read again here: a dig that someone waited for may have ended while this one waited its turn.
+        const current = yield* Ref.get(pause);
+        const isPaused =
+          current !== null && (yield* Clock.currentTimeMillis) < DateTime.toEpochMillis(current.until);
+        if (isPaused && !(yield* Ref.get(asked))) return;
+        yield* digInTurn(false);
+      }),
+    );
   }).pipe(
     Effect.catchCauseIf(
       (cause) => !Cause.hasInterruptsOnly(cause),
@@ -291,44 +297,57 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const topUp = Effect.asVoid(Queue.offer(requests, { force: false, now: false }));
-
-  yield* topUp;
+  yield* wake;
   yield* Effect.forkScoped(Effect.forever(work));
 
   return Digger.of({
     status: Effect.gen(function* () {
       return {
-        digging: (yield* Ref.get(digging)) || (yield* Queue.size(requests)) > 0,
+        digging:
+          (yield* Ref.get(digging)) ||
+          (yield* Ref.get(asked)) ||
+          ((yield* Ref.get(pause)) === null && (yield* Queue.size(wakeUps)) > 0),
         last: yield* listeners.lastDig,
         nextTryAt: (yield* Ref.get(pause))?.until ?? null,
       };
     }),
-    topUp,
-    // The vote is saved by now. A crate that could not be sorted is no reason to call it lost.
-    follow: change.withPermit(arrange).pipe(
-      Effect.catch((failure) => Effect.logWarning("The crate was not sorted after a vote", failure)),
-      Effect.andThen(topUp),
-    ),
-    start: Effect.asVoid(Queue.offer(requests, { force: true, now: true })),
+    topUp: wake,
+    follow: (vote) =>
+      change.withPermit(
+        Effect.gen(function* () {
+          const result = yield* vote;
+          // The vote is saved by now. A crate that could not be sorted is no reason to call it lost.
+          yield* arrange.pipe(
+            Effect.catch((failure) => Effect.logWarning("The crate was not sorted after a vote", failure)),
+            Effect.ensuring(wake),
+          );
+          return result;
+        }),
+      ),
+    start: Ref.set(asked, true).pipe(Effect.andThen(wake)),
     retune: (work, dig) =>
       change.withPermit(
         Effect.gen(function* () {
           yield* Ref.update(taste, (version) => version + 1);
           const result = yield* work;
-          yield* arrange.pipe(
-            Effect.ensuring(Queue.offer(requests, { force: dig === "always", now: false })),
-          );
+          if (dig === "always") {
+            yield* Ref.set(owed, true);
+            // Finding nothing under the old taste says nothing about the new one.
+            yield* Ref.update(pause, (current) => (current?.failed === true ? current : null));
+          }
+          yield* arrange.pipe(Effect.ensuring(wake));
           return result;
         }),
       ),
-    dig,
+    dig: Effect.fn("Digger.dig")((force: boolean) => turn.withPermit(digInTurn(force))),
     place: Effect.fn("Digger.place")(function* (releaseId: ReleaseId, note: string) {
       const release = yield* catalog.lookUp(releaseId);
       const added = yield* change.withPermit(
         Effect.gen(function* () {
-          if (knownAlbums(yield* listeners.listener).has(release)) return 0;
-          const count = yield* crate.stock([
+          const listener = yield* listeners.listener;
+          const isRefused = !isVinylAlbum(release) || judgementOf(listener).isUnwanted(release);
+          if (isRefused || knownAlbums(listener).has(release)) return false;
+          yield* crate.stock([
             {
               sleeve: {
                 albumKey: albumKeyOf(release.source),
@@ -341,10 +360,10 @@ const make = Effect.gen(function* () {
             },
           ]);
           yield* arrange;
-          return count;
+          return (yield* waitingKeys).has(albumKeyOf(release.source));
         }),
       );
-      return { added: added > 0, title: release.title };
+      return { added, title: release.title };
     }),
   });
 });

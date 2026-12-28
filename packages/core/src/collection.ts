@@ -1,32 +1,41 @@
 import type { OwnedRecord } from "./taste.ts";
 
-/** Reads rows of comma-separated values, with quotes, as spreadsheets write them. */
-const parseCsv = (text: string): ReadonlyArray<ReadonlyArray<string>> => {
+/**
+ * Reads rows of comma-separated values, with quotes, as spreadsheets write
+ * them. Returns `undefined` for broken quoting, because everything after it,
+ * private notes included, could end up in the wrong field.
+ */
+const parseCsv = (text: string): ReadonlyArray<ReadonlyArray<string>> | undefined => {
   const rows: Array<Array<string>> = [];
   let row: Array<string> = [];
   let field = "";
-  let quoted = false;
-  const endRow = () => {
+  let state: "closed" | "plain" | "quoted" = "plain";
+  const endField = () => {
     row.push(field);
+    field = "";
+    state = "plain";
+  };
+  const endRow = () => {
+    endField();
     if (row.some((value) => value !== "")) rows.push(row);
     row = [];
-    field = "";
   };
   for (let index = 0; index < text.length; index += 1) {
     const letter = text[index] ?? "";
-    if (quoted) {
+    if (state === "quoted") {
       if (letter !== '"') field += letter;
       else if (text[index + 1] === '"') {
         field += '"';
         index += 1;
-      } else quoted = false;
-    } else if (letter === '"') quoted = true;
-    else if (letter === ",") {
-      row.push(field);
-      field = "";
-    } else if (letter === "\n") endRow();
-    else if (letter !== "\r") field += letter;
+      } else state = "closed";
+    } else if (letter === ",") endField();
+    else if (letter === "\n") endRow();
+    else if (letter === "\r") continue;
+    else if (state === "closed") return undefined;
+    else if (letter === '"' && field === "") state = "quoted";
+    else field += letter;
   }
+  if (state === "quoted") return undefined;
   endRow();
   return rows;
 };
@@ -36,12 +45,12 @@ const plain = (name: string) => name.replace(/ \(\d+\)$/, "").trim();
 /**
  * Reads a Discogs collection export. Keeps the release, its artist, title and
  * label. Notes, prices, folders, ratings and dates are not kept. Returns
- * `undefined` for a file without a single record in it.
+ * `undefined` for a damaged file, and for one without a single record in it.
  */
 export const readCollection = (
   csv: string,
 ): { readonly owned: ReadonlyArray<OwnedRecord>; readonly skippedRows: number } | undefined => {
-  const [header, ...rows] = parseCsv(csv.replace(/^\uFEFF/, ""));
+  const [header, ...rows] = parseCsv(csv.replace(/^\uFEFF/, "")) ?? [];
   const column = (name: string) =>
     header?.findIndex((title) => title.trim().toLowerCase() === name.toLowerCase()) ?? -1;
   const [id, artist, title, label] = [
@@ -58,7 +67,14 @@ export const readCollection = (
   for (const row of rows) {
     const releaseId = Number(row[id]);
     const names = { artist: plain(row[artist] ?? ""), title: (row[title] ?? "").trim() };
-    if (!Number.isSafeInteger(releaseId) || releaseId <= 0 || names.artist === "" || names.title === "") {
+    // A row of another length has its values in the wrong columns.
+    if (
+      row.length !== header?.length ||
+      !Number.isSafeInteger(releaseId) ||
+      releaseId <= 0 ||
+      names.artist === "" ||
+      names.title === ""
+    ) {
       skippedRows += 1;
       continue;
     }

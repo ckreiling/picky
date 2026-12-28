@@ -157,7 +157,7 @@ export const digNow = defineContract("digNow", {
 
 export const suggestRecord = defineContract("suggestRecord", {
   description:
-    "Put one release in the crate for the listener to judge. Refuses records they already saw or own. The note must only say what tools returned.",
+    "Put one release in the crate for the listener to judge. Refuses records they already saw, own or paused, and what is not an album on vinyl. The note must only say what tools returned.",
   readOnly: false,
   surfaces: ["agent"],
   input: Schema.Struct({

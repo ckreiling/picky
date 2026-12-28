@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   type AlbumKey,
+  type Lane,
   albumKeyOf,
   type Release,
   ReleaseId,
@@ -9,7 +10,7 @@ import {
   UpstreamUnavailable,
 } from "@picky/contracts";
 import { CrateStore, Digger, DiggerLayer, ListenerStore, ReleaseCatalog } from "@picky/core";
-import { Effect, Latch, Layer } from "effect";
+import { Effect, Fiber, Latch, Layer } from "effect";
 import { TestClock } from "effect/testing";
 
 import { layerCrateDatabase } from "../src/index.ts";
@@ -64,12 +65,15 @@ const makeWorld = Effect.gen(function* () {
   };
 });
 
-const stock = (albums: ReadonlyArray<Release>) =>
+const many = (count: number) =>
+  Array.from({ length: count }, (_, index) => album(index + 1, "Dub", `Label ${index + 1}`));
+
+const stock = (albums: ReadonlyArray<Release>, lane: Lane = "start") =>
   Effect.gen(function* () {
     const store = yield* CrateStore;
     yield* store.stock(
       albums.map((release) => ({
-        sleeve: { albumKey: albumKeyOf(release.source), release, note: "", evidence: [], lane: "start" },
+        sleeve: { albumKey: albumKeyOf(release.source), release, note: "", evidence: [], lane },
         origin: null,
       })),
     );
@@ -205,14 +209,15 @@ describe("Digger", () => {
         const [first] = yield* crateKeys;
         assert(first !== undefined);
         state.albums = [album(20, "Dub", "Kite"), album(21, "Dub", "Kite")];
-        yield* store.castVote(first, "like");
-        yield* digger.follow;
+        yield* digger.follow(store.castVote(first, "like"));
         yield* settle;
         const { waiting } = yield* (yield* ListenerStore).listener;
         assert.isTrue(waiting.some(({ lane }) => lane === "close"));
         // Now something follows from the like, so another vote needs no dig.
         const { searches } = state;
-        yield* digger.follow;
+        const [next] = yield* crateKeys;
+        assert(next !== undefined);
+        yield* digger.follow(store.castVote(next, "pass"));
         yield* settle;
         assert.strictEqual(state.searches, searches);
       }).pipe(Effect.provide(layer));
@@ -230,9 +235,165 @@ describe("Digger", () => {
         yield* stock([album(1, "Fusion", "Kite"), ...others, album(8, "Fusion", "Kite")]);
         const [first, second, , , , , , last] = yield* crateKeys;
         assert(first !== undefined && second !== undefined);
-        yield* store.castVote(first, "like");
-        yield* digger.follow;
+        yield* digger.follow(store.castVote(first, "like"));
         assert.deepStrictEqual((yield* crateKeys).slice(0, 2), [second, last]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("keeps a dig that is due until it added something, whatever else happens", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(many(8));
+        yield* settle;
+        // First the catalog fails, and an ordinary dig comes in between.
+        state.isDown = true;
+        yield* digger.retune(listeners.setStance(fusion, "more"), "always");
+        yield* settle;
+        yield* digger.dig(false);
+        assert.isNotNull((yield* digger.status).nextTryAt);
+        // Then it works and has nothing new.
+        state.isDown = false;
+        yield* TestClock.adjust("2 minutes");
+        assert.strictEqual((yield* digger.status).last?.problem, null);
+        assert.isNotNull((yield* digger.status).nextTryAt);
+        state.albums = [album(20, "Fusion", "Kite")];
+        yield* TestClock.adjust("30 minutes");
+        assert.strictEqual((yield* crateKeys).length, 9);
+        assert.isNull((yield* digger.status).nextTryAt);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not ask a catalog again that just failed for a dig someone waited for", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(many(8));
+        yield* settle;
+        state.isDown = true;
+        yield* gate.close;
+        const waited = yield* Effect.forkChild(digger.dig(true));
+        yield* settle;
+        yield* digger.retune(listeners.setStance(fusion, "more"), "always");
+        yield* settle;
+        yield* gate.open;
+        yield* Fiber.join(waited);
+        yield* settle;
+        assert.strictEqual((yield* listeners.listener).digs, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("answers a change of taste during a dig with one new dig", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      state.albums = many(20);
+      yield* gate.close;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* settle;
+        yield* digger.retune(listeners.setStance(fusion, "more"), "always");
+        yield* gate.open;
+        yield* TestClock.adjust("5 seconds");
+        const { digs, waiting } = yield* listeners.listener;
+        assert.strictEqual(digs, 1);
+        // Two digs would have filled it past a full crate.
+        assert.isAtMost(waiting.length, 12);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not let a vote bring up a record that is being ruled out", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const store = yield* CrateStore;
+        const listeners = yield* ListenerStore;
+        const saved = yield* Latch.make(false);
+        const finish = yield* Latch.make(false);
+        yield* stock(many(8));
+        yield* settle;
+        const [first, second] = yield* crateKeys;
+        assert(first !== undefined && second !== undefined);
+        const owned = [{ releaseId: 2, artist: "Artist 2", title: "Album 2", label: null }];
+        const slowImport = listeners.replaceOwned(owned).pipe(
+          Effect.tap(() => saved.open),
+          Effect.tap(() => finish.await),
+        );
+        const importing = yield* Effect.forkChild(digger.retune(slowImport, "always"));
+        yield* saved.await;
+        const voting = yield* Effect.forkChild(digger.follow(store.castVote(first, "pass")));
+        yield* settle;
+        yield* finish.open;
+        yield* Fiber.join(importing);
+        yield* Fiber.join(voting);
+        assert.notInclude(yield* crateKeys, second);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("digs after the first like when the crate only has what was asked for", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const store = yield* CrateStore;
+        const listeners = yield* ListenerStore;
+        yield* stock(many(8), "asked");
+        yield* settle;
+        const [first] = yield* crateKeys;
+        assert(first !== undefined);
+        state.albums = [album(20, "Dub", "Kite"), album(21, "Dub", "Kite")];
+        yield* digger.follow(store.castVote(first, "like"));
+        yield* settle;
+        assert.isAbove((yield* listeners.listener).grounded, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("reports only what stayed in a full crate", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        yield* stock(many(24));
+        yield* settle;
+        state.albums = [album(30, "Dub", "Kite"), album(31, "Dub", "Kite")];
+        const before = new Set(yield* crateKeys);
+        const report = yield* digger.dig(true);
+        const after = (yield* crateKeys).filter((key) => !before.has(key));
+        assert.strictEqual(report?.added, after.length);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("lets the agent add vinyl, but nothing the listener paused", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* settle;
+        yield* digger.retune(listeners.setStance(fusion, "pause"), "always");
+        yield* settle;
+        state.albums = [
+          album(1, "Fusion", "Kite"),
+          { ...album(2, "Dub", "Kite"), pressing: "CD, Album" },
+          album(3, "Dub", "Kite"),
+        ];
+        const added = yield* Effect.forEach([1, 2, 3], (id) => digger.place(ReleaseId.make(id), "A note."));
+        assert.deepStrictEqual(
+          added.map((placed) => placed.added),
+          [false, false, true],
+        );
       }).pipe(Effect.provide(layer));
     }),
   );

@@ -61,6 +61,7 @@ const judged = (verdict: Verdict, record: Release, voteId = 1) => ({
 const listener = (changes: Partial<Listener> = {}): Listener => ({
   votes: [],
   waiting: [],
+  grounded: 0,
   stances: [],
   direction: null,
   owned: [],
@@ -304,6 +305,19 @@ describe("a collection export", () => {
 
   it("refuses an export without one usable record, so it cannot replace a good one", () => {
     assert.isUndefined(readCollection("release_id,Artist,Title\n,Someone,Something"));
+  });
+
+  it("refuses broken quoting, which would put notes into a title", () => {
+    const header = "release_id,Artist,Title,Label,Notes\n";
+    assert.isUndefined(readCollection(`${header}1,Someone,"Open,Kite,private\n2,Other,Two,Kite,`));
+    assert.isUndefined(readCollection(`${header}1,Someone,"Open,Kite,private\n2,Other,"Two",Kite,`));
+    // An inch mark inside a value is no quoting, and a row of another length is skipped.
+    const read = readCollection(`${header}1,Someone,Live 7" Take,Kite,\n2,Other,Two`);
+    assert.deepStrictEqual(
+      read?.owned.map(({ title }) => title),
+      ['Live 7" Take'],
+    );
+    assert.strictEqual(read?.skippedRows, 1);
   });
 
   it("refuses a file that is something else", () => {

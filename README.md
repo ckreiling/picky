@@ -119,6 +119,7 @@ Votes and the agent's conversation are SQLite files in `~/.local/share/picky`, w
 - **Picky digs only while the service runs**, and only when the crate runs low, you ask, or you change your taste. There is no nightly dig.
 - **Tuning understands styles, places, years and words to leave out.** It uses a list of words, not a model. It looks for anything else as plain text, and tells you so.
 - **The live agent has had one short test.** The model answered a greeting through OpenCode Go. Its use of Picky's tools is tested only offline.
+- **Artists and labels are told apart by name.** Two with the same name count as one, so a note can take one for the other.
 - **Release years are pressing years.** Discogs dates the pressing, which can be later than the album.
 - **There are no sandboxed tools yet.** [The architecture](docs/architecture.md#where-the-next-parts-go) says where they fit.
 

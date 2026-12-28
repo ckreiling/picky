@@ -35,6 +35,8 @@ export interface Listener {
   readonly votes: ReadonlyArray<Judged>;
   /** The records nobody judged yet, in crate order. The first one may be on screen. */
   readonly waiting: ReadonlyArray<Sleeve>;
+  /** How many of the waiting records were picked because of a like. */
+  readonly grounded: number;
   /** What the listener said about threads, newest first. */
   readonly stances: ReadonlyArray<{ readonly thread: ThreadRef; readonly stance: Stance }>;
   readonly direction: Direction | null;

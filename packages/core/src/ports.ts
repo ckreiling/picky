@@ -97,8 +97,8 @@ export class Digger extends Context.Service<
     readonly status: Effect.Effect<DigStatus, StorageFailed>;
     /** Asks for a dig in the background if the crate runs low, or has nothing yet that follows a like. */
     readonly topUp: Effect.Effect<void>;
-    /** Sorts what waits by the latest vote, then tops up. */
-    readonly follow: Effect.Effect<void>;
+    /** Saves a vote, sorts what waits by it, then tops up. Nothing changes the crate in between. */
+    follow<A, E>(vote: Effect.Effect<A, E>): Effect.Effect<A, E>;
     /**
      * Makes a change that can turn a pick into a wrong one, such as an undo or
      * a pause. A dig that was planned before it adds nothing more. Then sorts
@@ -109,7 +109,7 @@ export class Digger extends Context.Service<
     readonly start: Effect.Effect<void>;
     /** Digs now and waits for the end. `null` means the crate was full enough. */
     dig(force: boolean): Effect.Effect<DigReport | null, StorageFailed>;
-    /** Puts one release in the crate with someone else's note, unless it is known. */
+    /** Puts one release in the crate with someone else's note, unless it is known, unwanted or not vinyl. */
     place(
       releaseId: ReleaseId,
       note: string,

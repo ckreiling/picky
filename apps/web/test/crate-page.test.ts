@@ -7,6 +7,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 
 import { CastVote } from "../src/commands/cast-vote.ts";
 import { Refresh } from "../src/commands/refresh.ts";
+import { RecordShown } from "../src/ui/record-shown.ts";
 import { SwipeSleeve } from "../src/ui/swipe.ts";
 import { CratePage, CratePageNoDeps } from "../src/views/crate-page.ts";
 import { at, crateAt, FakeService } from "./fixtures.ts";
@@ -25,11 +26,18 @@ const earlierVote: Vote = {
   castAt: at,
 };
 const swipe = SwipeSleeve({ directions: ["left", "right"], distance: 70, velocity: 0.5 });
+const keyAt = (position: number) => ({
+  albumKey: crateAt(position).sleeve?.albumKey ?? AlbumKey.make("none"),
+});
 const noVotes = { liked: 0, passed: 0, recent: [] };
 
 const opened = Effect.gen(function* () {
   const s = yield* HtmlScene.make(CratePageNoDeps, {});
-  return s.loaded("crate", crateAt(0)).loaded("history", noVotes).expectMount(swipe);
+  return s
+    .loaded("crate", crateAt(0))
+    .loaded("history", noVotes)
+    .expectMount(swipe)
+    .mounted(RecordShown, keyAt(0));
 });
 
 describe("CratePage, without a service", () => {
@@ -39,7 +47,10 @@ describe("CratePage, without a service", () => {
       s.keepPending("crate").keepPending("history");
       s.fireDocument("keydown", { key: "ArrowRight" });
       assert.deepStrictEqual(s.pending, []);
-      s.loaded("crate", crateAt(0)).loaded("history", noVotes).expectMount(swipe);
+      s.loaded("crate", crateAt(0))
+        .loaded("history", noVotes)
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(0));
       s.expect(heading("First")).toExist().expect(undo).toBeDisabled();
     }),
   );
@@ -55,11 +66,13 @@ describe("CratePage, without a service", () => {
       assert.strictEqual(s.pending.length, count);
 
       // The crate has moved on, but the sleeve is still flying out.
+      s.keepPending(CastVote).keepPending(HtmlCommand.WaitForAnimations).click(button("Watch here"));
       s.resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
       s.expect(heading("First")).toExist();
       s.resolve(HtmlCommand.WaitForAnimations, { found: true });
-      s.expect(heading("Second")).toExist().expectMount(swipe);
+      s.expect(heading("Second")).toExist().expectMount(swipe).mounted(RecordShown, keyAt(1));
       s.expect(HtmlLocator.role("status")).toHaveText("Liked First.");
+      s.expect(HtmlLocator.role("combobox")).toBeAbsent();
     }),
   );
 
@@ -73,7 +86,10 @@ describe("CratePage, without a service", () => {
         .loaded("crate", crateAt(1))
         .loaded("history", noVotes);
       s.resolve(HtmlCommand.WaitForAnimations, { found: true });
-      s.expect(HtmlLocator.role("status")).toHaveText("Passed on First.").expectMount(swipe);
+      s.expect(HtmlLocator.role("status"))
+        .toHaveText("Passed on First.")
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(1));
     }),
   );
 
@@ -87,7 +103,7 @@ describe("CratePage, without a service", () => {
       // The next try goes through.
       s.click(like).resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
       s.resolve(HtmlCommand.WaitForAnimations, { found: true });
-      s.expect(heading("Second")).toExist().expectMount(swipe);
+      s.expect(heading("Second")).toExist().expectMount(swipe).mounted(RecordShown, keyAt(1));
     }),
   );
 
@@ -105,8 +121,11 @@ describe("CratePage, without a service", () => {
       const player = HtmlLocator.role("combobox");
       s.click(button("Watch here"));
       // Another tab voted, so a refresh brings another record.
-      s.loaded("crate", crateAt(1)).expectMount(swipe);
+      s.loaded("crate", crateAt(1)).expectMount(swipe).mounted(RecordShown, keyAt(1));
       s.expect(heading("Second")).toExist().expect(player).toBeAbsent();
+      // Coming back to the first one must not start it again either.
+      s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
+      s.expect(heading("First")).toExist().expect(player).toBeAbsent();
     }),
   );
 
