@@ -28,7 +28,7 @@ export const Changes = Schema.Struct({
   sent: Schema.Int,
   /** How many of them were not answered yet. */
   open: Schema.Int,
-  /** The newest one that changed something and was answered. */
+  /** The newest one that changed something or was refused. */
   heard: Schema.Int,
   /** What just happened, and what Undo next to it goes back to. They only change together. */
   notice: Schema.String,
@@ -124,8 +124,12 @@ export const refuse = (
   changes: Changes,
   { at, reason }: { readonly at: number; readonly reason: string },
 ): { readonly changes: Changes; readonly problem: string | null } => {
-  // Nobody knows what holds now, so what the change before it said, and its Undo, may not.
-  const settled = { ...changes, open: changes.open - 1, notice: "", before: null, left: null };
+  const open = changes.open - 1;
+  // Nobody knows what holds now, so what a change before it said, and its Undo, may not. A newer one still does.
+  const settled =
+    at < changes.heard
+      ? { ...changes, open }
+      : { ...changes, open, heard: at, notice: "", before: null, left: null };
   return at === changes.submitted
     ? { changes: { ...settled, submitted: null, refusal: reason }, problem: null }
     : { changes: settled, problem: reason };

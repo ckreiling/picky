@@ -149,8 +149,9 @@ export interface Dated extends Waiting {
 export const correctNotes = (dated: ReadonlyArray<Dated>, listener: Listener): ReadonlyArray<Rewritten> =>
   dated.map((sleeve) => {
     const found = foundOf(sleeve);
-    const { direction, lane: foundIn, thread } = found;
-    // What the listener asked for when it was found, whether or not they still do.
+    const { lane: foundIn, thread } = found;
+    // What the listener asked for when they liked it, which its evidence has, or else when it was found.
+    const direction = factAfter(sleeve.evidence, "Your direction: ") ?? found.direction;
     const then: Listener = {
       ...listener,
       votes: listener.votes.filter(({ voteId }) => voteId < sleeve.voteId),

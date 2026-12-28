@@ -39,10 +39,14 @@ const earlierVote: Vote = {
   castAt: at,
 };
 const swipe = SwipeSleeve({ directions: ["left", "right"], distance: 70, velocity: 0.5 });
+const heldSwipe = SwipeSleeve({ directions: [], distance: 70, velocity: 0.5 });
 const keyAt = (position: number) => ({
   albumKey: crateAt(position).sleeve?.albumKey ?? AlbumKey.make("none"),
 });
 const noVotes = { liked: 0, passed: 0, recent: [] };
+
+/** The page has the crate as it is after everything that was changed. */
+const caughtUp = { _tag: "CaughtUp" } as const;
 
 /** A record that waits and has the tag, with what there is to go by for a late night mood. */
 const dubAnswer = (id: number, title: string, hints: ReadonlyArray<MoodHint>): Answer => ({
@@ -77,9 +81,10 @@ const openedWith = (changes: Parameters<typeof crateAt>[1]) =>
     return s
       .loaded("crate", crateAt(0, changes))
       .loaded("history", noVotes)
-      .expectMount(swipe)
+      .expectMount(heldSwipe)
       .expectMount(Overlay({}))
-      .mounted(RecordShown, keyAt(0));
+      .mounted(RecordShown, keyAt(0))
+      .subscription("CaughtUp", caughtUp);
   });
 
 const opened = Effect.gen(function* () {
@@ -87,9 +92,10 @@ const opened = Effect.gen(function* () {
   return s
     .loaded("crate", crateAt(0))
     .loaded("history", noVotes)
-    .expectMount(swipe)
+    .expectMount(heldSwipe)
     .expectMount(Overlay({}))
-    .mounted(RecordShown, keyAt(0));
+    .mounted(RecordShown, keyAt(0))
+    .subscription("CaughtUp", caughtUp);
 });
 
 describe("CratePage, without a service", () => {
@@ -106,9 +112,10 @@ describe("CratePage, without a service", () => {
       };
       s.loaded("crate", crateAt(0, { sleeve: { ...sleeve, release } }))
         .loaded("history", noVotes)
-        .expectMount(swipe)
+        .expectMount(heldSwipe)
         .expectMount(Overlay({}))
-        .mounted(RecordShown, keyAt(0));
+        .mounted(RecordShown, keyAt(0))
+        .subscription("CaughtUp", caughtUp);
       s.expect(Locator.text("Brasilian Skies")).toExist();
       s.expect(Locator.text("ブラジリアン・スカイズ")).toExist();
       s.expect(Locator.text("France  ·  1979")).toExist();
@@ -123,9 +130,10 @@ describe("CratePage, without a service", () => {
       assert.deepStrictEqual(s.pending, []);
       s.loaded("crate", crateAt(0))
         .loaded("history", noVotes)
-        .expectMount(swipe)
+        .expectMount(heldSwipe)
         .expectMount(Overlay({}))
-        .mounted(RecordShown, keyAt(0));
+        .mounted(RecordShown, keyAt(0))
+        .subscription("CaughtUp", caughtUp);
       s.expect(heading("First")).toExist().expect(undo).toBeDisabled();
     }),
   );
@@ -178,7 +186,7 @@ describe("CratePage, without a service", () => {
       // Until it has looked again, the record on screen may be the wrong one.
       s.click(like);
       assert.deepStrictEqual(s.pending, []);
-      s.loaded("crate", crateAt(0)).loaded("history", noVotes).subscription("CaughtUp", { _tag: "CaughtUp" });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes).subscription("CaughtUp", caughtUp);
       // The next try goes through.
       s.click(like).resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
       s.resolve(HtmlCommand.WaitForAnimations, { found: true });
@@ -235,9 +243,10 @@ describe("CratePage, without a service", () => {
         }),
       )
         .loaded("history", noVotes)
-        .expectMount(swipe)
+        .expectMount(heldSwipe)
         .expectMount(Overlay({}))
-        .mounted(RecordShown, keyAt(0));
+        .mounted(RecordShown, keyAt(0))
+        .subscription("CaughtUp", caughtUp);
       s.expect(Locator.text("33 to go · 2 fit · 1 followed")).toExist();
       s.expect(Locator.text("+2")).toExist();
       s.expect(HtmlLocator.role("link", { name: "Search YouTube ↗" })).toExist();
@@ -251,9 +260,10 @@ describe("CratePage, without a service", () => {
       assert(style !== undefined && player !== undefined);
       s.loaded("crate", crateAt(0, { trails: [style, { ...player, stance: "pause" }] }))
         .loaded("history", noVotes)
-        .expectMount(swipe)
+        .expectMount(heldSwipe)
         .expectMount(Overlay({}))
-        .mounted(RecordShown, keyAt(0));
+        .mounted(RecordShown, keyAt(0))
+        .subscription("CaughtUp", caughtUp);
       const paused = button("Ada Null: Pause. Leave it to your votes again");
       s.expect(paused).toExist().expect(button("Follow Ada Null")).toBeAbsent();
       // Two quick changes: the page still shows the first state, and Undo goes back to the one between.
@@ -373,7 +383,6 @@ describe("CratePage, without a service", () => {
     });
     const stale = button("Skip to it: Second");
     const said = HtmlLocator.role("status");
-    const caughtUp = { _tag: "CaughtUp" } as const;
 
     it.effect("leads nowhere, and says so only with the new crate", () =>
       Effect.gen(function* () {
@@ -400,9 +409,13 @@ describe("CratePage, without a service", () => {
     it.effect("nor when it cannot be read", () =>
       Effect.gen(function* () {
         const { s, stopped } = yield* following;
+        const direction = { ...lateNight, text: "dub" };
+        s.loaded("crate", crateAt(0, { direction })).expect(button("Clear")).toBeEnabled();
         const failure = new StorageFailed({ operation: "read the crate" });
         s.resolve(SetThread, stopped).loadFailed("crate", failure).loaded("history", noVotes);
-        s.expect(stale).toBeDisabled().expect(said).toHaveText("");
+        s.expect(said).toHaveText("");
+        // What is asked for by now is not what the page shows, so clearing that would clear something else.
+        s.expect(button("Clear")).toBeDisabled();
         s.loaded("crate", crateAt(0)).subscription("CaughtUp", caughtUp);
         s.expect(stale).toBeAbsent();
       }),
@@ -418,6 +431,79 @@ describe("CratePage, without a service", () => {
       }),
     );
   });
+
+  it.effect("is behind when it opens while another page's change is still on its way", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CratePageNoDeps, {});
+      const { steering } = crateAt(0);
+      const old = crateAt(0, {
+        direction: lateNight,
+        steering: { ...steering, answers: [dubAnswer(8, "Plain", [])] },
+      });
+      s.loaded("crate", old, { waiting: true })
+        .loaded("history", noVotes)
+        .expectMount(Overlay({}))
+        .expectMount(heldSwipe)
+        .mounted(RecordShown, keyAt(0));
+      assert.notInclude(s.subscriptions, "CaughtUp");
+      s.expect(button("Skip to it: Plain")).toBeDisabled();
+    }),
+  );
+
+  it.effect("takes no verdict from a press that began on another record", () =>
+    Effect.gen(function* () {
+      const s = yield* opened;
+      const buttons = HtmlLocator.role("group", { name: /^Your verdict on/ });
+      for (const press of ["pointerdown", "keydown"] as const) {
+        if (press === "pointerdown") s.fire(buttons, "pointerdown");
+        else s.fire(buttons, "keydown", { key: " " });
+        // Another tab votes before it comes up again.
+        s.loaded("crate", crateAt(1, { remaining: 2 }))
+          .expectMount(swipe)
+          .mounted(RecordShown, keyAt(1));
+        s.fire(like, "click");
+        assert.deepStrictEqual(s.pending, []);
+        s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
+      }
+      // One that began here counts.
+      s.fire(buttons, "pointerdown").click(like);
+      s.resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
+      s.resolve(HtmlCommand.WaitForAnimations, { found: true });
+      s.expect(heading("Second")).toExist().expectMount(swipe).mounted(RecordShown, keyAt(1));
+    }),
+  );
+
+  it.effect("keeps the Undo of a newer change when an older one is refused late", () =>
+    Effect.gen(function* () {
+      const s = yield* openedWith({ direction: lateNight });
+      s.click(button("More Dub")).keepPending(SetThread).click(button("Clear"));
+      s.keepPending(SetThread).resolve(SteerDig, { direction: null, before: lateNight });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.fail(SetThread, new StorageFailed({ operation: "save that" }));
+      s.loaded("crate", crateAt(0)).subscription("CaughtUp", caughtUp);
+      s.expect(HtmlLocator.role("status")).toHaveText("Back to a little of everything.");
+      s.expect(button("Undo that change")).toBeEnabled();
+    }),
+  );
+
+  it.effect("does not show the matches of an earlier request as those of a new one", () =>
+    Effect.gen(function* () {
+      const { steering } = crateAt(0);
+      const answers = [dubAnswer(8, "Plain", [])];
+      const s = yield* openedWith({ direction: lateNight, steering: { ...steering, answers } });
+      s.click(Locator.text("See 1 match"));
+      const tile = button("Bring up Plain by Null Island");
+      s.expect(tile).toBeEnabled();
+      // Another tab turns the dig, and the same record fits that too.
+      const direction = { ...lateNight, text: "deep dub" };
+      s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers } }));
+      s.expect(tile).toBeDisabled();
+      s.click(button("Show what fits now")).expect(tile).toBeEnabled();
+      s.expect(Locator.text("“deep dub”", { exact: false })).toExist();
+      s.loaded("crate", crateAt(0)).expect(tile).toBeDisabled();
+      s.expect(Locator.text("You no longer ask for this.")).toExist();
+    }),
+  );
 
   it.effect("does not send a record away that another tab brought back already", () =>
     Effect.gen(function* () {

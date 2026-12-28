@@ -184,8 +184,12 @@ export const wallOf = ({ direction, steering: { answers, kept } }: Crate): Wall 
   kept,
 });
 
+/** Whether something else is asked for by now, so that what the wall says about its records no longer holds. */
+const isOld = (wall: Wall, { direction }: Crate) => wall.text !== (direction?.text ?? null);
+
 /** What the crate has by now that the open wall does not show yet. */
 const sinceThen = (wall: Wall, crate: Crate) => {
+  if (isOld(wall, crate)) return crate.direction === null ? "" : "Show what fits now";
   const before = new Map([...wall.answers, ...wall.kept].map((answer) => [answer.albumKey, guessOf(answer)]));
   const now = matchesOf(crate);
   const fresh = now.filter(({ albumKey }) => !before.has(albumKey)).length;
@@ -218,12 +222,12 @@ export const matchesDialog = <M>(
   const { dig, direction, sleeve, steering } = crate;
   const { wall } = options;
   const here = new Set(matchesOf(crate).map(({ albumKey }) => albumKey));
-  const tile = (shared: ReadonlyArray<string>) => (answer: Answer) =>
+  const tile = (shared: ReadonlyArray<string>, isBusy: boolean) => (answer: Answer) =>
     h.li.key(answer.albumKey).children(
       h.button
         .attrs({ type: "button", "aria-label": `Bring up ${answer.title} by ${answer.artist}` })
         // One that was judged or is on top by now keeps its place, so the others do too.
-        .disabled(options.isBusy || !here.has(answer.albumKey))
+        .disabled(isBusy || !here.has(answer.albumKey))
         .on("click", options.onJump(answer))
         .children(
           cover(h, answer),
@@ -233,6 +237,7 @@ export const matchesDialog = <M>(
         ),
     );
   const content = (shown: Wall) => {
+    const old = isOld(shown, crate);
     const count = shown.answers.length + shown.kept.length;
     const more = sinceThen(shown, crate);
     return [
@@ -257,7 +262,13 @@ export const matchesDialog = <M>(
           more === ""
             ? h.span
                 .key("none")
-                .children(dig.digging ? "The dig goes on. What it finds shows up here." : "These are all.")
+                .children(
+                  old
+                    ? "You no longer ask for this."
+                    : dig.digging
+                      ? "The dig goes on. What it finds shows up here."
+                      : "These are all.",
+                )
             : h.button
                 .key("more")
                 .class("outlined primary")
@@ -273,7 +284,9 @@ export const matchesDialog = <M>(
           .children(
             h.h3(title, " ", h.span.class("mono").children(`${answers.length}`)),
             h.p(says),
-            h.ul.class("grid").children(answers.map(tile(key === "kept" ? [] : sharedFacts(answers)))),
+            h.ul
+              .class("grid")
+              .children(answers.map(tile(key === "kept" ? [] : sharedFacts(answers), options.isBusy || old))),
           ),
       ),
       direction !== null &&

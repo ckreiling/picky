@@ -580,6 +580,11 @@ describe("what an older version stored", () => {
     const [told] = correctNotes([asked], listener({ votes }));
     assert.match(told?.note ?? "", /^Dub, as you asked\./);
     assert.include(told?.evidence ?? [], "Your direction: dub");
+    // It was liked for a later request than the one it was found for. That stays, and so does the origin.
+    const later = { ...asked, evidence: ["Your direction: late night dub", "Matches: Dub"] };
+    const [again] = correctNotes([later], listener({ votes }));
+    assert.include(again?.evidence ?? [], "Your direction: late night dub");
+    assert.strictEqual(again?.found.direction, "dub");
     // The version before this one wrote that only in the evidence.
     const evidence = ["Your direction: dub", "Matches: Dub"];
     const before = { ...sleeve(liked, { lane: "asked" }), evidence, voteId: VoteId.make(1) };
@@ -1128,6 +1133,11 @@ describe("a mood", () => {
     const plain = score(release(3, { styles: ["Dub"] }));
     assert.isAbove(titled, plain);
     assert.closeTo(titled, plain, 0.1);
+    // Tags that are not enough by themselves are not enough with a word next to them.
+    const mixed = { styles: ["Dub", "Cool Jazz", "Ballad", "Noise"] };
+    const named = matchOf("late night dub", release(4, { ...mixed, title: "Night" }));
+    assert(named !== undefined);
+    assert.isFalse(isMoodGuessed(named));
   });
 
   it("is known to be found by meaning, whichever search was first", () => {

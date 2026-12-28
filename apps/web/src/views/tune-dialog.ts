@@ -39,6 +39,8 @@ export const TuneDialog = Html.component({
     open: Schema.Boolean,
     direction: Schema.NullOr(Direction),
     busy: Schema.Boolean,
+    /** Whether `direction` may be an old one. Then it cannot be cleared, because that would clear the newer one. */
+    behind: Schema.Boolean,
     problem: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
@@ -62,7 +64,7 @@ export const TuneDialog = Html.component({
     });
   },
   view: (h, model) => {
-    const { busy, direction, open, problem } = h.props;
+    const { behind, busy, direction, open, problem } = h.props;
     const scope = (value: DirectionScope, label: string) =>
       h.label.key(value).children(
         h.input
@@ -85,21 +87,19 @@ export const TuneDialog = Html.component({
             .children(
               h.strong(`“${direction.text}”`),
               h.span(`${readingText(direction.reading)}. ${lastingText(direction)}.`),
-              h.div
-                .class("tune-ways")
-                .children(
-                  h.button
-                    .attr("type", "button")
-                    .class("link")
-                    .on("click", TuneMessage.RequestedEdit({ direction }))
-                    .children("Edit it"),
-                  h.button
-                    .attr("type", "button")
-                    .class("link")
-                    .disabled(busy)
-                    .on("click", TuneMessage.Cleared())
-                    .children("Clear it"),
-                ),
+              h.div.class("tune-ways").children(
+                h.button
+                  .attr("type", "button")
+                  .class("link")
+                  .on("click", TuneMessage.RequestedEdit({ direction }))
+                  .children("Edit it"),
+                h.button
+                  .attr("type", "button")
+                  .class("link")
+                  .disabled(busy || behind)
+                  .on("click", TuneMessage.Cleared())
+                  .children("Clear it"),
+              ),
             ),
         h.form
           .key("form")

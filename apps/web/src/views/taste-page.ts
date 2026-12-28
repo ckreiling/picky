@@ -256,6 +256,8 @@ export const TastePageNoDeps = Html.component({
                   h.button
                     .class("outlined")
                     .attr("type", "button")
+                    // After a failed read this may be an old one, and a newer one would go instead.
+                    .disabled(AsyncResult.isFailure(h.queries.taste))
                     .on("click", TastePageMessage.ClearedDirection())
                     .children("Clear it"),
                 ),
@@ -366,6 +368,7 @@ export const TastePageNoDeps = Html.component({
             open: model.changes.tuning,
             direction: taste.direction,
             busy: model.changes.submitted !== null,
+            behind: AsyncResult.isFailure(h.queries.taste),
             problem: model.changes.refusal,
           },
           onEmit: {

@@ -98,6 +98,8 @@ export const steeringPanel = <M>(
   options: {
     /** Whether a record is on its way or the page waits for what was just asked. Nothing leads anywhere then. */
     readonly isBusy: boolean;
+    /** Whether all of this may be from before the last change. Clearing it would clear what came after. */
+    readonly isBehind: boolean;
     readonly onClear: M;
     readonly onBrowse: M;
     /** Brings up one of the waiting records. The one on top waits at the back. */
@@ -213,7 +215,12 @@ export const steeringPanel = <M>(
               .class("request-line")
               .children(
                 h.strong.attr("dir", "auto").children(`“${direction.text}”`),
-                h.button.class("link").attr("type", "button").on("click", options.onClear).children("Clear"),
+                h.button
+                  .class("link")
+                  .attr("type", "button")
+                  .disabled(options.isBehind)
+                  .on("click", options.onClear)
+                  .children("Clear"),
               ),
             h.p.class("request-reading").children(briefText(direction)),
             answered !== undefined &&

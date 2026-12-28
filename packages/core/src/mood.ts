@@ -163,6 +163,8 @@ export interface MoodGuess {
 const TITLE = 1;
 const TAG = 0.7;
 const AGAINST = 0.8;
+/** Less than this is no hint at all. */
+const ENOUGH = 1;
 
 const capital = (word: string) => `${word.slice(0, 1).toUpperCase()}${word.slice(1)}`;
 
@@ -192,17 +194,15 @@ export const guessMood = (
   const tags = new Set(hints.flatMap((hint) => hint.tags));
   const against = new Set(hints.flatMap(({ isAgainst, mood }) => (isAgainst ? [mood] : [])));
   const score = tags.size * TAG - against.size * AGAINST;
-  const spoken =
-    score + words.size * TITLE < TITLE
-      ? []
-      : hints.filter(
-          (hint) => hint.words.length * TITLE + hint.tags.length * TAG > (hint.isAgainst ? AGAINST : 0),
-        );
-  const leaning = spoken.filter((hint) => hint.tags.length > 0);
+  const weigh = (hint: (typeof hints)[number]) => hint.tags.length * TAG - (hint.isAgainst ? AGAINST : 0);
+  // The tags have to be enough by themselves. A word in the title does not help them.
+  const leaning = score < ENOUGH ? [] : hints.filter((hint) => hint.tags.length > 0 && weigh(hint) > 0);
   const seen = [...new Set(leaning.flatMap((hint) => hint.tags))];
-  // Next to a word in the title, one tag is still only one tag.
   const moods = seen.length < 2 ? [] : leaning.map(({ phrase }) => phrase);
-  const [word] = spoken.flatMap((hint) => hint.words);
+  const [word] =
+    score + words.size * TITLE < ENOUGH
+      ? []
+      : hints.flatMap((hint) => (weigh(hint) + hint.words.length * TITLE > 0 ? hint.words : []));
   // Every mood that is claimed needs a tag of its own among those that are named.
   const named: Array<string> = [];
   for (const hint of leaning) {
