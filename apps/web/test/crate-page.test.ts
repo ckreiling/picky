@@ -1,5 +1,13 @@
 import { assert, describe, it, layer } from "@effect/vitest";
-import { AlbumKey, SleeveNotCurrent, StorageFailed, type Vote, VoteId } from "@picky/contracts";
+import {
+  AlbumKey,
+  type Answer,
+  type MoodHint,
+  SleeveNotCurrent,
+  StorageFailed,
+  type Vote,
+  VoteId,
+} from "@picky/contracts";
 import { Effect, Layer } from "effect";
 import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
@@ -35,19 +43,40 @@ const keyAt = (position: number) => ({
 });
 const noVotes = { liked: 0, passed: 0, recent: [] };
 
-/** A record that waits and has the tag. */
-const dubAnswer = (id: number, title: string, guesses: ReadonlyArray<string>) => ({
+/** A record that waits and has the tag, with what there is to go by for a late night mood. */
+const dubAnswer = (id: number, title: string, hints: ReadonlyArray<MoodHint>): Answer => ({
   albumKey: AlbumKey.make(`discogs/release/${id}`),
   artist: "Null Island",
   title,
+  year: 1979,
+  country: null,
+  coverUrl: null,
   match: {
     facts: ["Dub"],
     found: null,
-    guesses,
-    unheard: guesses.length === 0 ? ["late night"] : [],
-    byMeaning: false,
+    mood: { hints, unknown: hints.some(({ _tag }) => _tag !== "Title") ? [] : ["late night"] },
+    byMeaning: hints.some(({ _tag }) => _tag === "Meaning"),
   },
 });
+
+const lateNight = {
+  text: "late night dub",
+  scope: "lasting",
+  votesLeft: null,
+  reading: { ...noReading, search: "late night dub", styles: ["Dub"], moods: ["late night"] },
+} as const;
+
+/** The page with this crate, up and at rest. */
+const openedWith = (changes: Parameters<typeof crateAt>[1]) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(CratePageNoDeps, {});
+    return s
+      .loaded("crate", crateAt(0, changes))
+      .loaded("history", noVotes)
+      .expectMount(swipe)
+      .expectMount(Overlay({}))
+      .mounted(RecordShown, keyAt(0));
+  });
 
 const opened = Effect.gen(function* () {
   const s = yield* HtmlScene.make(CratePageNoDeps, {});
@@ -274,109 +303,142 @@ describe("CratePage, without a service", () => {
 
   it.effect("keeps what the catalog says apart from a guess at the mood, and goes to any answer", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(CratePageNoDeps, {});
-      const reading = { ...noReading, search: "late night dub", styles: ["Dub"], moods: ["late night"] };
-      const direction = { text: "late night dub", scope: "lasting", votesLeft: null, reading } as const;
-      const answers = [
-        dubAnswer(8, "Plain", []),
-        dubAnswer(9, "Nocturne", ["late night (“Nocturne” in the title)"]),
-      ];
+      const plain = dubAnswer(8, "Plain", [{ _tag: "Title", word: "Night" }]);
+      const near = dubAnswer(9, "Afterglow", [{ _tag: "Meaning" }]);
+      const answers = [plain, near];
       const { steering } = crateAt(0);
       const digging = { digging: true, last: null, nextTryAt: null };
       const busy = { ...digging, progress: { looked: 40, checked: 2, added: 0, isAnswering: true } };
-      s.loaded("history", noVotes)
-        .loaded("crate", crateAt(0, { direction, dig: busy }))
-        .expectMount(swipe)
-        .expectMount(Overlay({}))
-        .mounted(RecordShown, keyAt(0));
-      s.expect(Locator.text("Not this record · Digging for some… 40 looked at")).toExist();
+      const s = yield* openedWith({ direction: lateNight, dig: busy });
+      s.expect(Locator.text("This record is not a match · Digging for some… 40 looked at")).toExist();
       s.expect(Locator.text("Digging for more")).toBeAbsent();
+      s.expect(Locator.text("See 0 matches")).toBeAbsent();
 
       // The first one that fits is the next stop, wherever it is in the crate.
-      s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers } }));
-      s.expect(Locator.text("2 waiting fit, 1 with a mood guess")).toExist();
-      s.expect(Locator.text("Dub · mood guess: late night (“Nocturne” in the title)")).toExist();
-      s.expect(Locator.text("Next: Plain by Null Island")).toExist();
-      s.expect(Locator.text("No search by meaning is set up", { exact: false })).toExist();
+      s.loaded("crate", crateAt(0, { direction: lateNight, steering: { ...steering, answers } }));
+      s.expect(Locator.text("See 2 matches")).toExist();
+      s.expect(Locator.text("1 with a guess at the mood")).toExist();
+      s.expect(button("Skip to it: Plain")).toExist();
 
-      // From a record that only fits by its tags, the next stop is one with a guess.
-      const match = { facts: ["Dub"], found: null, guesses: [], unheard: ["late night"], byMeaning: false };
-      s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers, match } }));
+      // From a record that only fits by its tags, the next stop is one with a guess. A word in a title is none.
+      const { match } = plain;
+      s.loaded("crate", crateAt(0, { direction: lateNight, steering: { ...steering, answers, match } }));
       s.expect(Locator.text("This record fits: Dub")).toExist();
-      s.expect(Locator.text("Mood unknown: nothing says late night")).toExist();
-      const next = AlbumKey.make("discogs/release/9");
-      s.click(button("Try it"))
-        .resolve(SetAside.make({ ...keyAt(0), next }), keyAt(0))
-        .loaded("crate", crateAt(1, { direction }))
+      s.expect(Locator.text("Mood: unknown")).toExist();
+      s.click(button("Try it: Afterglow"))
+        .resolve(SetAside.make({ ...keyAt(0), next: near.albumKey }), keyAt(0))
+        .loaded("crate", crateAt(1, { direction: lateNight, remaining: 2 }))
         .loaded("history", noVotes)
         .resolve(HtmlCommand.WaitForAnimations, { found: true })
         .expectMount(swipe)
         .mounted(RecordShown, keyAt(1));
       s.expect(heading("Second")).toExist();
+
+      // The one that made way is one press away, and comes back without a vote.
+      s.click(button("Go back to it"))
+        .resolve(SetAside.make({ ...keyAt(1), next: keyAt(0).albumKey }), keyAt(1))
+        .loaded("crate", crateAt(0, { direction: lateNight }))
+        .loaded("history", noVotes)
+        .resolve(HtmlCommand.WaitForAnimations, { found: true })
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(0));
+      s.expect(heading("First")).toExist();
     }),
   );
 
-  it.effect("lists every find by meaning, however far back, and calls a mood alone a guess", () =>
+  it.effect("leads nowhere while the page still shows what was there before a change", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(CratePageNoDeps, {});
-      const reading = { ...noReading, search: "late night dub", styles: ["Dub"], moods: ["late night"] };
-      const direction = { text: "late night dub", scope: "lasting", votesLeft: null, reading } as const;
-      const plain = Array.from({ length: 10 }, (_, index) => dubAnswer(index + 10, `Plain ${index}`, []));
-      const meant = {
-        ...dubAnswer(30, "Afterglow", []),
-        match: {
-          facts: ["Dub"],
-          found: null,
-          guesses: ["close in meaning to “late night”"],
-          unheard: [],
-          byMeaning: true,
-        },
+      const [style] = crateAt(0).trails;
+      assert(style !== undefined);
+      const before = {
+        ...crateAt(0).steering,
+        following: [{ thread: style.thread, here: false, waiting: 1 }],
+        nextFits: true,
+        waiting: 1,
       };
+      const next = { albumKey: keyAt(1).albumKey, artist: "Null Island", title: "Second", coverUrl: null };
+      const s = yield* openedWith({ steering: before, next });
+      const stale = button("Skip to it: Second");
+      s.expect(stale).toBeEnabled();
+      s.click(button("Stop following Dub"));
+      s.expect(stale).toBeDisabled();
+      s.resolve(SetThread, { thread: style.thread, stance: "auto", before: "more" });
+      // The service has answered, but the crate it left behind is not here yet.
+      s.expect(stale).toBeDisabled().expect(HtmlLocator.role("status")).toHaveText("");
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.expect(stale).toBeAbsent().expect(button("Undo that change")).toBeEnabled();
+    }),
+  );
+
+  it.effect("shows the matches as covers, by how much is known, and keeps their places", () =>
+    Effect.gen(function* () {
       const { steering } = crateAt(0);
-      const filling = { looked: 40, checked: 12, added: 8, isAnswering: false };
-      const dig = { digging: true, last: null, nextTryAt: null, progress: filling };
-      s.loaded("history", noVotes)
-        .loaded("crate", crateAt(0, { direction, steering: { ...steering, answers: [...plain, meant] } }))
-        .expectMount(swipe)
-        .expectMount(Overlay({}))
-        .mounted(RecordShown, keyAt(0));
-      s.expect(Locator.text("11 waiting fit, 1 found by meaning")).toExist();
-      s.expect(Locator.text("Afterglow by Null Island")).toExist();
-      s.expect(Locator.text("Plain 7 by Null Island"))
-        .toExist()
-        .expect(Locator.text("Plain 8 by Null Island"))
-        .toBeAbsent();
-      s.expect(Locator.text("2 more come up after these.")).toExist();
-
-      const guess = { ...meant, match: { ...meant.match, facts: [] } };
-      s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers: [guess] } }));
-      s.expect(Locator.text("1 waiting may fit, 1 found by meaning")).toExist();
-      s.expect(Locator.text("2 to go · 1 may fit")).toExist();
-
-      // A find by plain words is a guess, but not at a mood that nobody asked for.
-      const loose = {
-        ...meant,
-        match: {
-          ...meant.match,
-          facts: [],
-          guesses: [],
-          found: "a search for “piano” found it",
-          byMeaning: false,
-        },
+      const near = dubAnswer(30, "Afterglow", [{ _tag: "Meaning" }]);
+      const tagged = dubAnswer(31, "Lean", [
+        { _tag: "Tags", moods: ["late night"], tags: ["Ambient", "Ballad"] },
+      ]);
+      const plain = dubAnswer(32, "Plain", []);
+      const loose: Answer = {
+        ...dubAnswer(33, "Loose", []),
+        match: { facts: [], found: "a search for “piano” found it", mood: null, byMeaning: false },
       };
-      const named = dubAnswer(31, "Piano", []);
-      s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers: [named, loose] } }));
-      s.expect(Locator.text("1 waiting fits, 1 may fit")).toExist();
-      s.expect(Locator.text("A guess: a search for “piano” found it")).toExist();
-      s.loaded(
-        "crate",
-        crateAt(0, { direction, steering: { ...steering, answers: [loose], match: named.match } }),
-      );
-      s.expect(Locator.text("Closer to the mood", { exact: false })).toBeAbsent();
+      const kept = [dubAnswer(34, "Later", [])];
+      const withAnswers = (answers: ReadonlyArray<Answer>) =>
+        crateAt(0, { direction: lateNight, steering: { ...steering, answers, kept } });
+      const s = yield* openedWith({
+        direction: lateNight,
+        steering: { ...steering, answers: [plain, near, tagged, loose], kept },
+      });
+      s.expect(Locator.text("2 to go · 3 fit, 1 may fit")).toExist();
+      s.click(Locator.text("See 5 matches"));
+      for (const name of [
+        "Fit, and close in meaning",
+        "Fit, with tags that lean your way",
+        "Fit, mood unknown",
+        "May fit",
+        "At the back",
+      ]) {
+        s.expect(HtmlLocator.role("region", { name })).toExist();
+      }
 
-      // What is left of the dig is not for the direction, so nothing promises more for it.
-      s.loaded("crate", crateAt(0, { direction, dig }));
-      s.expect(Locator.text("Not this record · Nothing in the crate fits yet")).toExist();
+      // A dig finds more. Nothing moves until the listener asks for it.
+      const late = dubAnswer(35, "Newcomer", [{ _tag: "Meaning" }]);
+      s.loaded("crate", withAnswers([late, plain, near, tagged, loose]));
+      s.expect(button("Bring up Newcomer by Null Island")).toBeAbsent();
+      s.click(button("Show 1 more just found"));
+      s.expect(button("Bring up Newcomer by Null Island")).toExist();
+
+      // The arrow keys belong to the wall now, not to the record behind it.
+      s.click(button("Bring up Afterglow by Null Island"))
+        .resolve(SetAside.make({ ...keyAt(0), next: near.albumKey }), keyAt(0))
+        .loaded("crate", crateAt(1, { direction: lateNight }))
+        .loaded("history", noVotes)
+        .resolve(HtmlCommand.WaitForAnimations, { found: true })
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(1));
+      s.expect(HtmlLocator.role("dialog", { name: "Matches" })).toBeAbsent();
+      s.expect(button("Show Second, the record on top")).toExist();
+    }),
+  );
+
+  it.effect("says once that the service is gone, and leads nowhere until it is back", () =>
+    Effect.gen(function* () {
+      const { steering } = crateAt(0);
+      const answers = [dubAnswer(8, "Plain", [])];
+      const s = yield* openedWith({ direction: lateNight, steering: { ...steering, answers } });
+      s.loadFailed("crate", new StorageFailed({ operation: "read the crate" }));
+      s.loadFailed("history", new StorageFailed({ operation: "read the votes" }));
+      s.expect(HtmlLocator.role("alert")).toHaveCount(1);
+      s.expect(button("Skip to it: Plain")).toBeDisabled();
+    }),
+  );
+
+  it.effect("promises nothing more for a direction once a dig only fills up the crate", () =>
+    Effect.gen(function* () {
+      const progress = { looked: 40, checked: 12, added: 8, isAnswering: false };
+      const dig = { digging: true, last: null, nextTryAt: null, progress };
+      const s = yield* openedWith({ direction: lateNight, dig });
+      s.expect(Locator.text("This record is not a match · Nothing in the crate fits yet")).toExist();
       s.expect(Locator.text("Filling up the crate")).toExist();
     }),
   );
@@ -435,6 +497,11 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         yield* play.click(button("Try the next video"));
         yield* play.press("Escape");
         yield* play.expect(button("Listen 2 videos")).toExist();
+        // Opening the player leaves the keys to the record, so a vote needs no mouse while it plays.
+        yield* play.click(button("Listen 2 videos"));
+        yield* play.expect(HtmlLocator.role("combobox")).toExist();
+        yield* play.press("ArrowRight");
+        yield* play.expect(heading("Second")).toExist();
       }),
     );
 
@@ -455,14 +522,14 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         const play = yield* HtmlPlay.make(CratePage, {});
         yield* play.click(button("Tune the dig"));
         yield* play.click(button("Dub & roots"));
-        yield* play.expect(Locator.text("1 waiting fits")).toExist();
+        yield* play.expect(Locator.text("See 1 match")).toExist();
         yield* play.click(button("Undo that change"));
         yield* play.expect(HtmlLocator.role("status")).toHaveText("Back to how it was.");
         yield* play.expect(button("Clear")).toBeAbsent();
 
         yield* play.click(button("Tune the dig"));
         yield* play.click(button("Dub & roots"));
-        yield* play.click(button("Skip to it"));
+        yield* play.click(button("Skip to it: Second"));
         yield* play.expect(heading("Second")).toExist();
         yield* play.expect(HtmlLocator.role("status")).toHaveText("First waits at the back of the crate.");
         yield* play.expect(Locator.text("This record fits: Soundtrack")).toExist();
@@ -481,9 +548,9 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         yield* play.click(button("Tune the dig"));
         yield* play.click(button("Dub & roots"));
         // The first record is on the followed thread and is not what the direction asks for.
-        yield* play.expect(Locator.text("1 waiting fits")).toExist();
+        yield* play.expect(Locator.text("See 1 match")).toExist();
         yield* play.expect(Locator.text("On this record")).toExist();
-        yield* play.click(button("Skip to it"));
+        yield* play.click(button("Skip to it: Second"));
         yield* play.expect(heading("Second")).toExist();
         yield* play.expect(Locator.text("This record fits: Soundtrack")).toExist();
         yield* play.expect(Locator.text("None in the crate yet")).toExist();

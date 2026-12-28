@@ -1,6 +1,5 @@
 import { assert, describe, it, layer } from "@effect/vitest";
 import { Effect, Layer } from "effect";
-import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
@@ -25,7 +24,7 @@ const panel = (broken: ReadonlyArray<string>, ids?: ReadonlyArray<string>) =>
       release: videos === undefined ? release : { ...release, videos },
       broken,
     });
-    s.resolve(HtmlCommand.Focus, { found: true }).mounted(InView, undefined);
+    s.mounted(InView, undefined);
     return s;
   });
 

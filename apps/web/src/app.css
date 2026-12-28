@@ -488,30 +488,81 @@ label.outlined:has([aria-disabled="true"]) {
   color: var(--dim);
 }
 
-.mood {
-  color: var(--dim);
+.verdict-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  align-items: center;
 }
 
-/* One line for each answer, which a finger can hit. */
-.answers li {
-  display: grid;
-  gap: 1px;
-  padding: 7px 0;
+/* Hollow, as the ticks for a guess are: nobody can look this up. */
+.guess-mark {
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--rust);
+  border: 1px dashed currentcolor;
+  border-radius: 20px;
+}
+
+/* A record so small that only its cover says which one it is. */
+.thumb {
+  display: block;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  overflow: hidden;
+  border-radius: 3px;
+  box-shadow: 0 1px 4px #0003;
+}
+
+/* Letters this small are only noise. The colours still tell one from another. */
+.thumb .cover-drawn > * {
+  display: none;
+}
+
+.stack {
+  display: flex;
+  flex: none;
+}
+
+.stack .thumb {
+  width: 38px;
+  height: 38px;
+}
+
+.stack .thumb + .thumb {
+  margin-left: -20px;
+}
+
+.browse {
+  display: flex;
+  gap: 4px 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 46px;
+  padding: 4px 0 0;
+  margin-top: 7px;
+  text-align: left;
   border-top: 1px solid #f3cdbb;
 }
 
-.answers li .link {
-  justify-self: start;
-  padding: 3px 0;
-  text-align: start;
-  overflow-wrap: anywhere;
+.browse-text {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  align-items: baseline;
+  min-width: 0;
 }
 
-.answers li span,
-.answers p {
+.browse-text strong {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.browse-text > span {
   font-size: 13px;
   color: var(--dim);
-  overflow-wrap: anywhere;
 }
 
 .answer .icon {
@@ -540,8 +591,33 @@ label.outlined:has([aria-disabled="true"]) {
 }
 
 .onward {
+  gap: 6px 12px;
   align-items: center;
-  margin-top: 4px;
+  margin-top: 7px;
+}
+
+.onward p {
+  flex: 1;
+}
+
+/* A dig can find a better one just as a finger comes down. A new target takes a moment to become one. */
+.way {
+  animation: settle 0.45s !important;
+}
+
+@keyframes settle {
+  0%,
+  99% {
+    pointer-events: none;
+  }
+}
+
+.steering {
+  transition: opacity 0.15s 0.1s;
+}
+
+.steering[aria-busy="true"] {
+  opacity: 0.6;
 }
 
 .onward .outlined {
@@ -559,10 +635,10 @@ label.outlined:has([aria-disabled="true"]) {
   margin: clamp(18px, 3.4vh, 40px) 0 clamp(22px, 4vh, 44px);
 }
 
-/* Beside the record, a long list of requests must not push the buttons out of the window. */
+/* Beside the record, a long list of what is followed must not push the buttons out of the window. */
 @media (width > 800px) {
   .steering {
-    max-height: max(120px, calc(100svh - 470px));
+    max-height: max(150px, calc(100svh - 470px));
     overflow-y: auto;
   }
 }
@@ -581,7 +657,7 @@ label.outlined:has([aria-disabled="true"]) {
 
 /* What was asked for takes room above the sleeve, so the buttons still fit under it. */
 .crate:has(.steering) .deck {
-  --sleeve: clamp(190px, calc(100svh - 566px), 457px);
+  --sleeve: clamp(190px, calc(100svh - 600px), 457px);
 }
 
 .artboard {
@@ -1060,6 +1136,12 @@ label.outlined:has([aria-disabled="true"]) {
   color: var(--dim);
 }
 
+.guess-why {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--dim);
+}
+
 .evidence-list li {
   padding-left: 15px;
   text-indent: -15px;
@@ -1130,6 +1212,37 @@ label.outlined:has([aria-disabled="true"]) {
 .dock {
   display: grid;
   gap: 12px;
+}
+
+.dock-top > .listen,
+.dock-top > .listen-none {
+  width: 100%;
+}
+
+/* Under the sleeve it is plain which record the buttons are for. */
+.dock-record {
+  display: none;
+}
+
+.dock-names {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.dock-names > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-names strong {
+  font-size: 15px;
+}
+
+.dock-names span {
+  font-size: 13px;
+  color: var(--dim);
 }
 
 /* In a window too low for all of the sleeve, they go over the lower part of it instead of out of sight. */
@@ -1625,6 +1738,63 @@ dialog::backdrop {
   background: #221d16a8;
 }
 
+/* A wall of covers. On a phone it is the whole window, so no button behind it can be meant. */
+dialog.wide {
+  width: min(960px, 94%);
+}
+
+.wide .dialog-body > * + * {
+  margin-top: 10px;
+}
+
+.on-top-now {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 14px;
+}
+
+.wide .match-group {
+  padding-top: 14px;
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.match-group h3 {
+  font-size: 19px;
+  letter-spacing: -0.035em;
+}
+
+.match-group p {
+  max-width: 68ch;
+  margin-top: 4px;
+  font-size: 14px;
+}
+
+.match-group .grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 43%), 1fr));
+  gap: 20px 16px;
+  margin: 14px 0 4px;
+}
+
+.match-group .grid .cover {
+  margin-bottom: 9px;
+}
+
+.match-group .grid strong {
+  margin-bottom: 2px;
+  font-size: 15px;
+}
+
+.match-group .grid button > span {
+  font-size: 14px;
+}
+
+.match-group .grid .tile-facts {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
 .close {
   float: right;
   width: 38px;
@@ -1781,6 +1951,22 @@ dialog::backdrop {
 
   .deck {
     display: contents;
+  }
+
+  dialog.wide {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+  }
+
+  /* It stays in reach however far down the wall goes. */
+  .wide > .close {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--paper);
   }
 
   .artboard {
@@ -2042,6 +2228,37 @@ dialog::backdrop {
   .video-panel {
     scroll-margin-bottom: 60px;
   }
+
+  /* The sleeve can be out of sight here, so the buttons carry its name. */
+  .dock-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .dock-record {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    min-width: 0;
+    text-align: left;
+  }
+
+  .dock-top > .listen-none {
+    max-width: 150px;
+    font-size: 12px;
+    line-height: 1.3;
+  }
+
+  /* The icon and the number say it. The word stays for a screen reader. */
+  .dock .listen-unit {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 /* A low window has room for one row of buttons, or two when the words need it. */
@@ -2053,14 +2270,9 @@ dialog::backdrop {
     align-items: center;
   }
 
-  .dock > .listen,
-  .dock > .listen-none {
-    flex: 1 0 auto;
-    max-width: 490px;
-  }
-
-  .dock > .ready {
-    flex-grow: 0;
+  .dock-top {
+    flex: 1 1 250px;
+    max-width: 440px;
   }
 
   .actions {
@@ -2105,8 +2317,7 @@ dialog::backdrop {
   }
 
   /* The icon and the number say it. The words stay for a screen reader. */
-  .ready > span:not(.listen-count),
-  .listen-unit {
+  .ready > span:not(.listen-count) {
     position: absolute;
     width: 1px;
     height: 1px;

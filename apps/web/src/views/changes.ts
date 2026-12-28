@@ -1,4 +1,4 @@
-import { Direction, type setThread, type steerDig, Stance, ThreadRef } from "@picky/contracts";
+import { AlbumKey, Direction, type setThread, type steerDig, Stance, ThreadRef } from "@picky/contracts";
 import { Schema } from "effect";
 import { Command } from "effect/ui";
 
@@ -31,6 +31,8 @@ export const Changes = Schema.Struct({
   /** What just happened, and what Undo next to it goes back to. They only change together. */
   notice: Schema.String,
   before: Schema.NullOr(Before),
+  /** The record that just made way for another one, without a vote. The way back to it is next to the notice. */
+  left: Schema.NullOr(AlbumKey),
   /** Whether the dialog is open, and how often it was opened, so that each time it starts empty. */
   tuning: Schema.Boolean,
   opened: Schema.Int,
@@ -46,6 +48,7 @@ export const noChanges: Changes = {
   heard: 0,
   notice: "",
   before: null,
+  left: null,
   tuning: false,
   opened: 0,
   submitted: null,
@@ -56,8 +59,12 @@ export const noChanges: Changes = {
  * Something else happened. There is no undo next to it. `since` is the last
  * change sent when it began: a change made after that is newer and stays.
  */
-export const said = (changes: Changes, notice: string, since = changes.sent): Changes =>
-  changes.sent > since ? changes : { ...changes, notice, before: null };
+export const said = (
+  changes: Changes,
+  notice: string,
+  since = changes.sent,
+  left: AlbumKey | null = null,
+): Changes => (changes.sent > since ? changes : { ...changes, notice, before: null, left });
 
 export const openTune = (changes: Changes): Changes => ({
   ...changes,
@@ -97,8 +104,8 @@ export const answer = (
   const next = at === changes.submitted ? closeTune(changes) : changes;
   if (at < next.heard) return next;
   // Nothing changed, so what the last change says still holds.
-  if (before === undefined) return next.before === null ? { ...next, notice } : next;
-  return { ...next, heard: at, notice, before };
+  if (before === undefined) return next.before === null ? { ...next, notice, left: null } : next;
+  return { ...next, heard: at, notice, before, left: null };
 };
 
 export const Refused = { at: Schema.Int, reason: Schema.String };
@@ -122,8 +129,13 @@ const replacedDirection = ({ before, direction }: typeof steerDig.output.Type): 
     ? undefined
     : { _tag: "Direction", direction: before };
 
+/** As long as a call may take. The page then has the new crate, or knows that it could not get it. */
+const UNTIL_SHOWN = "15 seconds";
+
 /**
- * The call to the service for the change that was sent last. The service says
+ * The call to the service for the change that was sent last. It is answered
+ * together with what it changed, so the page never says that it turned while
+ * it still shows, and leads to, what was there before. The service says
  * what it replaced, because the page may not have seen the change before it.
  * Without a notice it is an undo, which leaves nothing to take back.
  */
@@ -151,9 +163,11 @@ export const callFor = <M, N>(
   return change._tag === "Thread"
     ? SetThread.make({ thread: change.thread, stance: change.stance }).pipe(
         Command.match({ onSuccess: (done) => changed(replacedStance(done)), onFailure }),
+        Command.afterRefetch(UNTIL_SHOWN),
       )
     : SteerDig.make(change.to).pipe(
         Command.match({ onSuccess: (done) => changed(replacedDirection(done)), onFailure }),
+        Command.afterRefetch(UNTIL_SHOWN),
       );
 };
 

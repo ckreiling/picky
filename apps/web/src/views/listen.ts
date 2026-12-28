@@ -1,7 +1,7 @@
 import { Release, shortName, type Video } from "@picky/contracts";
 import { Schema } from "effect";
 import { Component, Mount, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 
 import { icon } from "../ui/icon.ts";
 import { InView } from "../ui/in-view.ts";
@@ -83,8 +83,6 @@ export const VideoPanelEvents = UiSchema.TaggedEnum({
   Forgot: {},
 });
 
-const VideoSelect = Html.ref("VideoSelect", "select");
-
 /** The next video that may play, looking forward from one and around the end. */
 const nextOf = (videos: ReadonlyArray<Video>, from: number, broken: ReadonlyArray<string>) => {
   const order = videos.map((_, step) => (from + step) % videos.length);
@@ -134,7 +132,8 @@ export const VideoPanel = Html.component({
   init: ($) => {
     const { broken, release } = $.props;
     const first = nextOf(release.videos, 0, broken);
-    return $.set({
+    // The focus stays on the button that opened it. In the choice of videos the arrow keys would no longer vote.
+    return {
       index: first ?? 0,
       state: first === undefined ? "failed" : "starting",
       skipped: 0,
@@ -142,7 +141,7 @@ export const VideoPanel = Html.component({
       wasHeld: false,
       heard: [],
       attempt: 0,
-    }).run(HtmlCommand.focus(VideoSelect, () => Component.noop, { preventScroll: true }));
+    };
   },
   update: ($, message) => {
     const { broken, release } = $.props;
@@ -231,7 +230,6 @@ export const VideoPanel = Html.component({
       .children(
         h.div.class("video-menu").children(
           h.select
-            .ref(VideoSelect)
             .attrs({ "aria-label": `Choose a video for ${release.title}`, title: video.title })
             .value(`${index}`)
             .on("change", ({ value }) => VideoPanelMessage.PickedVideo({ index: Number(value) }))

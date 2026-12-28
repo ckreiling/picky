@@ -69,7 +69,10 @@ const second: Answer = {
   albumKey: AlbumKey.make("discogs/release/2"),
   artist: "Null Island",
   title: "Second",
-  match: { facts: ["Soundtrack"], found: null, guesses: [], unheard: [], byMeaning: false },
+  year: 1979,
+  country: "France",
+  coverUrl: null,
+  match: { facts: ["Soundtrack"], found: null, mood: null, byMeaning: false },
 };
 
 const trailsAt = (stance: Stance): Crate["trails"] => [
@@ -89,6 +92,7 @@ export const crateAt = (position: number, changes: Partial<Crate> = {}): Crate =
     waiting: 0,
     match: null,
     answers: [],
+    kept: [],
     hasMeaning: false,
   },
   ahead: sleeves.slice(position + 1).map(() => "open" as const),
@@ -145,11 +149,9 @@ export const FakeService = Layer.effect(
                   currentFits: position === 1,
                   nextFits: position === 0,
                   waiting: position === 0 ? 1 : 0,
-                  match:
-                    position === 1
-                      ? { facts: ["Soundtrack"], found: null, guesses: [], unheard: [], byMeaning: false }
-                      : null,
+                  match: position === 1 ? second.match : null,
                   answers: position === 0 && direction !== null && next !== undefined ? [second] : [],
+                  kept: [],
                   hasMeaning: false,
                 },
               });

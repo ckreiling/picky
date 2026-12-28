@@ -2,6 +2,7 @@ import {
   type AlbumKey,
   albumKeyOf,
   CRATE_VOTES,
+  isMoodGuessed,
   type Lane,
   labelOf,
   type Release,
@@ -205,13 +206,13 @@ export const arrangeCrate = (
         lane,
         fits,
         answers: judgement.answers(sleeve),
-        isMeant: match !== undefined && match.byMeaning && match.guesses.length > 0,
+        isMeant: match !== undefined && match.byMeaning && isMoodGuessed(match),
         score:
           judgement.score(sleeve.release) +
           weight +
           (fits && !judgement.isAsked(sleeve.release) ? 1.5 : 0) +
           // Of two that have the facts, the one that may have the mood too comes first.
-          (match !== undefined && match.facts.length > 0 && match.guesses.length > 0 ? 1 : 0) -
+          (match !== undefined && match.facts.length > 0 && isMoodGuessed(match) ? 1 : 0) -
           // One more by a leader the listener already has is the least of discoveries.
           (!fits && liked.some(({ release }) => isSameArtist(release, sleeve.release)) ? 1.2 : 0),
       };

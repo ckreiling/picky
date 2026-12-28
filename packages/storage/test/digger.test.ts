@@ -785,7 +785,7 @@ describe("Digger", () => {
         assert.strictEqual(held?.release.title, "Album 1");
         assert.strictEqual(next?.release.title, "Album 8");
         assert.strictEqual(next?.lane, "asked");
-        assert.include(next?.note ?? "", "You asked for “dub”");
+        assert.match(next?.note ?? "", /^Dub, as you asked\./);
         yield* digger.retune(listeners.steer(null), "always");
         const after = (yield* listeners.listener).waiting.find(({ release }) => release.title === "Album 8");
         assert.strictEqual(after?.lane, "start");
@@ -1876,7 +1876,7 @@ describe("Digger", () => {
         yield* digger.retune(listeners.steer(dub), "always");
         yield* settle;
         assert.isAbove(state.searches, searches);
-        assert.include((yield* listeners.listener).waiting[0]?.note ?? "", "You asked for “dub”");
+        assert.match((yield* listeners.listener).waiting[0]?.note ?? "", /^Dub, as you asked\./);
       }).pipe(Effect.provide(layer));
     }),
   );

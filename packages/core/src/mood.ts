@@ -1,4 +1,4 @@
-import type { Release } from "@picky/contracts";
+import type { MoodHint, Release } from "@picky/contracts";
 
 import { stylesOf, wordsOf } from "./threads.ts";
 
@@ -152,10 +152,10 @@ export const stylesFor = (phrases: ReadonlyArray<string>): ReadonlyArray<string>
 export interface MoodGuess {
   /** Below zero when more speaks against the moods than for them. */
   readonly score: number;
-  /** What speaks for each mood, for the listener to weigh. */
-  readonly reasons: ReadonlyArray<string>;
-  /** The moods that nothing speaks for. */
-  readonly unheard: ReadonlyArray<string>;
+  /** What speaks for the moods, for the listener to weigh. */
+  readonly hints: ReadonlyArray<MoodHint>;
+  /** The moods that no tags speak for. */
+  readonly unknown: ReadonlyArray<string>;
 }
 
 const TITLE = 1;
@@ -196,14 +196,17 @@ export const guessMood = (
       : hints.filter(
           (hint) => hint.words.length * TITLE + hint.tags.length * TAG > (hint.isAgainst ? AGAINST : 0),
         );
-  const why = (hint: (typeof hints)[number]) =>
-    [
-      ...hint.words.slice(0, 1).map((word) => `“${capital(word)}” in the title`),
-      ...(hint.tags.length === 0 ? [] : [`tagged ${hint.tags.slice(0, 2).join(" and ")}`]),
-    ].join(", ");
+  const leaning = spoken.filter((hint) => hint.tags.length > 0);
+  const seen = [...new Set(leaning.flatMap((hint) => hint.tags))];
+  // Next to a word in the title, one tag is still only one tag.
+  const moods = seen.length < 2 ? [] : leaning.map(({ phrase }) => phrase);
+  const [word] = spoken.flatMap((hint) => hint.words);
   return {
     score,
-    reasons: spoken.map((hint) => `${hint.phrase} (${why(hint)})`),
-    unheard: phrases.filter((phrase) => spoken.every((hint) => hint.phrase !== phrase)),
+    hints: [
+      ...(moods.length === 0 ? [] : [{ _tag: "Tags", moods, tags: seen.slice(0, 2) } as const]),
+      ...(word === undefined ? [] : [{ _tag: "Title", word: capital(word) } as const]),
+    ],
+    unknown: phrases.filter((phrase) => !moods.includes(phrase)),
   };
 };

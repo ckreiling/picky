@@ -331,27 +331,29 @@ export const judgementOf = (listener: Listener): Judgement => {
     const isClose = isFoundFor(release, origin?.meantFor ?? null);
     const isMeant = isClose || (isFound && origin?.byMeaning === true);
     if (name !== undefined)
-      return { facts: [nameFact(release, name)], found: null, guesses: [], unheard: [], byMeaning: isMeant };
-    const mood = moodOf(release);
-    const guesses = [
-      // The catalog compares descriptions, for all of the moods at once.
-      ...(isClose && moods.length > 0 ? [`close in meaning to “${moods.join(", ")}”`] : []),
-      ...mood.reasons,
-    ];
-    const guess = { found: null, guesses, unheard: isClose ? [] : mood.unheard, byMeaning: isMeant };
+      return { facts: [nameFact(release, name)], found: null, mood: null, byMeaning: isMeant };
+    const { hints, unknown } = moodOf(release);
+    const mood: Match["mood"] =
+      moods.length === 0
+        ? null
+        : isClose
+          ? // The catalog compares entries, for all of the moods at once.
+            { hints: [{ _tag: "Meaning" }, ...hints], unknown: [] }
+          : { hints, unknown };
+    const guess = { found: null, mood, byMeaning: isMeant };
     // Every fact that was asked for has to be right. No search makes up for one that is not.
     if (asksFacts && hasFacts(release)) return { facts: factsOf(release), ...guess };
     // The catalog may not know a year or a place. Then the other words can speak for it, if a search
     // compared them. One by facts leaves them out.
     if (asksFacts && !(isMaybeName && isMeant && isOfSort(release))) return undefined;
-    if (isMoodAlone && !isMeant) return guesses.length === 0 ? undefined : { facts: [], ...guess };
+    if (isMoodAlone && !isMeant) return hints.length === 0 ? undefined : { facts: [], ...guess };
     if (!isFound && !isMeant) return undefined;
     if (!isMeant) return { facts: [], ...guess, found: `a search for “${words}” found it` };
     const compared = isMaybeName ? `“${words}”` : "your words";
     return {
       facts: [],
       ...guess,
-      found: isClose && moods.length > 0 ? null : `close in meaning to ${compared}`,
+      found: isClose && mood !== null ? null : `close in meaning to ${compared}`,
     };
   };
   const isDirected = ({ origin, release }: Waiting) => matchOf(release, origin) !== undefined;

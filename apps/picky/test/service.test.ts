@@ -254,7 +254,7 @@ describe("digging in live mode", () => {
       const { sleeve: asked, trails } = yield* client.openCrate({});
       assert(asked !== null);
       assert.deepInclude(asked.release, { country: "Italy", styles: ["Soundtrack"] });
-      assert.include(asked.note, "Italian soundtracks");
+      assert.match(asked.note, /^Soundtrack released in Italy, as you asked/);
 
       const soundtrack = trails.find(({ thread }) => thread.id === "style:soundtrack")?.thread;
       assert(soundtrack !== undefined);

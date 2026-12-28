@@ -639,7 +639,7 @@ const make = Effect.gen(function* () {
       hasStopped: false,
       trouble: null,
     };
-    yield* Ref.set(progress, { looked: 0, checked: 0, added: 0, isAnswering: force });
+    yield* Ref.set(progress, { looked: 0, checked: 0, added: 0, isAnswering: force || isShort });
     const seeking = isSeeking(listener);
     const like = unansweredLike(listener);
     const known = yield* Ref.get(followed);
@@ -821,6 +821,8 @@ const make = Effect.gen(function* () {
           Effect.tapCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : rest(true))),
         );
         if (outcome !== "outdated") return outcome;
+        // What it did was for the taste before this one, and says nothing about the next try.
+        yield* Ref.set(progress, null);
         yield* Effect.sleep(SETTLE);
       }
     },
@@ -942,6 +944,7 @@ const make = Effect.gen(function* () {
             yield* Ref.update(pause, (current) => (current?.failed === true ? current : null));
             yield* Ref.update(streak, (last) => (last.failed ? last : { failed: false, length: 0 }));
             yield* Ref.set(dry, null);
+            yield* Ref.set(progress, null);
           }
           yield* arrange(front).pipe(Effect.ensuring(wake));
           return result;
