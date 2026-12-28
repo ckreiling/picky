@@ -5,6 +5,7 @@ import type {
   DigReport,
   DigStatus,
   DirectionScope,
+  EarlierDirection,
   Inference,
   InferenceDisabled,
   Like,
@@ -94,6 +95,8 @@ export class ListenerStore extends Context.Service<
         readonly votesLeft?: number;
       } | null,
     ): Effect.Effect<void, StorageFailed>;
+    /** What the listener steered with so far, newest first, each text once. The current one is among them. */
+    readonly earlierDirections: Effect.Effect<ReadonlyArray<EarlierDirection>, StorageFailed>;
     /** Replaces all owned records at once and returns how many there were before. */
     replaceOwned(records: ReadonlyArray<OwnedRecord>): Effect.Effect<number, StorageFailed>;
     logDig(report: DigReport): Effect.Effect<void, StorageFailed>;
@@ -146,6 +149,14 @@ export interface Finds {
   /** Why a search by meaning that was due could not be used. The other catalog stood in for it. */
   readonly trouble: UpstreamUnavailable | null;
 }
+
+/**
+ * Whether nobody waits for this work in particular. A catalog that has to
+ * ration its requests keeps some back for what the listener just asked for.
+ */
+export const InBackground = Context.Reference<boolean>("@picky/core/InBackground", {
+  defaultValue: () => false,
+});
 
 /** Public release metadata. Never a listener's own collection. */
 export class ReleaseCatalog extends Context.Service<

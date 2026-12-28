@@ -37,9 +37,9 @@ export const stanceText: Record<Stance, string> = {
 export const stanceNotice = ({ name }: ThreadRef, stance: Stance) =>
   ({
     auto: `${name} is back to following your votes.`,
-    more: `More ${name} from the next record on.`,
+    more: `Following ${name}, until you stop.`,
     explore: `Picky will look around ${name}.`,
-    less: `Less ${name} from the next record on.`,
+    less: `Less ${name} from now on.`,
     pause: `${name} is paused.`,
   })[stance];
 

@@ -34,7 +34,15 @@ import {
 } from "./crate-order.ts";
 import { writeNote } from "./notes.ts";
 import { describeQuery, planDig, type SearchPath } from "./plan.ts";
-import { CrateStore, Digger, type Finds, ListenerStore, type Pick, ReleaseCatalog } from "./ports.ts";
+import {
+  CrateStore,
+  Digger,
+  type Finds,
+  InBackground,
+  ListenerStore,
+  type Pick,
+  ReleaseCatalog,
+} from "./ports.ts";
 import { judgementOf, knownAlbums, type Listener } from "./taste.ts";
 
 /** Picky aims for this many records nobody has judged. */
@@ -293,7 +301,7 @@ const make = Effect.gen(function* () {
    * changed on the way. `wanted` digs even when the crate is full enough.
    */
   const attempt = Effect.fnUntraced(function* (wanted: boolean) {
-    const { force, listener, overtakenBy, planned } = yield* change.withPermit(
+    const { force, isAwaited, listener, overtakenBy, planned } = yield* change.withPermit(
       Effect.gen(function* () {
         // This looks at everything up to now, so it answers every wake-up up to now.
         yield* Queue.clear(wakeUps);
@@ -301,11 +309,14 @@ const make = Effect.gen(function* () {
         const listener = yield* listeners.listener;
         const isAsked = yield* Ref.getAndSet(asked, false);
         if (wanted || isAsked) yield* Ref.set(isUrgent, true);
-        const force = wanted || isAsked || (yield* Ref.get(owed)) || (yield* isLikeUnanswered(listener));
+        // Someone looks forward to all of this dig: they pressed for it, or just liked their first record.
+        const isAwaited = wanted || isAsked || (yield* isLikeUnanswered(listener));
+        const force = isAwaited || (yield* Ref.get(owed));
         // Kept until a dig has ended, so one that is cut short is not forgotten.
         if (force) yield* Ref.set(owed, true);
         return {
           force,
+          isAwaited,
           listener,
           overtakenBy: yield* Ref.get(overtaken),
           planned: yield* Ref.get(taste),
@@ -362,7 +373,7 @@ const make = Effect.gen(function* () {
         paths.filter(({ lane }) => lane !== "asked"),
         goal,
         MOST_LOOKUPS,
-      );
+      ).pipe(Effect.provideService(InBackground, !isAwaited));
     });
     yield* Effect.raceFirst(work, Deferred.await(overtakenBy));
     const { byMeaning, placed } = tally;

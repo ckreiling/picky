@@ -33,6 +33,7 @@ export const layerWorld = (mode: Mode, sleeve: Sleeve | null) =>
         digs: 0,
       }),
       setStance: () => Effect.die("not expected"),
+      earlierDirections: Effect.succeed([]),
       steer: () => Effect.die("not expected"),
       replaceOwned: () => Effect.die("not expected"),
       logDig: () => Effect.die("not expected"),

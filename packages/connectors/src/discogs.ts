@@ -148,6 +148,8 @@ const keepGoodAnswers =
 
 /** Discogs allows 60 requests in any minute. The rest is for someone else on the same account. */
 const REQUESTS_A_MINUTE = 54;
+/** What the listener just asked for finds this many free, however much was dug before. */
+const KEPT_FOR_REQUESTS = 18;
 
 /**
  * Everything Picky asks of Discogs goes through here: at most so many requests
@@ -158,7 +160,7 @@ export const makeDiscogs = Effect.fnUntraced(function* (
   http: HttpClient.HttpClient,
   gateway: ConnectorGateway["Service"],
 ) {
-  const inTurn = yield* makePace(REQUESTS_A_MINUTE, "1 minute");
+  const inTurn = yield* makePace(REQUESTS_A_MINUTE, "1 minute", KEPT_FOR_REQUESTS);
   const releases = yield* Cache.makeWith(
     (releaseId: ReleaseId) => readRelease(http, gateway, inTurn)(releaseId),
     { capacity: 500, timeToLive: keepGoodAnswers("1 hour") },

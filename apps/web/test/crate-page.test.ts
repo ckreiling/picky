@@ -87,13 +87,13 @@ describe("CratePage, without a service", () => {
       assert.strictEqual(s.pending.length, count);
 
       // The crate has moved on, but the sleeve is still flying out.
-      s.keepPending(CastVote).keepPending(HtmlCommand.WaitForAnimations).click(button("Watch here"));
+      s.keepPending(CastVote).keepPending(HtmlCommand.WaitForAnimations).click(button("Listen 2 videos"));
       s.resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
       s.expect(heading("First")).toExist();
       s.resolve(HtmlCommand.WaitForAnimations, { found: true });
       s.expect(heading("Second")).toExist().expectMount(swipe).mounted(RecordShown, keyAt(1));
       s.expect(HtmlLocator.role("status")).toHaveText("Liked First.");
-      s.expect(button("Watch here")).toExist();
+      s.expect(button("Listen 2 videos")).toExist();
     }),
   );
 
@@ -139,7 +139,7 @@ describe("CratePage, without a service", () => {
   it.effect("does not play the next record because the last one was playing", () =>
     Effect.gen(function* () {
       const s = yield* opened;
-      const watch = button("Watch here");
+      const watch = button("Listen 2 videos");
       s.click(watch);
       // Another tab voted, so a refresh brings another record.
       s.loaded("crate", crateAt(1)).expectMount(swipe).mounted(RecordShown, keyAt(1));
@@ -152,6 +152,24 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(2)).mounted(RecordShown, { albumKey: null });
       s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
       s.expect(watch).toExist();
+    }),
+  );
+
+  it.effect("counts what waits and what was asked for, and says how to hear a record without a video", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CratePageNoDeps, {});
+      const { sleeve } = crateAt(0);
+      assert(sleeve !== null);
+      const silent = { ...sleeve, release: { ...sleeve.release, videos: [] } };
+      s.loaded(
+        "crate",
+        crateAt(0, { sleeve: silent, ahead: ["asked", "asked", "open", "later"], remaining: 5 }),
+      )
+        .loaded("history", noVotes)
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(0));
+      s.expect(Locator.text("5 to go · 2 you asked for")).toExist();
+      s.expect(HtmlLocator.role("link", { name: "Search YouTube ↗" })).toExist();
     }),
   );
 
@@ -201,11 +219,11 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         const play = yield* HtmlPlay.make(CratePage, {});
         yield* play.expect(heading("First")).toExist();
         yield* play.expect(HtmlLocator.role("combobox")).toBeAbsent();
-        yield* play.click(button("Watch here"));
+        yield* play.click(button("Listen 2 videos"));
         yield* play.expect(Locator.text("1 / 2 · 1:01 · Side A")).toExist();
         yield* play.click(button("Try the next video"));
         yield* play.press("Escape");
-        yield* play.expect(button("Watch here")).toExist();
+        yield* play.expect(button("Listen 2 videos")).toExist();
       }),
     );
 
@@ -214,9 +232,7 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         const play = yield* HtmlPlay.make(CratePage, {});
         yield* play.click(button("Tune the dig"));
         yield* play.click(button("Japanese fusion"));
-        const understood = Locator.text("Looking for Soundtrack · Italy. Leaving out Disco", {
-          exact: false,
-        });
+        const understood = Locator.text("Soundtrack · Italy · no Disco · for 12 more records");
         yield* play.expect(understood).toExist();
         yield* play.click(button("Clear"));
         yield* play.expect(understood).toBeAbsent();
@@ -228,7 +244,7 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         const play = yield* HtmlPlay.make(CratePage, {});
         yield* play.click(button("Tune the dig"));
         yield* play.click(button("Dub & roots"));
-        yield* play.expect(Locator.text("Next: Second by Null Island.", { exact: false })).toExist();
+        yield* play.expect(Locator.text("Not this record · 1 waiting")).toExist();
         yield* play.click(button("Undo that change"));
         yield* play.expect(HtmlLocator.role("status")).toHaveText("Back to how it was.");
         yield* play.expect(button("Clear")).toBeAbsent();
@@ -238,12 +254,31 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         yield* play.click(button("Skip to it"));
         yield* play.expect(heading("Second")).toExist();
         yield* play.expect(HtmlLocator.role("status")).toHaveText("First waits at the back of the crate.");
-        yield* play.expect(Locator.text("This record fits.")).toExist();
+        yield* play.expect(Locator.text("This record fits")).toExist();
 
         // Clearing by mistake is taken back too, with the votes the direction had left.
         yield* play.click(button("Clear"));
         yield* play.click(button("Undo that change"));
-        yield* play.expect(Locator.text("For 12 more records", { exact: false })).toExist();
+        yield* play.expect(Locator.text("for 12 more records", { exact: false })).toExist();
+      }),
+    );
+
+    it.effect("answers the direction and each followed thread apart, and stops one", () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(CratePage, {});
+        yield* play.click(button("More Dub"));
+        yield* play.click(button("Tune the dig"));
+        yield* play.click(button("Dub & roots"));
+        // The first record is on the followed thread and is not what the direction asks for.
+        yield* play.expect(Locator.text("Not this record · 1 waiting")).toExist();
+        yield* play.expect(Locator.text("On this record")).toExist();
+        yield* play.click(button("Skip to it"));
+        yield* play.expect(heading("Second")).toExist();
+        yield* play.expect(Locator.text("This record fits")).toExist();
+        yield* play.expect(Locator.text("None in the crate yet")).toExist();
+        yield* play.click(button("Stop following Dub"));
+        yield* play.expect(Locator.text("None in the crate yet")).toBeAbsent();
+        yield* play.expect(Locator.text("This record fits")).toExist();
       }),
     );
 

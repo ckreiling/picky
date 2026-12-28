@@ -1,7 +1,7 @@
 import {
   AlbumKey,
   Crate,
-  Direction,
+  type Direction,
   type DigReport,
   type DigStatus,
   shortName,
@@ -31,19 +31,13 @@ import { icon } from "../ui/icon.ts";
 import { firstSize, spellings } from "../ui/names.ts";
 import { RecordShown } from "../ui/record-shown.ts";
 import { SwipeSleeve } from "../ui/swipe.ts";
+import { Before, steeringTo } from "./before.ts";
 import { evidenceList, laneText, pressingOf, stanceNotice, notice } from "./facts.ts";
-import { listenLinks, VideoPanel, WatchButton } from "./listen.ts";
+import { discogsLink, listenButton, VideoPanel, WatchButton } from "./listen.ts";
 import { cover, vinyl } from "./sleeve.ts";
 import { steeringPanel } from "./steering.ts";
 import { holeButtons, rabbitHoles, trailChips } from "./trails.ts";
 import { TuneDialog } from "./tune-dialog.ts";
-
-/** How a request was before the listener changed it, so that one press puts it back. */
-const Before = Schema.Union([
-  Schema.TaggedStruct("Direction", { direction: Schema.NullOr(Direction) }),
-  Schema.TaggedStruct("Thread", { thread: ThreadRef, stance: Stance }),
-]);
-type Before = typeof Before.Type;
 
 /** The ways a record can leave the stage. Only the first two are a verdict. */
 const Exit = Schema.Literals(["like", "pass", "aside"]);
@@ -100,7 +94,15 @@ const meaningText = ({ added, meaning }: DigReport) => {
   return added === 0 || meaning.added === 0 ? "." : `, ${meaning.added} of them found by meaning.`;
 };
 
-const MAX_SEGMENTS = 14;
+/** The most ticks for what waits. A full crate has fewer, unless many were put back. */
+const MOST_AHEAD = 30;
+
+/** How much is left, and how much of it is what the listener asked for. */
+const leftText = ({ ahead, remaining }: Crate) => {
+  if (remaining === 0) return "";
+  const asked = ahead.filter((kind) => kind === "asked").length;
+  return `${remaining} to go${asked === 0 ? "" : ` · ${asked} you asked for`}`;
+};
 
 export const CratePageNoDeps = Html.component({
   name: "CratePage",
@@ -196,15 +198,9 @@ export const CratePageNoDeps = Html.component({
 
     const steer = (direction: Direction | null, done: { notice: string; before: Before | null }) =>
       $.evolve({ problem: null }).run(
-        SteerDig.make(
-          direction === null
-            ? { text: null, scope: "crate" }
-            : {
-                text: direction.text,
-                scope: direction.scope,
-                ...(direction.votesLeft !== null && { votesLeft: direction.votesLeft }),
-              },
-        ).pipe(Command.match({ onSuccess: () => CratePageMessage.Steered(done), onFailure: failed })),
+        SteerDig.make(steeringTo(direction)).pipe(
+          Command.match({ onSuccess: () => CratePageMessage.Steered(done), onFailure: failed }),
+        ),
       );
 
     /** The next record comes up once the last one is both saved and out of sight. */
@@ -294,6 +290,7 @@ export const CratePageNoDeps = Html.component({
   },
   view: (h, model) => {
     const loaded = lastCrate(h.queries.crate);
+    const recent = Option.getOrUndefined(AsyncResult.value(h.queries.history))?.recent;
     const canUndo = latestVote(h.queries.history) !== undefined;
     const isDown = AsyncResult.isFailure(h.queries.crate);
 
@@ -340,18 +337,19 @@ export const CratePageNoDeps = Html.component({
     const toggle = (was: Stance) => (thread: ThreadRef, stance: Stance) =>
       CratePageMessage.ToggledThread({ thread, stance, was });
 
-    const meter = ({ remaining, total }: Crate) => {
-      const waiting = Math.min(remaining, MAX_SEGMENTS - 2);
-      const past = Math.min(total - remaining, MAX_SEGMENTS - waiting);
-      return h.div
+    /**
+     * One tick for each record: the latest verdicts, the one on top and all that
+     * wait. So it grows when a dig adds some, and shows where the ones asked for are.
+     */
+    const meter = ({ ahead, sleeve }: Crate) =>
+      h.div
         .class("meter")
         .attr("aria-hidden", "true")
         .children(
-          Array.from({ length: past + waiting }, (_, position) =>
-            h.i.key(`${position}`).class(position < past ? "past" : position === past && "now"),
-          ),
+          (recent ?? []).toReversed().map(({ verdict, voteId }) => h.i.key(`vote-${voteId}`).class(verdict)),
+          sleeve !== null && h.i.key("now").class("now"),
+          ahead.slice(0, MOST_AHEAD).map((kind, position) => h.i.key(`ahead-${position}`).class(kind)),
         );
-    };
 
     const top = (crate: Crate) =>
       h.div.class("top").children(
@@ -366,7 +364,10 @@ export const CratePageNoDeps = Html.component({
     /** How far along the crate is and what just happened. It has its own line, so it never covers anything. */
     const news = (crate: Crate) =>
       h.div.class("news").children(
-        h.span.class("mono").children(crate.remaining === 0 ? "" : `${crate.remaining} to go`),
+        h.span.class("mono").children(leftText(crate)),
+        crate.dig.digging &&
+          crate.sleeve !== null &&
+          h.span.key("digging").class("digging").children(h.i(), "Digging for more"),
         notice(h, model.notice),
         model.before !== null &&
           h.button
@@ -394,129 +395,133 @@ export const CratePageNoDeps = Html.component({
         .class("stage")
         .attr("aria-label", "The record on top")
         .children(
-          h.div.class(playing ? "artboard artboard-video" : "artboard").children(
-            playing
-              ? VideoPanel(h, {
-                  key: current.albumKey,
-                  props: { release, broken: model.broken },
-                  onEmit: {
-                    Closed: () => CratePageMessage.ClosedVideo(),
-                    Failed: ({ youtubeId }) => CratePageMessage.FoundBroken({ youtubeId }),
-                    Forgot: () => CratePageMessage.ForgotBroken(),
-                  },
-                })
-              : h.div
-                  .key(current.albumKey)
-                  .ref(RecordOnStage)
-                  .class(`record from-${model.entrance}`)
-                  .attr("data-leaving", leaving)
-                  .onMount(
-                    SwipeSleeve({
-                      directions: isBusy ? [] : ["left", "right"],
-                      distance: 70,
-                      velocity: 0.5,
-                    }).pipe(Mount.map((event) => CratePageMessage.MovedSleeve({ event }))),
-                  )
-                  .children(
-                    vinyl(h),
-                    h.div
-                      .class("sleeve")
-                      .children(
-                        cover(h, release),
-                        h.strong.class("stamp stamp-like").attr("aria-hidden", "true").children("LIKE"),
-                        h.strong.class("stamp stamp-pass").attr("aria-hidden", "true").children("PASS"),
-                      ),
-                  ),
-          ),
-          h.div.class("info").children(
-            h.div
-              .class("details")
-              .key(current.albumKey)
-              .onMount(
-                RecordShown({ albumKey: current.albumKey }).pipe(
-                  Mount.map(({ albumKey }) => CratePageMessage.CameUp({ albumKey })),
-                ),
-              )
-              .children(
-                h.p.class("mono spec").children(pressingOf(release)),
-                h.h2.class(firstSize(release.title)).children(spellings(h, release.title)),
-                h.p.class(`artist ${firstSize(release.artist)}`).children(spellings(h, release.artist)),
-                h.div
-                  .class("chips")
-                  .attrs({ role: "group", "aria-label": "Ask for more of a style" })
-                  .children(trailChips(h, styles, onToggle)),
-                listenLinks(h, {
-                  release,
-                  playing,
-                  onOpen: CratePageMessage.OpenedVideo({ albumKey: current.albumKey }),
-                  onClose: CratePageMessage.ClosedVideo(),
-                }),
-                h.div.class("note").children(
-                  h.img.attrs({ src: "/mark.svg", alt: "" }),
-                  h.div(
-                    h.p.class("mono").children(`Picky’s note · ${laneText[current.lane]}`),
-                    h.p.class("note-text").children(current.note),
-                    Collapsible(h, {
-                      key: "evidence",
-                      props: { open: model.evidenceOpen },
-                      onEmit: {
-                        Toggled: ({ open }) => CratePageMessage.ToggledEvidence({ open }),
-                        Settled: () => undefined,
-                      },
-                      view: (parts) =>
-                        parts.root(h.div.class("evidence")).children(
-                          parts.trigger(h.button.class("link")).children("Why this record"),
-                          parts.panel(h.div.class("evidence-panel"))?.children(
-                            evidenceList(h, current),
-                            others.length > 0 && [
-                              h.p.key("follow").class("mono").children("Other threads"),
-                              h.div
-                                .key("others")
-                                .class("chips")
-                                .children(trailChips(h, others, onToggle)),
-                            ],
-                          ),
-                        ),
-                    }),
-                  ),
-                ),
-                holes.length > 0 &&
-                  h.section
-                    .key("holes")
-                    .class("holes")
-                    .attr("aria-label", "Rabbit holes")
-                    .children(
-                      h.h3.class("mono").children("Rabbit holes"),
-                      h.ul.children(holeButtons(h, holes, onToggle)),
-                    ),
-              ),
-            h.div
-              .class("actions")
-              .attrs({ role: "group", "aria-label": "Your verdict" })
-              .children(
-                undo,
-                h.button
-                  .class("round")
-                  .attrs({
-                    type: "button",
-                    "aria-label": "Not now",
-                    title: "Not now: put it at the back of the crate",
+          // On a phone the dock stays at the bottom, on a desktop it stays under the sleeve.
+          h.div.class("deck").children(
+            h.div.class(playing ? "artboard artboard-video" : "artboard").children(
+              playing
+                ? VideoPanel(h, {
+                    key: current.albumKey,
+                    props: { release, broken: model.broken },
+                    onEmit: {
+                      Closed: () => CratePageMessage.ClosedVideo(),
+                      Failed: ({ youtubeId }) => CratePageMessage.FoundBroken({ youtubeId }),
+                      Forgot: () => CratePageMessage.ForgotBroken(),
+                    },
                   })
-                  .disabled(crate.remaining < 2)
-                  .on("click", CratePageMessage.RequestedAside())
-                  .children(icon(h, "later")),
-                h.button
-                  .class("verdict pass")
-                  .attr("type", "button")
-                  .on("click", CratePageMessage.RequestedVote({ verdict: "pass" }))
-                  .children(icon(h, "pass"), "Pass"),
-                h.button
-                  .class("verdict like")
-                  .attr("type", "button")
-                  .on("click", CratePageMessage.RequestedVote({ verdict: "like" }))
-                  .children(icon(h, "like"), "Like"),
-              ),
+                : h.div
+                    .key(current.albumKey)
+                    .ref(RecordOnStage)
+                    .class(`record from-${model.entrance}`)
+                    .attr("data-leaving", leaving)
+                    .onMount(
+                      SwipeSleeve({
+                        directions: isBusy ? [] : ["left", "right"],
+                        distance: 70,
+                        velocity: 0.5,
+                      }).pipe(Mount.map((event) => CratePageMessage.MovedSleeve({ event }))),
+                    )
+                    .children(
+                      vinyl(h),
+                      h.div
+                        .class("sleeve")
+                        .children(
+                          cover(h, release),
+                          h.strong.class("stamp stamp-like").attr("aria-hidden", "true").children("LIKE"),
+                          h.strong.class("stamp stamp-pass").attr("aria-hidden", "true").children("PASS"),
+                        ),
+                    ),
+            ),
+            h.div.class("dock").children(
+              listenButton(h, {
+                release,
+                playing,
+                onOpen: CratePageMessage.OpenedVideo({ albumKey: current.albumKey }),
+                onClose: CratePageMessage.ClosedVideo(),
+              }),
+              h.div
+                .class("actions")
+                .attrs({ role: "group", "aria-label": "Your verdict" })
+                .children(
+                  undo,
+                  h.button
+                    .class("round")
+                    .attrs({
+                      type: "button",
+                      "aria-label": "Not now",
+                      title: "Not now: put it at the back of the crate",
+                    })
+                    .disabled(crate.remaining < 2)
+                    .on("click", CratePageMessage.RequestedAside())
+                    .children(icon(h, "later")),
+                  h.button
+                    .class("verdict pass")
+                    .attr("type", "button")
+                    .on("click", CratePageMessage.RequestedVote({ verdict: "pass" }))
+                    .children(icon(h, "pass"), "Pass"),
+                  h.button
+                    .class("verdict like")
+                    .attr("type", "button")
+                    .on("click", CratePageMessage.RequestedVote({ verdict: "like" }))
+                    .children(icon(h, "like"), "Like"),
+                ),
+            ),
           ),
+          h.div
+            .class("details")
+            .key(current.albumKey)
+            .onMount(
+              RecordShown({ albumKey: current.albumKey }).pipe(
+                Mount.map(({ albumKey }) => CratePageMessage.CameUp({ albumKey })),
+              ),
+            )
+            .children(
+              h.p.class("mono spec").children(pressingOf(release)),
+              h.h2.class(firstSize(release.title)).children(spellings(h, release.title)),
+              h.p.class(`artist ${firstSize(release.artist)}`).children(spellings(h, release.artist)),
+              h.div
+                .class("chips")
+                .attrs({ role: "group", "aria-label": "Ask for more of a style" })
+                .children(trailChips(h, styles, onToggle)),
+              h.div.class("note").children(
+                h.img.attrs({ src: "/mark.svg", alt: "" }),
+                h.div(
+                  h.p.class("mono").children(`Picky’s note · ${laneText[current.lane]}`),
+                  h.p.class("note-text").children(current.note),
+                  Collapsible(h, {
+                    key: "evidence",
+                    props: { open: model.evidenceOpen },
+                    onEmit: {
+                      Toggled: ({ open }) => CratePageMessage.ToggledEvidence({ open }),
+                      Settled: () => undefined,
+                    },
+                    view: (parts) =>
+                      parts.root(h.div.class("evidence")).children(
+                        parts.trigger(h.button.class("link")).children("Why this record"),
+                        discogsLink(h, release),
+                        parts.panel(h.div.class("evidence-panel"))?.children(
+                          evidenceList(h, current),
+                          others.length > 0 && [
+                            h.p.key("follow").class("mono").children("Other threads"),
+                            h.div
+                              .key("others")
+                              .class("chips")
+                              .children(trailChips(h, others, onToggle)),
+                          ],
+                        ),
+                      ),
+                  }),
+                ),
+              ),
+              holes.length > 0 &&
+                h.section
+                  .key("holes")
+                  .class("holes")
+                  .attr("aria-label", "Rabbit holes")
+                  .children(
+                    h.h3.class("mono").children("Rabbit holes"),
+                    h.ul.children(holeButtons(h, holes, onToggle)),
+                  ),
+            ),
         );
     };
 

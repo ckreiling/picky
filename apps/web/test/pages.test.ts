@@ -4,6 +4,7 @@ import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import { InView } from "../src/ui/in-view.ts";
 import { readReport, WatchPlayer } from "../src/ui/player.ts";
 import { readingText } from "../src/views/direction.ts";
 import { LikesPage } from "../src/views/likes-page.ts";
@@ -22,7 +23,7 @@ const panel = (broken: ReadonlyArray<string>, ids?: ReadonlyArray<string>) =>
       release: videos === undefined ? release : { ...release, videos },
       broken,
     });
-    s.resolve(HtmlCommand.Focus, { found: true });
+    s.resolve(HtmlCommand.Focus, { found: true }).mounted(InView, undefined);
     return s;
   });
 
@@ -190,10 +191,31 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
       const play = yield* HtmlPlay.make(LikesPage, {});
       yield* play.click(button("First by Null Island"));
       yield* play.expect(Locator.text("A note about First.")).toExist();
-      yield* play.click(button("Watch here"));
+      yield* play.click(button("Listen 2 videos"));
       yield* play.expect(Locator.text("1 / 2 · 1:01 · Side A")).toExist();
       yield* play.click(button("Close"));
       yield* play.expect(Locator.text("A note about First.")).toBeAbsent();
+    }),
+  );
+
+  it.effect("lists what was asked for apart from the votes, and goes back to an earlier direction", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(TastePage, {});
+      yield* play.expect(Locator.text("Nothing in particular yet.", { exact: false })).toExist();
+      yield* play.click(button("More"));
+      yield* play.expect(Locator.text("Nothing in particular yet.", { exact: false })).toBeAbsent();
+      yield* play.expect(Locator.text("Following. Digs look for more, until you stop.")).toExist();
+
+      yield* play.click(button("Tune the dig"));
+      yield* play.click(button("Brazilian records"));
+      const now = HtmlLocator.role("heading", { name: "“Brazilian samba, bossa nova and MPB”" });
+      yield* play.expect(now).toExist();
+      yield* play.click(button("Clear it"));
+      yield* play.expect(now).toBeAbsent();
+      yield* play.click(button("Brazilian samba, bossa nova and MPB"));
+      yield* play.expect(now).toExist();
+      yield* play.click(button("Undo that change"));
+      yield* play.expect(now).toBeAbsent();
     }),
   );
 
@@ -203,6 +225,8 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
       yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
       yield* play.click(button("Less"));
       yield* play.expect(button("Less")).toHaveAttribute("aria-pressed", "true");
+      yield* play.click(button("Undo that change"));
+      yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
       const file = new File(["release_id,Artist,Title\n1,A,B"], "collection.csv", { type: "text/csv" });
       yield* play.change(HtmlLocator.label("Choose the export (CSV)"), { files: [file] });
       yield* play.expect(HtmlLocator.role("status")).toHaveText("Picky will skip the 1 record you own.");

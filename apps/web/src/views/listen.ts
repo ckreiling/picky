@@ -4,6 +4,7 @@ import { Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 
 import { icon } from "../ui/icon.ts";
+import { InView } from "../ui/in-view.ts";
 import { PlayerState, playerUrl, WatchPlayer } from "../ui/player.ts";
 
 export const WatchButton = Html.ref("WatchButton", "button");
@@ -17,43 +18,55 @@ const length = ({ seconds }: Video) =>
 
 const outside = { target: "_blank", rel: "noopener noreferrer" };
 
-/** Where to hear a record and where to read about it. Nothing plays until it is asked for. */
-export const listenLinks = <M>(
+/**
+ * The way to hear a record, with how many videos there are to choose from.
+ * Nothing plays until it is asked for.
+ */
+export const listenButton = <M>(
   h: Html.H<M>,
   options: { readonly release: Release; readonly playing: boolean; readonly onOpen: M; readonly onClose: M },
 ) => {
   const { onClose, onOpen, playing, release } = options;
+  const { length: count } = release.videos;
   if (release.source._tag === "Fixture") {
-    return h.div.class("listen").children(h.span("An invented record, so there is nothing to hear."));
+    return h.p.key("silent").class("listen-none").children("An invented record: nothing to hear.");
   }
-  return h.div.class("listen").children(
-    release.videos.length > 0
-      ? h.button
-          .key("watch")
-          .ref(WatchButton)
-          .attrs({
-            type: "button",
-            "aria-expanded": `${playing}`,
-            title: "Community video from Discogs. The recording may differ from this pressing.",
-          })
-          .on("click", playing ? onClose : onOpen)
-          .children(
-            icon(h, "watch"),
-            playing ? "Show sleeve" : "Watch here",
-            !playing &&
-              release.videos.length > 1 &&
-              h.span.class("listen-count").attr("aria-hidden", "true").children(`${release.videos.length}`),
-          )
-      : h.a
-          .key("search")
-          .attrs({ href: youtubeSearch(release), ...outside })
-          .children(icon(h, "watch"), "Search YouTube ↗"),
-    h.a
-      .key("discogs")
-      .attrs({ href: `https://www.discogs.com/release/${release.source.releaseId}`, ...outside })
-      .children("Discogs ↗"),
-  );
+  if (count === 0) {
+    return h.a
+      .key("search")
+      .class("listen outlined")
+      .attrs({ href: youtubeSearch(release), ...outside })
+      .children(icon(h, "watch"), h.span("Search YouTube ↗"));
+  }
+  return h.button
+    .key("watch")
+    .ref(WatchButton)
+    .class(playing ? "listen outlined" : "listen outlined ready")
+    .attrs({
+      type: "button",
+      "aria-expanded": `${playing}`,
+      title: "Community videos from Discogs. A recording may differ from this pressing.",
+    })
+    .on("click", playing ? onClose : onOpen)
+    .children(
+      icon(h, "watch"),
+      h.span(playing ? "Show sleeve" : "Listen"),
+      " ",
+      !playing &&
+        h.span
+          .class("listen-count")
+          .children(`${count}`, h.span.class("listen-unit").children(count === 1 ? " video" : " videos")),
+    );
 };
+
+/** Where to read about a record. Invented ones are nowhere else. */
+export const discogsLink = <M>(h: Html.H<M>, { source }: Release) =>
+  source._tag === "Discogs" &&
+  h.a
+    .key("discogs")
+    .class("source")
+    .attrs({ href: `https://www.discogs.com/release/${source.releaseId}`, ...outside })
+    .children("Discogs ↗");
 
 const VideoPanelMessage = UiSchema.TaggedEnum({
   PickedVideo: { index: Schema.Int },
@@ -129,7 +142,7 @@ export const VideoPanel = Html.component({
       wasHeld: false,
       heard: [],
       attempt: 0,
-    }).run(HtmlCommand.focus(VideoSelect, () => Component.noop));
+    }).run(HtmlCommand.focus(VideoSelect, () => Component.noop, { preventScroll: true }));
   },
   update: ($, message) => {
     const { broken, release } = $.props;
@@ -214,6 +227,7 @@ export const VideoPanel = Html.component({
     return h.section
       .class("video-panel")
       .attr("aria-label", `Videos for ${release.title}`)
+      .onMount(InView({}).pipe(Mount.map(() => Component.noop)))
       .children(
         h.div.class("video-menu").children(
           h.select

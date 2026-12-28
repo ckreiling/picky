@@ -74,10 +74,16 @@ export const describeDirection = (direction: Direction | null) => {
   return `Direction, ${scope}: ${direction.text}${facts === "" ? "" : `\n  Read as: ${facts}`}`;
 };
 
+const describeFollows = (threads: Taste["threads"]) => {
+  const names = threads.filter(({ stance }) => stance === "more").map(({ thread }) => thread.name);
+  return names.length === 0 ? [] : [`Following: ${names.join(", ")}`];
+};
+
 export const describeTaste = ({ direction, liked, mode, owned, passed, threads }: Taste) =>
   [
     `${modeNote(mode)}${liked} liked, ${passed} passed, ${owned} owned`,
     describeDirection(direction),
+    ...describeFollows(threads),
     ...threads.map(({ liked, passed, stance, thread }) =>
       known([
         `${thread.name} (${thread.kind})`,

@@ -24,11 +24,14 @@ Use `localhost`, not `127.0.0.1`: YouTube refuses to play some videos on a page 
 
 - **Vote.** Swipe, use the buttons, or press the left and right arrow keys. Undo (or `U`) takes back the latest vote, and any pick that relied on it.
 - **Not now.** Puts a record at the back of the crate without judging it. `N` does the same.
-- **Listen.** "Watch here" plays a video that Discogs lists for the release, and goes on to the next one when it ends. Picky skips a video that is gone or not allowed outside YouTube. When YouTube holds videos back or does not answer, Picky says so and offers "Try again" and a link.
-- **Go down a rabbit hole.** Under each note are the players and the label worth following, with the records you liked that they are also on. "Follow" digs for more of them.
-- **Follow any thread.** The tags on a record, and the Taste page, let you ask for more or less of a style, an artist, a label, a player, or a place and time. You can also explore around one, or pause it.
+- **Listen.** The button above the votes says how many videos Discogs lists for the release. It plays them on the page, one after the other. Picky skips a video that is gone or not allowed outside YouTube. When YouTube holds videos back or does not answer, Picky says so and offers "Try again" and a link.
+- **Go down a rabbit hole.** Under each note are the players and the label worth following, with the records you liked that they are also on. "Follow" digs for more of them, and the top of the crate says whether this record is on it and how many are waiting.
+- **Follow any thread.** The tags on a record, and the Taste page, let you ask for more or less of a style, an artist, a label, a player, or a place and time, or pause it. You can also explore around a style.
 - **Tune the dig.** Say where to look in plain words, such as "Italian soundtracks from the 70s, no disco". Picky shows what it understood, whether the record on top fits, and what comes next. "Undo" puts back what you had before.
+- **Change your mind.** The Taste page starts with everything you asked for: your direction, and each thread you follow, explore, turned down or paused, with what it does. Each can be changed or stopped there, and undone. Earlier directions are kept, so you can go back to one.
 - **Skip what you own.** Give the Taste page your Discogs collection export, a CSV file. The whole file goes from your browser to your Picky service, which keeps only the artist, title, label and release id of each record. Picky does not ask Discogs for your collection.
+
+The bar at the top has one tick for each record: your last votes, this one, and those that wait. The coloured ones ahead are what you asked for, and the bar grows when a dig adds some.
 
 The record you are looking at never changes under you. Votes and tuning change the ones behind it. If it does not fit what you just asked for, "Skip to it" takes you to one that does and keeps this one for later.
 

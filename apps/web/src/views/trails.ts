@@ -54,7 +54,9 @@ export const holeButtons = <M>(h: Html.H<M>, trails: ReadonlyArray<Trail>, onTog
               h.strong.attr("dir", "auto").children(thread.name),
               h.span.class("hole-why").children(leadsTo(trail)),
             ),
-          h.span.class("chip-mark").children(stance === "auto" ? "Follow" : mark(stance)),
+          h.span
+            .class("chip-mark")
+            .children(stance === "auto" ? "Follow" : stance === "more" ? "✓ Following" : mark(stance)),
         ),
     );
   });

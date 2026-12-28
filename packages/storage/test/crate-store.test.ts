@@ -291,6 +291,22 @@ describe("ListenerStore", () => {
     ),
   );
 
+  it.effect("remembers each earlier direction once, the latest first", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const listeners = yield* ListenerStore;
+        for (const text of ["dub", "Brazilian jazz", "Dub"]) {
+          yield* listeners.steer({ text, scope: text === "Dub" ? "lasting" : "crate", reading });
+        }
+        yield* listeners.steer(null);
+        assert.deepStrictEqual(yield* listeners.earlierDirections, [
+          { text: "Dub", scope: "lasting" },
+          { text: "Brazilian jazz", scope: "crate" },
+        ]);
+      }),
+    ),
+  );
+
   it.effect("reads the words of a direction again, however an older version understood them", () =>
     inMemory(
       Effect.gen(function* () {

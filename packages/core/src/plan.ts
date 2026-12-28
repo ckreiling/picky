@@ -102,6 +102,8 @@ const ELSEWHERE = ["Japan", "Brazil", "France", "Italy", "UK", "US", "Germany"];
 /** How many entries to look at on each path. Several are usually pressings of one album. */
 const WIDTH = 24;
 const COLD_PATHS = 6;
+/** How many followed threads one dig searches for. */
+const MOST_FOLLOWED = 3;
 
 /** The entry at a place that moves with each dig, so digs differ but can be repeated in a test. */
 const rotate = <A>(values: ReadonlyArray<A>, by: number): ReadonlyArray<A> =>
@@ -294,9 +296,10 @@ export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyAr
   // "Deeper cuts" can stand alone. Then it changes how every path looks, not where.
   const deep = direction?.reading.deep === true;
   const asked = directionPaths(listener);
-  const followed = stances
-    .filter(({ stance }) => stance === "more")
-    .slice(0, 3)
+  // The newest is always searched for. The others take turns, so none is followed in name only.
+  const [newest, ...older] = stances.filter(({ stance }) => stance === "more");
+  const followed = (newest === undefined ? [] : [newest, ...rotate(older, digs * (MOST_FOLLOWED - 1))])
+    .slice(0, MOST_FOLLOWED)
     .map(({ thread }) => followPath(thread, listener));
   const explored = stances
     .filter(({ stance, thread }) => stance === "explore" && thread.kind === "style")

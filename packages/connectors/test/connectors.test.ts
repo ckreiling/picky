@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ReleaseId } from "@picky/contracts";
-import { type CatalogQuery, ReleaseCatalog } from "@picky/core";
+import { type CatalogQuery, InBackground, ReleaseCatalog } from "@picky/core";
 import { Effect, Fiber, Layer, Redacted } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
@@ -261,6 +261,34 @@ describe("the pace of requests", () => {
       yield* TestClock.adjust("1 minute");
       yield* Fiber.join(many);
       assert.strictEqual(sent.length, 100);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+const lookUpMany = (from: number, length: number) =>
+  Effect.flatMap(ReleaseCatalog, (catalog) =>
+    Effect.forEach(
+      Array.from({ length }, (_, index) => ReleaseId.make(from + index)),
+      (id) => catalog.lookUp(id),
+      { concurrency: 4 },
+    ),
+  );
+
+describe("the pace of background work", () => {
+  it.effect("leaves requests for what the listener asks, which does not wait behind it", () => {
+    const { layer, sent } = scripted((_, count) => json({ ...release, id: count }));
+    return Effect.gen(function* () {
+      const dig = yield* Effect.forkChild(
+        lookUpMany(100, 60).pipe(Effect.provideService(InBackground, true)),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual(sent.length, 36);
+      // While the dig waits for its next turn, a request gets all of its own at once.
+      yield* lookUpMany(1000, 18);
+      assert.strictEqual(sent.length, 54);
+      yield* TestClock.adjust("3 minutes");
+      yield* Fiber.join(dig);
+      assert.strictEqual(sent.length, 78);
     }).pipe(Effect.provide(layer));
   });
 });
