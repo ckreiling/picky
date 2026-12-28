@@ -30,7 +30,8 @@ const layers: Readonly<Record<string, Layer>> = {
   "apps/web": { workspace: ["@picky/contracts"], external: ["effect"] },
 };
 
-const testPackages = ["vitest", "@effect/vitest", "@effect/platform-bun"];
+// `node:sqlite` is what the agent library opens its file with. Tests watch it close.
+const testPackages = ["vitest", "@effect/vitest", "@effect/platform-bun", "node:sqlite"];
 
 const within = (specifier: string, name: string) => specifier === name || specifier.startsWith(`${name}/`);
 

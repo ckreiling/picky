@@ -1,6 +1,9 @@
+import { DatabaseSync } from "node:sqlite";
+
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { BunServices } from "@effect/platform-bun";
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vitest";
 import { UpstreamUnavailable } from "@picky/contracts";
 import {
   Capabilities,
@@ -217,6 +220,33 @@ describe("PickyAgent", () => {
         assert.isTrue(Option.isNone(next), `after ${steps} steps`);
       }
       yield* stop;
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
+
+  it.live("closes its database when it is stopped while it starts", () =>
+    Effect.gen(function* () {
+      // Bun keeps a closed file's handle until it collects garbage, so this watches the calls instead.
+      const used = vi.spyOn(DatabaseSync.prototype, "exec");
+      const closed = vi.spyOn(DatabaseSync.prototype, "close");
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.restoreAllMocks()));
+      const filename = yield* temporaryFile;
+
+      for (const steps of Array.from({ length: 40 }, (_, index) => index)) {
+        const scope = yield* Scope.make();
+        const starting = yield* Effect.forkChild(
+          Layer.buildWithScope(layerAgent(filename, makeSilentModel()).pipe(Layer.provide(World)), scope),
+          { startImmediately: true },
+        );
+        for (const _ of Array.from({ length: steps })) yield* Effect.promise(() => Promise.resolve());
+        yield* Fiber.interrupt(starting);
+        yield* Scope.close(scope, Exit.void);
+        // Whatever was still on its way gets the time to show itself.
+        yield* Effect.sleep("5 millis");
+        assert.isAbove(used.mock.contexts.length, 0);
+        for (const database of used.mock.contexts) {
+          assert.isTrue(closed.mock.contexts.includes(database), `after ${steps} steps`);
+        }
+      }
     }).pipe(Effect.provide(BunServices.layer)),
   );
 

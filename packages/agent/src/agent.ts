@@ -87,9 +87,9 @@ const make = Effect.fnUntraced(function* (
     }),
   );
 
-  const storage = yield* attempt(() => openNodeSqliteStorage(filename));
-  const harness = yield* Effect.acquireRelease(
-    attempt((context) =>
+  const openHarness = Effect.gen(function* () {
+    const storage = yield* attempt(() => openNodeSqliteStorage(filename));
+    return yield* attempt((context) =>
       Harness.open(
         storage,
         {
@@ -110,9 +110,13 @@ const make = Effect.fnUntraced(function* (
         },
         context,
       ),
-    ).pipe(Effect.onError(() => Effect.promise(() => storage.close(BACKGROUND_CONTEXT)))),
-    // Closing the harness closes its storage too.
-    (open) => Effect.promise(() => open.close(BACKGROUND_CONTEXT)),
+    ).pipe(Effect.onError(() => Effect.promise(() => storage.close(BACKGROUND_CONTEXT))));
+  });
+  // Opening the file belongs to the acquisition, which cannot be interrupted.
+  // Otherwise a stopped start could leave it open after the folder is released.
+  const harness = yield* Effect.acquireRelease(openHarness, (open) =>
+    // This closes the storage too.
+    Effect.promise(() => open.close(BACKGROUND_CONTEXT)),
   );
 
   const root = yield* attempt((context) => harness.root(context));
