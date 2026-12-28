@@ -1,6 +1,6 @@
 import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { AllowedOn, InputFields, PlainSchema, Surface } from "@picky/contracts";
-import type { Capability } from "@picky/core";
+import { Capabilities, type Capability } from "@picky/core";
 import { type Context, Effect, Schema } from "effect";
 
 const inputSchema = (schema: PlainSchema): object => {
@@ -9,6 +9,16 @@ const inputSchema = (schema: PlainSchema): object => {
 };
 
 const text = (value: string) => [{ type: "text" as const, text: value }];
+
+/**
+ * The listener's taste as it is now. Directions they gave before are kept for
+ * them to go back to. The agent has no use for those, so no model gets them.
+ */
+export const readCurrentTaste = {
+  ...Capabilities.readTaste,
+  run: (input: Parameters<typeof Capabilities.readTaste.run>[0]) =>
+    Effect.map(Capabilities.readTaste.run(input), (taste) => ({ ...taste, earlier: [] })),
+};
 
 /**
  * Turns a capability into an agent tool. A contract that does not list the

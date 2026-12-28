@@ -4,12 +4,14 @@ import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import { ForgetCollection } from "../src/commands/forget-collection.ts";
 import { InView } from "../src/ui/in-view.ts";
+import { Overlay } from "../src/ui/overlay.ts";
 import { readReport, WatchPlayer } from "../src/ui/player.ts";
 import { readingText } from "../src/views/direction.ts";
 import { LikesPage } from "../src/views/likes-page.ts";
 import { VideoPanel, VideoPanelEvents } from "../src/views/listen.ts";
-import { TastePage } from "../src/views/taste-page.ts";
+import { TastePage, TastePageNoDeps } from "../src/views/taste-page.ts";
 import { Api } from "../src/services/api.ts";
 import { FakeService, sleeveOf } from "./fixtures.ts";
 
@@ -152,6 +154,30 @@ describe("VideoPanel, after a video was heard", () => {
       s.mounted(WatchPlayer, { youtubeId: "ccccccccccc", state: "gated" });
       s.expect(HtmlLocator.role("combobox")).toHaveValue("3");
       s.expectMount(WatchPlayer({ youtubeId: "ddddddddddd" }));
+    }),
+  );
+});
+
+describe("TastePage, without a service", () => {
+  it.effect("does one thing with the collection at a time", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TastePageNoDeps, {});
+      const taste = {
+        mode: "fixture",
+        threads: [],
+        direction: null,
+        earlier: [],
+        liked: 0,
+        passed: 0,
+      } as const;
+      s.loaded("taste", { ...taste, owned: 3 }).expectMount(Overlay({}));
+      const file = new File(["release_id,Artist,Title\n1,A,B"], "collection.csv", { type: "text/csv" });
+      s.click(button("Forget it")).keepPending(ForgetCollection);
+      s.expect(button("Forget it")).toBeDisabled();
+      s.change(HtmlLocator.label("One moment…"), { files: [file] });
+      assert.strictEqual(s.pending.length, 1);
+      s.resolve(ForgetCollection, { forgotten: 3 }).loaded("taste", { ...taste, owned: 0 });
+      s.expectMount(InView({})).expect(HtmlLocator.label("Choose the export (CSV)")).toExist();
     }),
   );
 });

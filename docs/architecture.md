@@ -112,7 +112,7 @@ Discovery is kept for a minute. A connector that seems to be missing is looked u
 
 Every request has a time limit, at most two retries and no redirects, and only failures that may pass are retried. Paid requests are handled by the agent library, with at most one retry. No request carries an `Authorization` header from Picky.
 
-Only public catalog data is read: search and single releases from Discogs, and metadata search in Pinecone. Search text goes to both, and it can name artists, labels and styles you like. In live mode the agent sends OpenCode your messages and what its tools return, which can include your taste and titles you like or own. Nothing else about you leaves the machine.
+Only public catalog data is read: search and single releases from Discogs, and metadata search in Pinecone. Search text goes to both, and it can name artists, labels and styles you like. In live mode the agent sends OpenCode your messages and what its tools return, which can include your taste and titles you like or own, but not directions you gave before the current one. Nothing else about you leaves the machine.
 
 ## The web app
 

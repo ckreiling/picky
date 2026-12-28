@@ -23,7 +23,7 @@ import { Effect, Layer, Option, Schema, Semaphore } from "effect";
 
 import type { AgentModel } from "./model.ts";
 import { logModelError } from "./model-error.ts";
-import { toAgentTool } from "./tools.ts";
+import { readCurrentTaste, toAgentTool } from "./tools.ts";
 
 const INSTRUCTIONS = `You are Picky, a guide to vinyl records.
 Use your tools for facts about records. Never state a year, label, country or pressing that a tool did not return.
@@ -89,7 +89,7 @@ const make = Effect.fnUntraced(function* (
         toAgentTool(Capabilities.openCrate, services),
         toAgentTool(Capabilities.searchCatalog, services),
         toAgentTool(Capabilities.lookUpRelease, services),
-        toAgentTool(Capabilities.readTaste, services),
+        toAgentTool(readCurrentTaste, services),
         toAgentTool(Capabilities.suggestRecord, services),
       ],
     }),

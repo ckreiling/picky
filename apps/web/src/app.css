@@ -300,6 +300,11 @@ label.outlined:has(:focus-visible) {
   outline-offset: 4px;
 }
 
+label.outlined:has([aria-disabled="true"]) {
+  cursor: default;
+  opacity: 0.55;
+}
+
 .tuned {
   background: #ffc9ad;
 }

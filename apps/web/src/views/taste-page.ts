@@ -134,7 +134,7 @@ export const TastePageNoDeps = Html.component({
   model: Schema.Struct({
     /** Whether the whole list of what the votes say is open. */
     all: Schema.Boolean,
-    /** Whether a collection is being read or forgotten. */
+    /** Whether a collection is being read or forgotten. One at a time, so a slow import does not undo a Forget. */
     collecting: Schema.Boolean,
     /** How that went. It shows next to the file picker, apart from the changes and their Undo. */
     collected: Schema.NullOr(Schema.Struct({ text: Schema.String, isProblem: Schema.Boolean })),
@@ -165,7 +165,7 @@ export const TastePageNoDeps = Html.component({
         return before === null ? $.model : change(undoOf(before), null);
       },
       ChoseFiles: ({ files: [file] }) =>
-        file === undefined
+        file === undefined || $.model.collecting
           ? $.model
           : $.evolve({ collected: null, collecting: true }).run(ReadExport.make({ file })),
       ReadFile: ({ csv }) =>
@@ -183,15 +183,17 @@ export const TastePageNoDeps = Html.component({
           ),
         ),
       RequestedForget: () =>
-        $.evolve({ collected: null, collecting: true }).run(
-          ForgetCollection.make({}).pipe(
-            Command.match({
-              onSuccess: () =>
-                TastePageMessage.CollectionChanged({ notice: "Your collection is forgotten." }),
-              onFailure: failed,
-            }),
-          ),
-        ),
+        $.model.collecting
+          ? $.model
+          : $.evolve({ collected: null, collecting: true }).run(
+              ForgetCollection.make({}).pipe(
+                Command.match({
+                  onSuccess: () =>
+                    TastePageMessage.CollectionChanged({ notice: "Your collection is forgotten." }),
+                  onFailure: failed,
+                }),
+              ),
+            ),
       ToggledAll: () => $.evolve({ all: !$.model.all }),
       OpenedTune: () => $.evolve({ changes: openTune($.model.changes) }),
       ClosedTune: () => $.evolve({ changes: closeTune($.model.changes) }),
@@ -345,7 +347,7 @@ export const TastePageNoDeps = Html.component({
                       : "Replace it",
                   h.input
                     .class("visually-hidden")
-                    .attrs({ type: "file", accept: ".csv,text/csv" })
+                    .attrs({ type: "file", accept: ".csv,text/csv", "aria-disabled": `${model.collecting}` })
                     .value("")
                     .on("change", ({ files }) => TastePageMessage.ChoseFiles({ files: [...files] })),
                 ),
@@ -353,6 +355,7 @@ export const TastePageNoDeps = Html.component({
                   h.button
                     .class("link")
                     .attr("type", "button")
+                    .disabled(model.collecting)
                     .on("click", TastePageMessage.RequestedForget())
                     .children("Forget it"),
               ),
