@@ -145,9 +145,13 @@ export const Reading = Schema.Struct({
   /** The words that go to the catalog search. Empty when there is only something to avoid. */
   search: Schema.String,
   styles: Schema.Array(Schema.String),
+  /** Genres that were named without a style, such as "jazz". A record needs one of the styles or genres. */
+  genres: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   countries: Schema.Array(Schema.String),
   years: Schema.NullOr(Schema.Struct({ from: Schema.Int, to: Schema.Int })),
-  /** Styles and countries to leave out. */
+  /** Words for a mood, such as "late at night". No catalog has these, so what fits them is a guess. */
+  moods: Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /** Styles, genres and countries to leave out. */
   avoid: Schema.Array(Schema.String),
   /** Look past the records everyone already wants. */
   deep: Schema.Boolean,
@@ -192,8 +196,20 @@ export const DigReport = Schema.Struct({
 });
 export type DigReport = typeof DigReport.Type;
 
+/** What the running dig did so far. */
+export const DigProgress = Schema.Struct({
+  looked: Schema.Int,
+  /** How many of them it looked up, to see the cover, the videos and the credits. */
+  checked: Schema.Int,
+  added: Schema.Int,
+  /** Whether it is still after what the listener asked for. After that it fills up the crate, which can take a while. */
+  isAnswering: Schema.Boolean,
+});
+export type DigProgress = typeof DigProgress.Type;
+
 export const DigStatus = Schema.Struct({
   digging: Schema.Boolean,
+  progress: Schema.NullOr(DigProgress),
   last: Schema.NullOr(DigReport),
   /** When Picky tries again by itself after a dig that failed or found nothing new. */
   nextTryAt: Schema.NullOr(Schema.DateTimeUtcFromString),
@@ -222,10 +238,33 @@ export const Follow = Schema.Struct({
 export type Follow = typeof Follow.Type;
 
 /**
- * A record behind the one on top: `asked` when it answers the direction or is on
- * a followed thread, `later` when they put it at the back, and `open` otherwise.
+ * How a record answers the direction. Facts are in the catalog. Guesses are
+ * Picky's own, about a mood that nobody can look up, each with what it goes by.
+ * `unheard` has the moods that nothing speaks for.
  */
-export const Ahead = Schema.Literals(["asked", "open", "later"]);
+export const Match = Schema.Struct({
+  facts: Schema.Array(Schema.String),
+  guesses: Schema.Array(Schema.String),
+  unheard: Schema.Array(Schema.String),
+});
+export type Match = typeof Match.Type;
+
+/** A waiting record that answers the direction, so the listener can go straight to it. */
+export const Answer = Schema.Struct({
+  albumKey: AlbumKey,
+  artist: Schema.String,
+  title: Schema.String,
+  match: Match,
+});
+export type Answer = typeof Answer.Type;
+
+/**
+ * A record behind the one on top: `asked` when the catalog says that it answers
+ * the direction, `guess` when Picky guesses that it suits the mood, `followed`
+ * when it is only on a followed thread, `later` when the listener put it at the
+ * back, and `open` otherwise.
+ */
+export const Ahead = Schema.Literals(["asked", "guess", "followed", "open", "later"]);
 export type Ahead = typeof Ahead.Type;
 
 export const Crate = Schema.Struct({
@@ -247,8 +286,14 @@ export const Crate = Schema.Struct({
      */
     currentFits: Schema.Boolean,
     nextFits: Schema.Boolean,
-    /** How many records behind the one on top fit. */
+    /** How many records behind the one on top fit, without those put at the back. */
     waiting: Schema.Int,
+    /** How the record on top answers the direction, or `null` when it does not. */
+    match: Schema.NullOr(Match),
+    /** The waiting records that answer the direction, in the order they come up. */
+    answers: Schema.Array(Answer),
+    /** Whether the catalog can be searched by meaning. Without that, a mood is guessed from titles and tags alone. */
+    hasMeaning: Schema.Boolean,
   }),
   /** The records behind the one on top, in the order they come up. */
   ahead: Schema.Array(Ahead),

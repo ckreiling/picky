@@ -1,4 +1,5 @@
 import {
+  type Ahead,
   AlbumKey,
   Crate,
   DirectionScope,
@@ -64,6 +65,7 @@ const CratePageMessage = UiSchema.TaggedEnum({
   MovedSleeve: { event: Swipe.Event },
   RequestedUndo: {},
   RequestedAside: {},
+  RequestedJump: { albumKey: AlbumKey },
   ToggledEvidence: { open: Schema.Boolean },
   ToggledThread: { thread: ThreadRef, stance: Stance },
   OpenedVideo: { albumKey: AlbumKey },
@@ -115,11 +117,26 @@ const meaningText = ({ added, meaning }: DigReport) => {
 /** The most ticks for what waits. A full crate has fewer. The rest is a number, when many were put back. */
 const MOST_AHEAD = 30;
 
-/** How much is left, and how much of it is what the listener asked for. */
+/** How much is left, and how much of it is for each thing that the listener asked for. */
 const leftText = ({ ahead, remaining }: Crate) => {
-  if (remaining === 0) return "";
-  const asked = ahead.filter((kind) => kind === "asked").length;
-  return `${remaining} to go${asked === 0 ? "" : ` · ${asked} you asked for`}`;
+  const count = (...kinds: ReadonlyArray<Ahead>) => ahead.filter((kind) => kinds.includes(kind)).length;
+  const asked = count("asked", "guess");
+  const followed = count("followed");
+  return [
+    remaining === 0 ? "" : `${remaining} to go`,
+    asked === 0 ? "" : `${asked} ${asked === 1 ? "fits" : "fit"}`,
+    followed === 0 ? "" : `${followed} followed`,
+  ]
+    .filter((text) => text !== "")
+    .join(" · ");
+};
+
+/** What a dig is after. Once it has what was asked for, it only fills up the crate and nobody has to wait. */
+const diggingText = ({ dig: { progress }, direction, steering }: Crate) => {
+  if (progress !== null && !progress.isAnswering) return "Filling up the crate";
+  // The panel says how it goes with a direction that has nothing yet.
+  const isSaid = direction !== null && direction.reading.search !== "" && steering.answers.length === 0;
+  return isSaid && steering.match === null ? "" : "Digging for more";
 };
 
 export const CratePageNoDeps = Html.component({
@@ -167,7 +184,7 @@ export const CratePageNoDeps = Html.component({
     const since = $.model.changes.sent;
 
     /** Sends the record on top away and saves why. The page waits for both. */
-    const leave = (exit: Exit) => {
+    const leave = (exit: Exit, next?: AlbumKey) => {
       const sleeve = crate?.sleeve;
       if (isBusy || crate === undefined || sleeve === null || sleeve === undefined) return $.model;
       const { albumKey, release } = sleeve;
@@ -184,7 +201,7 @@ export const CratePageNoDeps = Html.component({
         if (crate.remaining < 2) return $.model;
         return step.run(
           gone,
-          SetAside.make({ albumKey }).pipe(
+          SetAside.make(next === undefined ? { albumKey } : { albumKey, next }).pipe(
             Command.match({
               onSuccess: () =>
                 CratePageMessage.Saved({ notice: `${title} waits at the back of the crate.`, since }),
@@ -233,6 +250,7 @@ export const CratePageNoDeps = Html.component({
     return CratePageMessage.match(message, {
       RequestedVote: ({ verdict }) => leave(verdict),
       RequestedAside: () => leave("aside"),
+      RequestedJump: ({ albumKey }) => leave("aside", albumKey),
       MovedSleeve: ({ event }) =>
         event._tag === "Dismissed" ? leave(event.direction === "right" ? "like" : "pass") : $.model,
       RequestedUndo: () => {
@@ -326,8 +344,14 @@ export const CratePageNoDeps = Html.component({
 
     /** What the search for records is doing, including when it cannot. */
     const digLine = ({ dig, mode }: Crate) => {
-      const { digging, last, nextTryAt } = dig;
-      if (digging) return h.p.class("dig-line busy").children(h.i(), "Digging through the catalog…");
+      const { digging, last, nextTryAt, progress } = dig;
+      if (digging) {
+        const sofar =
+          progress === null || progress.looked === 0
+            ? ""
+            : ` ${progress.looked} records looked at, ${progress.checked} looked up, ${progress.added} added so far.`;
+        return h.p.class("dig-line busy").children(h.i(), `Digging through the catalog…${sofar}`);
+      }
       const retry =
         nextTryAt === null
           ? ""
@@ -380,7 +404,8 @@ export const CratePageNoDeps = Html.component({
         h.span.class("mono").children(leftText(crate)),
         crate.dig.digging &&
           crate.sleeve !== null &&
-          h.span.key("digging").class("digging").children(h.i(), "Digging for more"),
+          diggingText(crate) !== "" &&
+          h.span.key("digging").class("digging").children(h.i(), diggingText(crate)),
         notice(h, model.changes.notice),
         model.changes.before !== null &&
           h.button
@@ -595,6 +620,7 @@ export const CratePageNoDeps = Html.component({
         isBusy: model.leaving !== null || model.undoing,
         onClear: CratePageMessage.ClearedDirection(),
         onSkip: CratePageMessage.RequestedAside(),
+        onJump: ({ albumKey }) => CratePageMessage.RequestedJump({ albumKey }),
         onDig: CratePageMessage.RequestedDig(),
         onUnfollow: (thread) => CratePageMessage.ToggledThread({ thread, stance: "auto" }),
       }),

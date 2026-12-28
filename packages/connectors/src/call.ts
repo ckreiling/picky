@@ -34,10 +34,18 @@ const failureOf = ({ reason }: HttpClientError.HttpClientError): CallFailure => 
   }
 };
 
-/** Makes a request wait for its turn. */
-export type InTurn = <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+/** Who may send a request, and when. */
+export interface Turns {
+  /** Makes a request wait for its turn. */
+  readonly inTurn: <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /** Takes how many requests the upstream counted lately, whoever sent them. */
+  readonly learn: (used: number) => Effect.Effect<void>;
+}
 
-const atOnce: InTurn = (self) => self;
+const atOnce: Turns = { inTurn: (self) => self, learn: () => Effect.void };
+
+/** Discogs says with every answer how many requests it counted in the last minute. */
+const USED = "x-discogs-ratelimit-used";
 
 /**
  * Sends one read to a connector and decodes the answer.
@@ -50,10 +58,14 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
   http: HttpClient.HttpClient,
   request: HttpClientRequest.HttpClientRequest,
   answer: S,
-  inTurn: InTurn = atOnce,
+  { inTurn, learn }: Turns = atOnce,
 ): Effect.Effect<S["Type"], CallFailure> => {
   let attempts = 0;
   const client = http.pipe(
+    HttpClient.tap(({ headers }) => {
+      const used = Number.parseInt(headers[USED] ?? "", 10);
+      return Number.isNaN(used) ? Effect.void : learn(used);
+    }),
     HttpClient.filterStatusOk,
     HttpClient.timeout("10 seconds"),
     HttpClient.transform((attempt) =>

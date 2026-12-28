@@ -5,7 +5,7 @@ import { readCollection } from "./collection.ts";
 import { readDirection } from "./direction.ts";
 import { implement } from "./implement.ts";
 import { CrateStore, Digger, ListenerStore, PickyAgent, ReleaseCatalog, ServiceInfo } from "./ports.ts";
-import { judgementOf, threadsFor, trailsOf } from "./taste.ts";
+import { judgementOf, threadsFor, trailsOf, type Waiting } from "./taste.ts";
 import { isOn } from "./threads.ts";
 
 const DEFAULT_SEARCH_LIMIT = 5;
@@ -19,6 +19,7 @@ export const openCrate = implement(
     const store = yield* CrateStore;
     const listeners = yield* ListenerStore;
     const digger = yield* Digger;
+    const { hasMeaning } = yield* ReleaseCatalog;
     const listener = yield* listeners.listener;
     const crate = yield* store.current;
     const judgement = judgementOf(listener);
@@ -27,6 +28,21 @@ export const openCrate = implement(
     const current = listener.waiting.find(isCurrent);
     const behind = listener.waiting.filter((sleeve) => !isCurrent(sleeve));
     const [next] = behind;
+    const matchOf = ({ origin, release }: Waiting) => judgement.matchOf(release, origin) ?? null;
+    const answers = behind.flatMap((sleeve) => {
+      const match = sleeve.isAside ? null : matchOf(sleeve);
+      const { albumKey, release } = sleeve;
+      return match === null ? [] : [{ albumKey, artist: release.artist, title: release.title, match }];
+    });
+    const guessed = new Set(
+      answers.filter(({ match }) => match.guesses.length > 0).map(({ albumKey }) => albumKey),
+    );
+    const kindOf = (sleeve: Waiting) => {
+      if (sleeve.isAside) return "later";
+      if (guessed.has(sleeve.albumKey)) return "guess";
+      if (matchOf(sleeve) !== null) return "asked";
+      return judgement.fits(sleeve) ? "followed" : "open";
+    };
     return {
       mode,
       ...crate,
@@ -41,13 +57,16 @@ export const openCrate = implement(
           .map(({ thread }) => ({
             thread,
             here: crate.sleeve !== null && isOn(crate.sleeve.release, thread),
-            waiting: behind.filter(({ release }) => isOn(release, thread)).length,
+            waiting: behind.filter(({ isAside, release }) => !isAside && isOn(release, thread)).length,
           })),
         currentFits: current !== undefined && judgement.answers(current),
         nextFits: next !== undefined && judgement.answers(next),
-        waiting: behind.filter((sleeve) => judgement.answers(sleeve)).length,
+        waiting: behind.filter((sleeve) => !sleeve.isAside && judgement.answers(sleeve)).length,
+        match: current === undefined ? null : matchOf(current),
+        answers,
+        hasMeaning,
       },
-      ahead: behind.map((sleeve) => (sleeve.isAside ? "later" : judgement.fits(sleeve) ? "asked" : "open")),
+      ahead: behind.map(kindOf),
       direction: listener.direction,
       dig: yield* digger.status,
     };
@@ -93,10 +112,10 @@ export const undoVote = implement(
 
 export const setAside = implement(
   Contracts.setAside,
-  Effect.fnUntraced(function* ({ albumKey }) {
+  Effect.fnUntraced(function* ({ albumKey, next }) {
     const store = yield* CrateStore;
     const digger = yield* Digger;
-    return yield* digger.follow(store.setAside(albumKey));
+    return yield* digger.follow(store.setAside(albumKey, next));
   }),
 );
 

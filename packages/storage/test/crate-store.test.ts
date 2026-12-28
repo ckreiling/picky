@@ -213,6 +213,28 @@ describe("CrateStore", () => {
     ),
   );
 
+  it.effect("brings up the record the listener chose, and the next one when that no longer waits", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const store = yield* CrateStore;
+        yield* store.stock(fixturePicks.slice(0, 4));
+        const [a, b, c, d] = fixtureSleeves.map(({ albumKey }) => albumKey);
+        assert(a !== undefined && b !== undefined && c !== undefined && d !== undefined);
+        const top = store.current.pipe(Effect.map(({ sleeve }) => sleeve?.albumKey));
+        yield* store.setAside(a, c);
+        assert.strictEqual(yield* top, c);
+        // What was put back can be chosen as well, and then counts as waiting again.
+        yield* store.setAside(c, a);
+        assert.strictEqual(yield* top, a);
+        yield* store.castVote(a, "pass");
+        assert.strictEqual(yield* top, b);
+        yield* store.setAside(b, a);
+        assert.strictEqual(yield* top, d);
+        assert.strictEqual((yield* store.current).remaining, 3);
+      }),
+    ),
+  );
+
   it.effect("takes back the picks that relied on a like that was undone", () =>
     inMemory(
       Effect.gen(function* () {
@@ -257,7 +279,16 @@ describe("CrateStore", () => {
 const owned = (releaseId: number) => ({ releaseId, artist: "A", title: "B", label: null });
 
 describe("ListenerStore", () => {
-  const reading = { search: "dub", styles: ["Dub"], countries: [], years: null, avoid: [], deep: false };
+  const reading = {
+    search: "dub",
+    styles: ["Dub"],
+    genres: [],
+    moods: [],
+    countries: [],
+    years: null,
+    avoid: [],
+    deep: false,
+  };
 
   it.effect("lets a direction for this crate run out, and gives a vote back when it is undone", () =>
     inMemory(

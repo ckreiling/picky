@@ -4,7 +4,7 @@ import { Array, Effect, Redacted, Schema } from "effect";
 import { type HttpClient, HttpClientRequest } from "effect/http";
 
 import { askOnce } from "./ask-once.ts";
-import { call, type InTurn } from "./call.ts";
+import { call, type Turns } from "./call.ts";
 import type { ConnectorGateway } from "./gateway.ts";
 import { makePace } from "./pace.ts";
 
@@ -143,8 +143,11 @@ const unavailable = (reason: UpstreamUnavailable["reason"]) =>
 
 /** Discogs allows 60 requests in any minute. The rest is for someone else on the same account. */
 const REQUESTS_A_MINUTE = 54;
-/** What the listener just asked for finds this many free, however much was dug before. */
-const KEPT_FOR_REQUESTS = 18;
+/**
+ * What the listener just asked for finds this many free, however much was dug
+ * before: enough for its searches and the first few records.
+ */
+const KEPT_FOR_REQUESTS = { awaited: 12, quiet: 24 };
 
 /**
  * Everything Picky asks of Discogs goes through here: at most so many requests
@@ -155,18 +158,18 @@ export const makeDiscogs = Effect.fnUntraced(function* (
   http: HttpClient.HttpClient,
   gateway: ConnectorGateway["Service"],
 ) {
-  const inTurn = yield* makePace(REQUESTS_A_MINUTE, "1 minute", KEPT_FOR_REQUESTS);
+  const turns = yield* makePace(REQUESTS_A_MINUTE, "1 minute", KEPT_FOR_REQUESTS);
   return {
-    readRelease: yield* askOnce(readRelease(http, gateway, inTurn), { capacity: 500, keep: "1 hour" }),
+    readRelease: yield* askOnce(readRelease(http, gateway, turns), { capacity: 500, keep: "1 hour" }),
     searchReleases: searchReleases(
-      yield* askOnce(readSearchPage(http, gateway, inTurn), { capacity: 300, keep: "10 minutes" }),
+      yield* askOnce(readSearchPage(http, gateway, turns), { capacity: 300, keep: "10 minutes" }),
     ),
   };
 });
 
 /** Reads one public release. */
 const readRelease =
-  (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"], inTurn: InTurn) =>
+  (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"], turns: Turns) =>
   (releaseId: ReleaseId): Effect.Effect<Release, ReleaseNotFound | UpstreamUnavailable> =>
     Effect.gen(function* () {
       const base = Redacted.value(yield* gateway.baseUrl("Discogs"));
@@ -174,7 +177,7 @@ const readRelease =
         http,
         HttpClientRequest.get(`${base}/releases/${releaseId}`),
         DiscogsRelease,
-        inTurn,
+        turns,
       ).pipe(
         Effect.mapError(({ reason, status }) =>
           status === 404 ? new ReleaseNotFound({ releaseId }) : unavailable(reason),
@@ -236,7 +239,7 @@ const PAST_FAVOURITES = 2;
 
 /** Reads one page of search results, by the search part of its address. */
 const readSearchPage =
-  (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"], inTurn: InTurn) =>
+  (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"], turns: Turns) =>
   (params: string): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable> =>
     Effect.gen(function* () {
       const base = Redacted.value(yield* gateway.baseUrl("Discogs"));
@@ -246,7 +249,7 @@ const readSearchPage =
           HttpClientRequest.setUrlParams(new URLSearchParams(params)),
         ),
         SearchPage,
-        inTurn,
+        turns,
       ).pipe(
         // Past the last page there is nothing, which is an answer and not a fault.
         Effect.catchIf(
@@ -264,8 +267,10 @@ const searchReleases =
   (query: CatalogQuery): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable> =>
     Effect.gen(function* () {
       const [style] = query.styles ?? [];
+      const [genre] = query.genres ?? [];
       const facts = {
         ...(style !== undefined && { style }),
+        ...(genre !== undefined && { genre }),
         ...(query.country !== undefined && { country: query.country }),
         ...(query.years !== undefined && { year: `${query.years.from}-${query.years.to}` }),
         ...(query.label !== undefined && { label: query.label }),

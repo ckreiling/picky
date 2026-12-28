@@ -248,7 +248,9 @@ const searchableWords = ({ artist, country, credits, genres, label, styles, titl
   );
 
 const fits = (release: Release, query: CatalogQuery) =>
-  (query.styles === undefined || release.styles.some((style) => query.styles?.includes(style))) &&
+  ((query.styles === undefined && query.genres === undefined) ||
+    release.styles.some((style) => query.styles?.includes(style)) ||
+    release.genres.some((genre) => query.genres?.includes(genre))) &&
   (query.country === undefined || release.country === query.country) &&
   (query.label === undefined || release.label === query.label) &&
   (query.artist === undefined || release.artist === query.artist) &&
@@ -257,8 +259,8 @@ const fits = (release: Release, query: CatalogQuery) =>
   (query.credit === undefined || release.credits.some(({ artistId }) => artistId === query.credit?.artistId));
 
 /** Whether a query names facts. Discogs then goes by those, and by the words only without them. */
-const hasFacts = ({ artist, country, credit, label, styles, years }: CatalogQuery) =>
-  [artist, country, credit, label, styles, years].some((fact) => fact !== undefined);
+const hasFacts = ({ artist, country, credit, genres, label, styles, years }: CatalogQuery) =>
+  [artist, country, credit, genres, label, styles, years].some((fact) => fact !== undefined);
 
 /** The releases with the most words of the text, best first. Deterministic and offline. */
 const rank = (releases: ReadonlyArray<Release>, text: string) => {

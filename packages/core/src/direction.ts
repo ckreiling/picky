@@ -1,5 +1,6 @@
 import type { Reading } from "@picky/contracts";
 
+import { recogniseMoods } from "./mood.ts";
 import { wordsOf } from "./threads.ts";
 
 // Turns a listener's words into search terms without a model. It knows the
@@ -7,44 +8,263 @@ import { wordsOf } from "./threads.ts";
 // page shows what it understood, so a miss is visible instead of silent.
 
 const STYLES: ReadonlyArray<string> = [
-  "Acid House", "Acid Jazz", "Acoustic", "Afro-Cuban", "Afro-Cuban Jazz", "Afrobeat", "Ambient", "Avantgarde",
-  "Avant-garde Jazz", "Balearic", "Ballad", "Batucada", "Big Band", "Big Beat", "Black Metal", "Blues Rock", "Bolero",
-  "Boogie", "Boogaloo", "Bossa Nova", "Bop", "Breakbeat", "Calypso", "Chanson", "Chicago Blues", "City Pop",
-  "Coldwave", "Compas", "Contemporary", "Contemporary Jazz", "Cool Jazz", "Country Blues", "Country Rock", "Cumbia",
-  "Dancehall", "Darkwave", "Deep House", "Delta Blues", "Detroit Techno", "Disco", "Doo Wop", "Downtempo", "Dream Pop",
-  "Drone", "Drum n Bass", "Dub", "Dub Techno", "EBM", "Easy Listening", "Electro", "Electroacoustic", "Experimental",
-  "Fado", "Field Recording", "Flamenco", "Folk", "Folk Rock", "Free Improvisation", "Free Jazz", "Funk", "Fusion",
-  "Garage Rock", "Gospel", "Goth Rock", "Hard Bop", "Hard Rock", "Hardcore", "Heavy Metal", "Highlife", "House", "IDM",
-  "Indie Rock", "Industrial", "Italo-Disco", "Jazz-Funk", "Jazz-Rock", "Krautrock", "Latin Jazz", "Leftfield",
-  "Lounge", "Lovers Rock", "MPB", "Mambo", "Merengue", "Minimal", "Mod", "Modal", "Modern Classical",
-  "Musique Concrète", "Neo Soul", "New Age", "New Wave", "No Wave", "Noise", "Parody", "Post Bop", "Post Rock",
-  "Post-Punk", "Power Pop", "Prog Rock", "Psychedelic", "Psychedelic Rock", "Punk", "Ragtime", "Raï", "Reggae",
-  "Reggae-Pop", "Rhythm & Blues", "Rocksteady", "Roots Reggae", "Rumba", "Salsa", "Samba", "Shoegaze", "Ska",
-  "Smooth Jazz", "Son", "Soukous", "Soul", "Soul-Jazz", "Soundtrack", "Southern Rock", "Space Rock", "Space-Age",
-  "Surf", "Swing", "Synth-pop", "Tango", "Techno", "Theme", "Trance", "Trip Hop", "Zouk",
-]; // prettier-ignore
+  "Acid House",
+  "Acid Jazz",
+  "Acid Rock",
+  "Acoustic",
+  "Afro-Cuban",
+  "Afro-Cuban Jazz",
+  "Afrobeat",
+  "Alternative Rock",
+  "Ambient",
+  "Art Rock",
+  "Avantgarde",
+  "Avant-garde Jazz",
+  "Balearic",
+  "Ballad",
+  "Baroque",
+  "Baroque Pop",
+  "Batucada",
+  "Big Band",
+  "Big Beat",
+  "Black Metal",
+  "Bluegrass",
+  "Blues Rock",
+  "Bolero",
+  "Bollywood",
+  "Boogie",
+  "Boogaloo",
+  "Boom Bap",
+  "Bossa Nova",
+  "Bop",
+  "Breakbeat",
+  "Britpop",
+  "Broken Beat",
+  "Calypso",
+  "Cape Jazz",
+  "Celtic",
+  "Chanson",
+  "Charanga",
+  "Chicago Blues",
+  "Choral",
+  "Choro",
+  "City Pop",
+  "Coldwave",
+  "Compas",
+  "Contemporary",
+  "Contemporary Jazz",
+  "Contemporary R&B",
+  "Cool Jazz",
+  "Country Blues",
+  "Country Rock",
+  "Cumbia",
+  "Dancehall",
+  "Dark Ambient",
+  "Darkwave",
+  "Death Metal",
+  "Deep House",
+  "Delta Blues",
+  "Descarga",
+  "Desert Blues",
+  "Disco",
+  "Dixieland",
+  "Doo Wop",
+  "Doom Metal",
+  "Downtempo",
+  "Dream Pop",
+  "Drone",
+  "Drum n Bass",
+  "Dub",
+  "Dub Poetry",
+  "Dub Techno",
+  "Dubstep",
+  "EBM",
+  "Easy Listening",
+  "Electric Blues",
+  "Electro",
+  "Electroacoustic",
+  "Enka",
+  "Ethereal",
+  "Exotica",
+  "Experimental",
+  "Fado",
+  "Field Recording",
+  "Flamenco",
+  "Folk",
+  "Folk Rock",
+  "Forró",
+  "Free Funk",
+  "Free Improvisation",
+  "Free Jazz",
+  "Funk",
+  "Fusion",
+  "Future Jazz",
+  "Gamelan",
+  "Garage House",
+  "Garage Rock",
+  "Go-Go",
+  "Gospel",
+  "Goth Rock",
+  "Group Sounds",
+  "Grunge",
+  "Guaguancó",
+  "Gypsy Jazz",
+  "Hard Bop",
+  "Hard Rock",
+  "Hardcore",
+  "Heavy Metal",
+  "Hi NRG",
+  "Highlife",
+  "Hindustani",
+  "Hiplife",
+  "House",
+  "Huayno",
+  "IDM",
+  "Indian Classical",
+  "Indie Pop",
+  "Indie Rock",
+  "Industrial",
+  "Italo-Disco",
+  "Italo House",
+  "J-pop",
+  "Jangle Pop",
+  "Jazz-Funk",
+  "Jazz-Rock",
+  "Jazzdance",
+  "Jazzy Hip-Hop",
+  "Jungle",
+  "Kayōkyoku",
+  "Krautrock",
+  "Latin Jazz",
+  "Laïkó",
+  "Leftfield",
+  "Lounge",
+  "Lovers Rock",
+  "MPB",
+  "Mambo",
+  "Mariachi",
+  "Math Rock",
+  "Mbalax",
+  "Mento",
+  "Merengue",
+  "Minimal",
+  "Minimal Techno",
+  "Mod",
+  "Modal",
+  "Modern Classical",
+  "Morna",
+  "Musique Concrète",
+  "Neo Soul",
+  "Neo-Classical",
+  "Neofolk",
+  "New Age",
+  "New Beat",
+  "New Wave",
+  "No Wave",
+  "Noise",
+  "Noise Rock",
+  "Nu-Disco",
+  "Opera",
+  "P.Funk",
+  "Pachanga",
+  "Parody",
+  "Pop Rock",
+  "Post Bop",
+  "Post Rock",
+  "Post-Punk",
+  "Power Pop",
+  "Prog Rock",
+  "Psychedelic",
+  "Psychedelic Rock",
+  "Punk",
+  "Ragtime",
+  "Raï",
+  "Rebetiko",
+  "Reggae",
+  "Reggae-Pop",
+  "Rhythm & Blues",
+  "Rock & Roll",
+  "Rockabilly",
+  "Rocksteady",
+  "Roots Reggae",
+  "Rumba",
+  "Salsa",
+  "Samba",
+  "Schlager",
+  "Shoegaze",
+  "Ska",
+  "Sludge Metal",
+  "Smooth Jazz",
+  "Soca",
+  "Soft Rock",
+  "Son",
+  "Son Montuno",
+  "Soukous",
+  "Soul",
+  "Soul-Jazz",
+  "Sound Art",
+  "Soundtrack",
+  "Southern Rock",
+  "Space Rock",
+  "Space-Age",
+  "Spiritual Jazz",
+  "Spoken Word",
+  "Stoner Rock",
+  "Surf",
+  "Swing",
+  "Swingbeat",
+  "Synth-pop",
+  "Synthwave",
+  "Tango",
+  "Tech House",
+  "Techno",
+  "Theme",
+  "Trance",
+  "Trip Hop",
+  "UK Garage",
+  "Yé-Yé",
+  "Zouk",
+];
 
+/** Other words for styles. */
 const STYLE_ALIASES: Readonly<Record<string, ReadonlyArray<string>>> = {
   "afro beat": ["Afrobeat"],
+  aor: ["AOR"],
+  ballads: ["Ballad"],
+  "bossa nova": ["Bossa Nova", "Bossanova"],
+  bossa: ["Bossa Nova", "Bossanova"],
+  bossanova: ["Bossa Nova", "Bossanova"],
   cosmic: ["Krautrock", "Space Rock"],
-  electronic: ["Ambient", "Experimental", "Synth-pop"],
+  "detroit techno": ["Techno"],
   "film music": ["Soundtrack"],
   film: ["Soundtrack"],
-  "hip hop": ["Instrumental", "Conscious"],
+  "gypsy swing": ["Gypsy Jazz"],
   "italo disco": ["Italo-Disco"],
-  jazz: ["Fusion", "Modal", "Hard Bop", "Post Bop", "Soul-Jazz"],
   "jazz fusion": ["Fusion"],
   "kosmische musik": ["Krautrock"],
   kosmische: ["Krautrock"],
   "library music": ["Soundtrack", "Theme"],
   library: ["Soundtrack", "Theme"],
+  "p funk": ["P.Funk"],
   prog: ["Prog Rock"],
   progressive: ["Prog Rock"],
   psych: ["Psychedelic Rock"],
+  "rare groove": ["Funk", "Soul", "Jazz-Funk"],
   soundtracks: ["Soundtrack"],
-  "spiritual jazz": ["Modal", "Free Jazz"],
   synth: ["Synth-pop", "Ambient"],
-  "world music": ["African", "Folk"],
+  "yacht rock": ["AOR", "Soft Rock"],
+};
+
+/** Genres, for who asks for no style in particular. Rock and pop are left out: they are in too many names. */
+const GENRES: Readonly<Record<string, string>> = {
+  blues: "Blues",
+  classical: "Classical",
+  electronic: "Electronic",
+  electronica: "Electronic",
+  "hip hop": "Hip Hop",
+  jazz: "Jazz",
+  latin: "Latin",
+  "world music": "Folk, World, & Country",
 };
 
 const COUNTRIES: Readonly<Record<string, string>> = {
@@ -82,28 +302,38 @@ const simple = (text: string) =>
     .replace(/\s+/g, " ")
     .trim()} `;
 
-const names = new Map<string, ReadonlyArray<string>>([
+const styleNames = new Map<string, ReadonlyArray<string>>([
   ...STYLES.map((style): [string, ReadonlyArray<string>] => [simple(style).trim(), [style]]),
   ...Object.entries(STYLE_ALIASES),
 ]);
+const names = new Map([
+  // "Modal jazz" is one style, not modal records and all of jazz.
+  ...[...styleNames].map(([name, styles]): [string, ReadonlyArray<string>] => [`${name} jazz`, styles]),
+  ...styleNames,
+]);
 /** Longest first, so "dub techno" is not read as "dub" and "techno". */
-const phrases = [...names.keys(), ...Object.keys(COUNTRIES)].toSorted((a, b) => b.length - a.length);
+const phrases = [...names.keys(), ...Object.keys(GENRES), ...Object.keys(COUNTRIES)].toSorted(
+  (a, b) => b.length - a.length,
+);
 
 const unique = <A>(values: ReadonlyArray<A>) => [...new Set(values)];
 
-/** Finds the styles and countries in some words, using each word once. */
+/** Finds the styles, genres and countries in some words, using each word once. */
 const recognise = (text: string) => {
   let rest = simple(text.replace(PRONOUN, " "));
   const styles: Array<string> = [];
+  const genres: Array<string> = [];
   const countries: Array<string> = [];
   for (const phrase of phrases) {
     if (!rest.includes(` ${phrase} `)) continue;
     rest = rest.replaceAll(` ${phrase} `, "  ");
     const country = COUNTRIES[phrase];
-    if (country === undefined) styles.push(...(names.get(phrase) ?? []));
-    else countries.push(country);
+    const genre = GENRES[phrase];
+    if (country !== undefined) countries.push(country);
+    else if (genre !== undefined) genres.push(genre);
+    else styles.push(...(names.get(phrase) ?? []));
   }
-  return { styles: unique(styles), countries: unique(countries), rest };
+  return { styles: unique(styles), genres: unique(genres), countries: unique(countries), rest };
 };
 
 const DECADE =
@@ -141,7 +371,7 @@ const DEEP =
   /\b(?:(?:less|lesser)[ -](?:familiar|obvious|known|famous)|obscure|deep(?:er)? cuts?|rare(?! groove)|unknown|no big names|off the beaten (?:track|path))\b/gi;
 /** Words that point at nothing by themselves. A direction with only these has nothing to search for. */
 const FILLER =
-  /^(?:a|an|and|any|albums?|artists?|by|featuring|from|in|music|names?|of|on|ones?|or|picks?|please|records?|some|something|stuff|the|things?|tunes?|with)$/i;
+  /^(?:a|an|and|any|albums?|artists?|bit|by|featuring|feel(?:ing)?|for|from|in|kind|listening|mood|music|names?|of|on|ones?|or|picks?|please|really|records?|some|something|sort|sounds?|stuff|the|things?|tunes?|very|vibes?|with)$/i;
 
 /** The words that can point at something, compared without case or accents. */
 export const wordsToFind = (text: string) => wordsOf(text).filter((word) => !FILLER.test(word));
@@ -158,11 +388,13 @@ const DECADE_NAME = new RegExp(
 /** Words that only say something about a time, when there is one. */
 const TIME_WORD = /^(?:after|around|before|between|circa|early|era|late|mid|since|till?|to|until)$/;
 
-/** Whether some words say more than styles, places and years, so that they may be a name. */
+/** Whether some words say more than styles, places, years and moods, so that they may be a name. */
 export const mayBeName = (search: string) => {
   const isDated = yearsIn(search) !== null;
   const timeless = search.replace(DECADE, " ").replace(DECADE_NAME, " ").replace(YEAR, " ");
-  return wordsToFind(recognise(timeless).rest).some((word) => !isDated || !TIME_WORD.test(word));
+  return wordsToFind(recogniseMoods(recognise(timeless).rest).rest).some(
+    (word) => !isDated || !TIME_WORD.test(word),
+  );
 };
 
 /** Reads a direction. The search words leave out what the listener does not want. */
@@ -179,15 +411,17 @@ export const readDirection = (text: string): Reading => {
     .replace(/[\s.,;!?]+/g, " ")
     .trim();
   const search = wordsToFind(words).length === 0 ? "" : words;
-  const { countries, styles } = recognise(search);
+  const { countries, genres, rest, styles } = recognise(search);
   const no = recognise(refused);
   return {
     search,
     styles: styles.slice(0, 6),
+    genres: genres.slice(0, 3),
     countries: countries.slice(0, 4),
     years: yearsIn(search),
-    avoid: unique([...no.styles, ...no.countries]).filter(
-      (name) => !styles.includes(name) && !countries.includes(name),
+    moods: recogniseMoods(rest).moods.slice(0, 4),
+    avoid: unique([...no.styles, ...no.genres, ...no.countries]).filter(
+      (name) => ![...styles, ...genres, ...countries].includes(name),
     ),
     deep,
   };

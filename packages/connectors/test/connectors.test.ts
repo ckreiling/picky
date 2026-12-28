@@ -274,21 +274,23 @@ const lookUpMany = (from: number, length: number) =>
     ),
   );
 
+const makeErrand = Effect.all({ awaited: Latch.make(false), asked: Latch.make(false) });
+
 describe("the pace of background work", () => {
   it.effect("leaves requests for what the listener asks, which does not wait behind it", () => {
     const { layer, sent } = scripted((_, count) => json({ ...release, id: count }));
     return Effect.gen(function* () {
       const dig = yield* Effect.forkChild(
-        lookUpMany(100, 60).pipe(Effect.provideService(InBackground, yield* Latch.make(false))),
+        lookUpMany(100, 60).pipe(Effect.provideService(InBackground, yield* makeErrand)),
       );
       yield* TestClock.adjust("5 seconds");
-      assert.strictEqual(sent.length, 36);
+      assert.strictEqual(sent.length, 30);
       // While the dig waits for its next turn, a request gets all of its own at once.
-      yield* lookUpMany(1000, 18);
+      yield* lookUpMany(1000, 24);
       assert.strictEqual(sent.length, 54);
       yield* TestClock.adjust("3 minutes");
       yield* Fiber.join(dig);
-      assert.strictEqual(sent.length, 78);
+      assert.strictEqual(sent.length, 84);
     }).pipe(Effect.provide(layer));
   });
 
@@ -296,17 +298,20 @@ describe("the pace of background work", () => {
     const { layer, sent } = scripted((_, count) => json({ ...release, id: count }));
     return Effect.gen(function* () {
       const catalog = yield* ReleaseCatalog;
-      const wanted = yield* Latch.make(false);
+      const errand = yield* makeErrand;
       const dig = yield* Effect.forkChild(
-        lookUpMany(100, 50).pipe(Effect.provideService(InBackground, wanted)),
+        lookUpMany(100, 50).pipe(Effect.provideService(InBackground, errand)),
       );
       yield* TestClock.adjust("5 seconds");
-      assert.strictEqual(sent.length, 36);
+      assert.strictEqual(sent.length, 30);
       // The next one of the dig is already in the queue. The listener opens the same record.
-      yield* catalog.lookUp(ReleaseId.make(136));
-      assert.strictEqual(sent.length, 37);
-      // Now the listener waits for the whole dig, which was planned in the background.
-      yield* wanted.open;
+      yield* catalog.lookUp(ReleaseId.make(130));
+      assert.strictEqual(sent.length, 31);
+      // Now the listener looks forward to the whole dig. It still leaves some for what they ask next.
+      yield* errand.awaited.open;
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(sent.length, 42);
+      yield* errand.asked.open;
       yield* TestClock.adjust("1 second");
       yield* Fiber.join(dig);
       assert.strictEqual(sent.length, 50);
@@ -320,7 +325,7 @@ describe("the pace of background work", () => {
       const asking = yield* Effect.forkChild(lookUpMany(1000, 1000));
       yield* TestClock.adjust("5 seconds");
       const dig = yield* Effect.forkChild(
-        lookUpMany(100, 2).pipe(Effect.provideService(InBackground, yield* Latch.make(false))),
+        lookUpMany(100, 2).pipe(Effect.provideService(InBackground, yield* makeErrand)),
       );
       const counts = Array.of<number>();
       for (let second = 0; second < 240; second += 1) {
@@ -332,6 +337,38 @@ describe("the pace of background work", () => {
         assert.isAtMost(count - (counts[second] ?? 0), 54);
       });
       yield* Fiber.interrupt(asking);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("the pace next to others on the same account", () => {
+  it.effect("leaves room for what Discogs counted and Picky did not send", () => {
+    const { layer, sent } = scripted((_, count) =>
+      // Something else sent 40 in the last minute, and nothing since.
+      json({ ...release, id: count }, 200, count > 14 ? {} : { "x-discogs-ratelimit-used": `${count + 40}` }),
+    );
+    return Effect.gen(function* () {
+      const many = yield* Effect.forkChild(lookUpMany(100, 30));
+      yield* TestClock.adjust("1 millis");
+      assert.isAtLeast(sent.length, 12);
+      assert.isAtMost(sent.length, 14);
+      yield* TestClock.adjust("2 minutes");
+      yield* Fiber.join(many);
+      assert.strictEqual(sent.length, 30);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("waits a little when the limit was used up, instead of giving up", () => {
+    const { layer, sent } = scripted((_, count) =>
+      count === 1 ? json({}, 429, { "x-discogs-ratelimit-used": "60" }) : json(release),
+    );
+    return Effect.gen(function* () {
+      const asked = yield* Effect.forkChild(lookUp);
+      yield* TestClock.adjust("2 seconds");
+      assert.strictEqual(sent.length, 1);
+      yield* TestClock.adjust("15 seconds");
+      assert.strictEqual((yield* Fiber.join(asked)).title, "Synthetic Tides");
+      assert.strictEqual(sent.length, 2);
     }).pipe(Effect.provide(layer));
   });
 });

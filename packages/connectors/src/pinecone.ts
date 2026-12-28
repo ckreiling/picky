@@ -74,10 +74,11 @@ const unavailable = (reason: UpstreamUnavailable["reason"]) =>
   new UpstreamUnavailable({ upstream: "Pinecone", reason });
 
 /** Facts a match must have. Similar words alone do not hold a search to a year or a country. */
-export type CatalogFacts = Partial<Pick<CatalogQuery, "country" | "styles" | "years">>;
+export type CatalogFacts = Partial<Pick<CatalogQuery, "country" | "genres" | "styles" | "years">>;
 
-const toFilter = ({ country, styles, years }: CatalogFacts) => ({
-  ...(styles !== undefined && styles.length > 0 && { styles: { $in: styles } }),
+const toFilter = ({ country, genres = [], styles = [], years }: CatalogFacts) => ({
+  ...(styles.length > 0 && { styles: { $in: styles } }),
+  ...(genres.length > 0 && { genres: { $in: genres } }),
   ...(country !== undefined && { country: { $eq: country } }),
   ...(years !== undefined && { year: { $gte: years.from, $lte: years.to } }),
 });

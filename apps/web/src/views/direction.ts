@@ -2,14 +2,22 @@ import type { Direction, Reading } from "@picky/contracts";
 
 const list = (items: ReadonlyArray<string>) => items.join(", ");
 
-/** What Picky made of the listener's words, so a misunderstanding shows at once. */
-export const readingText = ({ avoid, countries, deep, search, styles, years }: Reading) => {
-  const wanted = [
-    list(styles),
-    list(countries),
-    years === null ? "" : years.from === years.to ? `${years.from}` : `${years.from}–${years.to}`,
-    deep ? "less obvious records" : "",
+const span = ({ years }: Reading) =>
+  years === null ? "" : years.from === years.to ? `${years.from}` : `${years.from}–${years.to}`;
+
+/** What the catalog can be asked for: exact facts, and never a mood. */
+const factsOf = (reading: Reading) =>
+  [
+    list([...reading.styles, ...reading.genres]),
+    list(reading.countries),
+    span(reading),
+    reading.deep ? "less obvious records" : "",
   ].filter((part) => part !== "");
+
+/** What Picky made of the listener's words, so a misunderstanding shows at once. */
+export const readingText = (reading: Reading) => {
+  const { avoid, moods, search } = reading;
+  const wanted = factsOf(reading);
   const looking =
     wanted.length > 0
       ? `Looking for ${wanted.join(" · ")}`
@@ -17,19 +25,20 @@ export const readingText = ({ avoid, countries, deep, search, styles, years }: R
         ? avoid.length === 0
           ? "Nothing to look for in these words"
           : ""
-        : `Searching the catalog for “${search}”`;
+        : moods.length === 0
+          ? `Searching the catalog for “${search}”`
+          : "";
+  const guessing = moods.length === 0 ? "" : `Guessing at the mood: ${list(moods)}`;
   const avoiding = avoid.length === 0 ? "" : `Leaving out ${list(avoid)}`;
-  return [looking, avoiding].filter((part) => part !== "").join(". ");
+  return [looking, guessing, avoiding].filter((part) => part !== "").join(". ");
 };
 
 /** The same in one line, for next to the listener's own words, with how long it lasts. */
 export const briefText = ({ reading, votesLeft }: Direction) => {
-  const { avoid, countries, deep, styles, years } = reading;
+  const { avoid, moods } = reading;
   const parts = [
-    list(styles),
-    list(countries),
-    years === null ? "" : years.from === years.to ? `${years.from}` : `${years.from}–${years.to}`,
-    deep ? "less obvious records" : "",
+    ...factsOf(reading),
+    moods.length === 0 ? "" : `mood: ${list(moods)}`,
     avoid.length === 0 ? "" : `no ${list(avoid)}`,
   ].filter((part) => part !== "");
   return [

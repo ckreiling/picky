@@ -62,11 +62,13 @@ export const describeDig = (report: DigReport | null, remaining: number) => {
 
 export const describeDirection = (direction: Direction | null) => {
   if (direction === null) return "No direction. Picky follows your votes.";
-  const { avoid, countries, styles, years } = direction.reading;
+  const { avoid, countries, genres, moods, styles, years } = direction.reading;
   const facts = known([
     ...styles,
+    ...genres,
     ...countries,
     years === null ? null : `${years.from}–${years.to}`,
+    moods.length === 0 ? null : `mood, a guess: ${moods.join(", ")}`,
     avoid.length === 0 ? null : `not ${avoid.join(", ")}`,
   ]);
   const scope =

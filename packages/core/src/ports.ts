@@ -66,9 +66,10 @@ export class CrateStore extends Context.Service<
     readonly dated: Effect.Effect<ReadonlyArray<Dated>, StorageFailed>;
     /** Replaces the notes of liked records. After this they are up to date. */
     correct(notes: ReadonlyArray<Rewritten>): Effect.Effect<void, StorageFailed>;
-    /** Puts the current record behind all others, without a vote. */
+    /** Puts the current record behind all others, without a vote. `next` comes up, if it still waits. */
     setAside(
       albumKey: AlbumKey,
+      next?: AlbumKey,
     ): Effect.Effect<{ readonly albumKey: AlbumKey }, SleeveNotCurrent | StorageFailed>;
     castVote(albumKey: AlbumKey, verdict: Verdict): Effect.Effect<Vote, SleeveNotCurrent | StorageFailed>;
     /** Also takes out the waiting records whose note relies on this vote. Undoing twice changes nothing. */
@@ -150,12 +151,20 @@ export interface Finds {
   readonly trouble: UpstreamUnavailable | null;
 }
 
+/** How much some work matters. Both can open halfway. */
+export interface Errand {
+  /** Open once someone looks forward to it, such as after a like. */
+  readonly awaited: Latch.Latch;
+  /** Open once it is what the listener just asked for. */
+  readonly asked: Latch.Latch;
+}
+
 /**
- * Set for work that nobody waits for in particular. It opens as soon as someone
- * does, also halfway. A catalog that has to ration its requests keeps some back
- * for what the listener just asked for.
+ * Set for work that is not what the listener just asked for. A catalog that has
+ * to ration its requests keeps some back for that, however much someone looks
+ * forward to the rest.
  */
-export const InBackground = Context.Reference<Latch.Latch | null>("@picky/core/InBackground", {
+export const InBackground = Context.Reference<Errand | null>("@picky/core/InBackground", {
   defaultValue: () => null,
 });
 

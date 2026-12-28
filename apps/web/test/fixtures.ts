@@ -1,10 +1,12 @@
 import {
   AlbumKey,
+  type Answer,
   type Crate,
   type Direction,
   type EarlierDirection,
   type Like,
   PickyRpcs,
+  type Reading,
   ReleaseId,
   type Sleeve,
   type Stance,
@@ -51,6 +53,25 @@ const dub = { id: "style:dub", kind: "style", name: "Dub" } as const;
 
 export const drummer = { id: "player:7", kind: "player", name: "Ada Null" } as const;
 
+/** A direction in which Picky recognised nothing. */
+export const noReading: Reading = {
+  search: "",
+  styles: [],
+  genres: [],
+  moods: [],
+  countries: [],
+  years: null,
+  avoid: [],
+  deep: false,
+};
+
+const second: Answer = {
+  albumKey: AlbumKey.make("discogs/release/2"),
+  artist: "Null Island",
+  title: "Second",
+  match: { facts: ["Soundtrack"], guesses: [], unheard: [] },
+};
+
 const trailsAt = (stance: Stance): Crate["trails"] => [
   { thread: dub, stance, role: null, liked: [] },
   { thread: drummer, stance: "auto", role: "drums", liked: ["Zeroth", "Minus One"] },
@@ -61,12 +82,20 @@ export const crateAt = (position: number, changes: Partial<Crate> = {}): Crate =
   sleeve: sleeves[position] ?? null,
   trails: trailsAt("auto"),
   next: null,
-  steering: { following: [], currentFits: false, nextFits: false, waiting: 0 },
+  steering: {
+    following: [],
+    currentFits: false,
+    nextFits: false,
+    waiting: 0,
+    match: null,
+    answers: [],
+    hasMeaning: false,
+  },
   ahead: sleeves.slice(position + 1).map(() => "open" as const),
   remaining: sleeves.length - position,
   total: sleeves.length,
   direction: null,
-  dig: { digging: false, last: null, nextTryAt: null },
+  dig: { digging: false, last: null, progress: null, nextTryAt: null },
   ...changes,
 });
 
@@ -113,6 +142,9 @@ export const FakeService = Layer.effect(
                   currentFits: position === 1,
                   nextFits: position === 0,
                   waiting: position === 0 ? 1 : 0,
+                  match: position === 1 ? { facts: ["Soundtrack"], guesses: [], unheard: [] } : null,
+                  answers: position === 0 && direction !== null && next !== undefined ? [second] : [],
+                  hasMeaning: false,
                 },
               });
             }),
@@ -164,6 +196,8 @@ export const FakeService = Layer.effect(
                       reading: {
                         search: text,
                         styles: ["Soundtrack"],
+                        genres: [],
+                        moods: [],
                         countries: ["Italy"],
                         years: null,
                         avoid: ["Disco"],

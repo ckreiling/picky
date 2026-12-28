@@ -1,6 +1,7 @@
 import {
   albumKeyOf,
   type AlbumKey,
+  type DigProgress,
   type DigReport,
   type Release,
   type ReleaseId,
@@ -26,25 +27,26 @@ import {
 import {
   arrangeCrate,
   type Candidate,
-  chooseCandidates,
   correctNotes,
   isAsSearched,
   isBackAtTheLeader,
   isComplete,
   isVinylAlbum,
+  makeChooser,
 } from "./crate-order.ts";
 import { writeNote } from "./notes.ts";
 import { describeQuery, planDig, type SearchPath } from "./plan.ts";
 import {
   CrateStore,
   Digger,
-  type Finds,
+  type Errand,
   InBackground,
   ListenerStore,
   type Pick,
   ReleaseCatalog,
 } from "./ports.ts";
 import { judgementOf, knownAlbums, type Listener } from "./taste.ts";
+import { isOn } from "./threads.ts";
 
 /** Picky aims for this many records nobody has judged. */
 const FULL = 12;
@@ -52,6 +54,15 @@ const FULL = 12;
 const LOW = 6;
 /** A dig that was asked for adds at least this many. */
 const FRESH = 6;
+/** In a full crate a like needs only a few that follow from it. */
+const FEW = 3;
+/** With a direction, this many of what waits should answer it. Below the second number Picky looks for more. */
+const ANSWERS = 8;
+const LOW_ANSWERS = 3;
+/** Of what a dig adds for a mood, this many places wait for the search by meaning, which is slower than Discogs. */
+const MEANT = 3;
+/** With a direction, a followed thread that has this many waiting can wait itself. */
+const FOLLOWED = 2;
 /** Release lookups in one dig. Discogs allows 60 requests a minute. */
 const MOST_LOOKUPS = 22;
 const AT_ONCE = 4;
@@ -60,11 +71,11 @@ const ASKED_SHARE = 0.7;
 /** Records without a video that one dig may add. They have a Discogs link instead. */
 const MOST_SILENT = 1;
 /** How long to wait after a dig that failed, and after one that found nothing new. Doubles each time. */
-const FIRST_RETRY = Duration.seconds(45);
+const FIRST_RETRY = Duration.seconds(20);
 const FIRST_REST = Duration.minutes(5);
 const LONGEST_WAIT = Duration.minutes(30);
 /** A dig that lost to a change of taste waits this long, in case more changes follow. */
-const SETTLE = Duration.millis(700);
+const SETTLE = Duration.millis(400);
 
 const sentence = (failure: UpstreamUnavailable) => failure.message;
 
@@ -95,6 +106,15 @@ interface Tally {
 /** The records that wait for a verdict. Those set aside do not keep the crate full. */
 const countFresh = ({ waiting }: Listener) => waiting.filter(({ isAside }) => !isAside).length;
 
+/** Whether the listener looks for something, and not only away from something. */
+const isSeeking = ({ direction }: Listener) => direction !== null && direction.reading.search !== "";
+
+/** How many records that wait answer the direction. */
+const countAnswers = (listener: Listener) => {
+  const judgement = judgementOf(listener);
+  return listener.waiting.filter((sleeve) => !sleeve.isAside && judgement.answers(sleeve)).length;
+};
+
 /** The newest like, when nothing that waits follows from a like. */
 const unansweredLike = ({ grounded, votes }: Listener) =>
   grounded > 0 ? undefined : votes.find(({ verdict }) => verdict === "like")?.voteId;
@@ -112,17 +132,27 @@ const make = Effect.gen(function* () {
   const wake = Ref.set(isNews, true).pipe(Effect.andThen(Queue.offer(wakeUps, undefined)), Effect.asVoid);
   const turn = yield* Semaphore.make(1);
   const digging = yield* Ref.make(false);
-  /** Open while someone waits for all of the running dig. It may start in the background and become urgent. */
-  const wanted = yield* Latch.make(false);
+  /**
+   * How much the part of the running dig matters that is not for a direction or
+   * a followed thread. It may start in the background and become urgent.
+   */
+  const errand: Errand = { awaited: yield* Latch.make(false), asked: yield* Latch.make(false) };
   /** How many callers wait for a dig to end, or for their turn to dig. */
   const callers = yield* Ref.make(0);
-  const hurry = Ref.get(digging).pipe(
-    Effect.flatMap((isDigging) => (isDigging ? Effect.asVoid(wanted.open) : Effect.void)),
-  );
+  const ifDigging = (then: Effect.Effect<unknown>) =>
+    Effect.flatMap(Ref.get(digging), (isDigging) => (isDigging ? Effect.asVoid(then) : Effect.void));
+  /** Someone looks forward to the end of the running dig. */
+  const hurry = ifDigging(errand.awaited.open);
+  /** Someone asked for the whole dig, so nothing is kept back for what they ask next. */
+  const demand = ifDigging(Effect.andThen(errand.awaited.open, errand.asked.open));
   /** Held while a vote or a change of taste is made, and while a dig adds records. Taken after `turn`. */
   const change = yield* Semaphore.make(1);
   /** Goes up with each change of taste. A dig that was planned under an earlier one adds nothing. */
   const taste = yield* Ref.make(0);
+  /** The direction that the last dig found nothing for. Votes do not send Picky after it again. */
+  const dry = yield* Ref.make<string | null>(null);
+  /** What the running dig did so far. */
+  const progress = yield* Ref.make<DigProgress | null>(null);
   /** Completed by the next change of taste, so a dig under way does not finish work that is of no use. */
   const overtaken = yield* Ref.make(yield* Deferred.make<void>());
   /** A dig is due however full the crate is. It stays due until one has added something. */
@@ -138,9 +168,9 @@ const make = Effect.gen(function* () {
   const answered = yield* Ref.make<VoteId | undefined>(undefined);
 
   /** Sorts the crate and brings its notes up to date. The caller holds `change`. */
-  const arrange = Effect.fnUntraced(function* (front: "read" | "unread" = "read") {
+  const arrange = Effect.fnUntraced(function* (front: "read" | "unread" = "read", isSettled = false) {
     const listener = yield* listeners.listener;
-    const { notes, order, remove } = arrangeCrate(listener, judgementOf(listener), front);
+    const { notes, order, remove } = arrangeCrate(listener, judgementOf(listener), front, isSettled);
     yield* crate.arrange(order, remove, notes);
   });
 
@@ -152,6 +182,15 @@ const make = Effect.gen(function* () {
   const isLikeUnanswered = Effect.fnUntraced(function* (listener: Listener) {
     const like = unansweredLike(listener);
     return like !== undefined && like !== (yield* Ref.get(answered));
+  });
+
+  /** Whether the crate has too little of what the direction asks for, as far as there is more to find. */
+  const isShortOfAnswers = Effect.fnUntraced(function* (listener: Listener) {
+    return (
+      isSeeking(listener) &&
+      listener.direction?.text !== (yield* Ref.get(dry)) &&
+      countAnswers(listener) < LOW_ANSWERS
+    );
   });
 
   /** Whether someone looks forward to all of a dig: they just liked something, or have nothing left to judge. */
@@ -173,58 +212,113 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.uninterruptible),
     );
 
-  interface Found {
-    readonly path: SearchPath;
-    readonly finds: Finds;
-  }
-
-  const search = Effect.fnUntraced(function* (paths: ReadonlyArray<SearchPath>, tally: Tally) {
-    const found = yield* Effect.forEach(
-      paths,
-      (path) =>
-        catalog.find(path.query).pipe(
-          Effect.map((finds): Found => ({ path, finds })),
-          Effect.tapError((failure) => Effect.sync(() => void (tally.problem ??= failure))),
-          Effect.option,
-        ),
-      { concurrency: AT_ONCE },
-    );
-    return Array.getSomes(found).map((entry) => {
-      const { byMeaning, releases, trouble } = entry.finds;
-      tally.looked += releases.length;
-      if (byMeaning) tally.lookedByMeaning += releases.length;
-      tally.trouble ??= trouble;
-      return entry;
-    });
-  });
-
-  /** Looks up finalists a few at a time and puts the good ones in the crate as they come. */
-  const enrich = Effect.fnUntraced(function* (
+  /**
+   * Searches some paths and looks up the best finds a few at a time, as soon as
+   * there are any. The good ones go in the crate as they come. It stops at
+   * `goal` records, `lookups` lookups or the end of what was found, and gives
+   * up the searches that are still under way then.
+   */
+  const gather = Effect.fnUntraced(function* (
     options: {
-      readonly candidates: ReadonlyArray<Candidate>;
-      /** The paths that were answered by the search by meaning. */
-      readonly byMeaning: ReadonlySet<SearchPath>;
+      readonly paths: ReadonlyArray<SearchPath>;
       readonly listener: Listener;
       readonly goal: number;
+      readonly lookups: number;
       readonly planned: number;
+      /** Whether this is for what the listener asked, and not to fill up the crate. */
+      readonly isAnswering: boolean;
     },
     tally: Tally,
   ) {
-    const { byMeaning, candidates, goal, listener, planned } = options;
+    const { goal, listener, lookups, paths, planned } = options;
+    if (paths.length === 0 || goal <= 0 || tally.hasStopped) return;
     const judgement = judgementOf(listener);
     const known = knownAlbums(listener);
+    const chooser = makeChooser(listener, judgement);
+    /** The paths that were answered by the search by meaning. */
+    const byMeaning = new Set<SearchPath>();
     const silent: Array<Pick> = [];
-    const { placed } = tally;
+    /** Opens when there may be something to look up, or nothing more to wait for. */
+    const news = yield* Latch.make(false);
+    const adding = yield* Semaphore.make(1);
+    let placed = 0;
+    let started = 0;
+    let underway = 0;
+    let searches = paths.length;
+    // Something with the very name is worth more than anything close to it, so that search goes first.
+    let names = paths.filter(({ isName }) => isName === true).length;
 
-    const answersPath = (release: Release) =>
-      judgement.isAsked(release) || judgement.isFoundFor(release, listener.direction?.text ?? null);
+    // Only a search by meaning can answer a mood, so the finds by tag may not take all the places first.
+    const kept = Math.min(MEANT, Math.ceil(goal / 2));
+    const forMood = {
+      searches: paths.filter(({ isMood }) => isMood === true).length,
+      placed: 0,
+      underway: 0,
+    };
+    let isMoodOpen = catalog.hasMeaning && forMood.searches > 0;
+    /** The next find to look up, as far as there is a place left for it. */
+    const nextCandidate = (): Candidate | undefined => {
+      const left = goal - placed;
+      // One more than are still wanted, because some turn out not to be good enough.
+      if (names > 0 || underway > left) return undefined;
+      const held = isMoodOpen ? Math.max(0, kept - forMood.placed) : 0;
+      if (held === 0) return chooser.next();
+      if (underway - forMood.underway < left - held) return chooser.next();
+      const candidate = chooser.next(true);
+      if (candidate !== undefined || forMood.searches > 0 || forMood.underway > 0) return candidate;
+      // Nothing more is to come by meaning, so the places are free again.
+      isMoodOpen = false;
+      return chooser.next();
+    };
 
-    const toPick = (release: Release, { path }: Candidate): Pick => {
+    const report = Effect.suspend(() =>
+      Ref.set(progress, {
+        looked: tally.looked,
+        checked: tally.lookups,
+        added: tally.placed.length,
+        isAnswering: options.isAnswering,
+      }),
+    );
+
+    const search = Effect.fnUntraced(function* (path: SearchPath) {
+      const found = yield* catalog.find(path.query).pipe(
+        Effect.tapError((failure) => Effect.sync(() => void (tally.problem ??= failure))),
+        Effect.option,
+      );
+      searches -= 1;
+      if (path.isName === true) names -= 1;
+      if (path.isMood === true) forMood.searches -= 1;
+      if (found._tag === "Some") {
+        const { releases, trouble } = found.value;
+        tally.looked += releases.length;
+        if (found.value.byMeaning) {
+          tally.lookedByMeaning += releases.length;
+          byMeaning.add(path);
+        }
+        tally.trouble ??= trouble;
+        chooser.add(path, releases, found.value.byMeaning);
+      }
+      yield* report;
+      yield* news.open;
+    });
+
+    const isMeant = ({ path }: Candidate) => path.isMood === true && byMeaning.has(path);
+
+    const answersPath = (release: Release, found: Pick["origin"]) =>
+      judgement.matchOf(release, found) !== undefined;
+
+    const toPick = (release: Release, candidate: Candidate): Pick => {
+      const { path } = candidate;
       const isByMeaning = byMeaning.has(path);
+      const direction = path.isDirection === true ? (listener.direction?.text ?? null) : null;
       const found = {
         lane: path.lane,
-        query: isByMeaning ? path.query.text : describeQuery(path.query),
-        direction: path.isDirection === true ? (listener.direction?.text ?? null) : null,
+        query: isMeant(candidate)
+          ? (listener.direction?.reading.moods.join(", ") ?? "")
+          : isByMeaning
+            ? path.query.text
+            : describeQuery(path.query),
+        direction,
         thread: path.thread ?? null,
         own: null,
         byMeaning: isByMeaning,
@@ -242,55 +336,82 @@ const make = Effect.gen(function* () {
       };
     };
 
-    const put = Effect.fnUntraced(function* (picks: ReadonlyArray<Pick>) {
-      const added = new Set(yield* stock(picks, planned));
-      for (const { origin, sleeve } of picks) {
-        if (!added.has(sleeve.albumKey)) continue;
-        placed.push(sleeve.albumKey);
-        if (origin.byMeaning) tally.byMeaning.add(sleeve.albumKey);
+    const put = (pick: Pick, isForMood = false) =>
+      adding.withPermit(
+        Effect.gen(function* () {
+          if (placed >= goal) return false;
+          const [albumKey] = yield* stock([pick], planned);
+          if (albumKey === undefined) return false;
+          placed += 1;
+          tally.placed.push(albumKey);
+          if (pick.origin.byMeaning) tally.byMeaning.add(albumKey);
+          if (isForMood) forMood.placed += 1;
+          return true;
+        }),
+      );
+
+    const consider = Effect.fnUntraced(function* (candidate: Candidate) {
+      const { path } = candidate;
+      const result = yield* catalog.lookUp(candidate.release.source.releaseId).pipe(Effect.result);
+      if (Result.isFailure(result)) {
+        // A release that is gone is skipped. A catalog that is down ends the dig.
+        if (result.failure._tag === "UpstreamUnavailable") {
+          tally.problem = result.failure;
+          tally.hasStopped = true;
+        }
+        return;
       }
+      const release = result.success;
+      // The full record can name a master that the search result did not have.
+      if (known.has(release) || judgement.isUnwanted(release)) return;
+      if (!isVinylAlbum(release) || !isAsSearched(release, path)) return;
+      if (isBackAtTheLeader(release, path, listener)) return;
+      const pick = toPick(release, candidate);
+      if (path.isDirection === true && !answersPath(release, pick.origin)) return;
+      known.add(release);
+      if (isComplete(release)) yield* put(pick, isMeant(candidate));
+      else if (release.coverUrl !== null) silent.push(pick);
     });
 
-    for (const group of Array.chunksOf(candidates, AT_ONCE)) {
-      if (placed.length >= goal || tally.hasStopped || (yield* Ref.get(taste)) !== planned) break;
-      tally.lookups += group.length;
-      const found = yield* Effect.forEach(
-        group,
-        (candidate) =>
-          catalog.lookUp(candidate.release.source.releaseId).pipe(
-            Effect.result,
-            Effect.map((result) => ({ candidate, result })),
-          ),
-        { concurrency: AT_ONCE },
-      );
-      const ready: Array<Pick> = [];
-      for (const { candidate, result } of found) {
-        if (Result.isFailure(result)) {
-          // A release that is gone is skipped. A catalog that is down ends the dig.
-          if (result.failure._tag === "UpstreamUnavailable") {
-            tally.problem = result.failure;
-            tally.hasStopped = true;
-          }
+    const isDone = () => placed >= goal || tally.hasStopped;
+    const worker = Effect.gen(function* () {
+      while (!isDone() && started < lookups) {
+        const candidate = nextCandidate();
+        if (candidate === undefined) {
+          if (searches === 0 && underway === 0) break;
+          news.closeUnsafe();
+          yield* news.await;
           continue;
         }
-        const release = result.success;
-        // The full record can name a master that the search result did not have.
-        if (known.has(release) || judgement.isUnwanted(release)) continue;
-        if (!isVinylAlbum(release) || !isAsSearched(release, candidate.path)) continue;
-        if (candidate.path.isDirection === true && !answersPath(release)) continue;
-        if (isBackAtTheLeader(release, candidate.path, listener)) continue;
-        known.add(release);
-        const pick = toPick(release, candidate);
-        if (isComplete(release)) ready.push(pick);
-        else if (release.coverUrl !== null) silent.push(pick);
+        started += 1;
+        underway += 1;
+        if (isMeant(candidate)) forMood.underway += 1;
+        tally.lookups += 1;
+        yield* report;
+        yield* consider(candidate).pipe(
+          Effect.ensuring(
+            Effect.suspend(() => {
+              underway -= 1;
+              if (isMeant(candidate)) forMood.underway -= 1;
+              return news.open;
+            }),
+          ),
+        );
+        yield* report;
       }
-      yield* put(ready.slice(0, goal - placed.length));
-    }
-    const room = Math.min(MOST_SILENT - tally.silent, goal - placed.length);
-    if (room > 0) {
-      const before = placed.length;
-      yield* put(silent.slice(0, room));
-      tally.silent += placed.length - before;
+      // The others may be waiting for something that will not come.
+      yield* news.open;
+    });
+
+    // Whoever is done first ends it: the workers with enough, or the searches with a defect.
+    yield* Effect.raceFirst(
+      Effect.all(Array.replicate(worker, AT_ONCE), { concurrency: AT_ONCE, discard: true }),
+      Effect.forEach(paths, search, { concurrency: AT_ONCE, discard: true }).pipe(
+        Effect.andThen(Effect.never),
+      ),
+    );
+    for (const pick of silent.slice(0, Math.max(0, MOST_SILENT - tally.silent))) {
+      if (yield* put(pick)) tally.silent += 1;
     }
   });
 
@@ -314,7 +435,7 @@ const make = Effect.gen(function* () {
    * changed on the way. `isForced` digs even when the crate is full enough.
    */
   const attempt = Effect.fnUntraced(function* (isForced: boolean) {
-    const { force, listener, overtakenBy, planned } = yield* change.withPermit(
+    const { force, isForLike, listener, overtakenBy, planned } = yield* change.withPermit(
       Effect.gen(function* () {
         // This looks at everything up to now, so it answers every wake-up up to now.
         yield* Queue.clear(wakeUps);
@@ -322,15 +443,20 @@ const make = Effect.gen(function* () {
         const listener = yield* listeners.listener;
         const isAsked = yield* Ref.getAndSet(asked, false);
         if (isForced || isAsked) yield* Ref.set(isUrgent, true);
-        const force = isForced || isAsked || (yield* isLikeUnanswered(listener)) || (yield* Ref.get(owed));
+        const isDue = isForced || isAsked || (yield* Ref.get(owed));
+        const isLiked = yield* isLikeUnanswered(listener);
+        const force = isDue || isLiked;
         // Asked again each time: what made the last attempt urgent may be undone by now.
-        const isAwaited =
-          (yield* Ref.get(isUrgent)) || (yield* Ref.get(callers)) > 0 || (yield* isLookedForward(listener));
-        yield* isAwaited ? wanted.open : wanted.close;
+        const isDemanded = (yield* Ref.get(isUrgent)) || (yield* Ref.get(callers)) > 0;
+        const isAwaited = isDemanded || (yield* isLookedForward(listener));
+        yield* isDemanded ? errand.asked.open : errand.asked.close;
+        yield* isAwaited ? errand.awaited.open : errand.awaited.close;
         // Kept until a dig has ended, so one that is cut short is not forgotten.
         if (force) yield* Ref.set(owed, true);
         return {
           force,
+          /** Nobody asked for more. The crate is full, and only lacks something that follows from the like. */
+          isForLike: isLiked && !isDue && countFresh(listener) >= FULL,
           listener,
           overtakenBy: yield* Ref.get(overtaken),
           planned: yield* Ref.get(taste),
@@ -338,11 +464,11 @@ const make = Effect.gen(function* () {
       }),
     );
     const waiting = countFresh(listener);
-    if (!force && waiting >= LOW) {
+    const isShort = yield* isShortOfAnswers(listener);
+    if (!force && waiting >= LOW && !isShort) {
       yield* Ref.set(pause, null);
       return null;
     }
-    const goal = Math.max(FULL - waiting, force ? FRESH : 0);
     const tally: Tally = {
       silent: 0,
       placed: [],
@@ -354,41 +480,71 @@ const make = Effect.gen(function* () {
       hasStopped: false,
       trouble: null,
     };
+    yield* Ref.set(progress, { looked: 0, checked: 0, added: 0, isAnswering: force });
+    const seeking = isSeeking(listener);
+    const like = unansweredLike(listener);
+    const paths = planDig(listener, judgementOf(listener));
 
-    /** Searches some paths, then looks up the best finds until there is enough. */
+    /** Follows some paths. What an earlier part of this dig added is in the crate by now. */
     const follow = Effect.fnUntraced(function* (
       paths: ReadonlyArray<SearchPath>,
-      enough: number,
+      goalFor: (now: Listener) => number,
       lookups: number,
     ) {
-      if (paths.length === 0 || tally.hasStopped || tally.placed.length >= enough) return;
-      const found = yield* search(paths, tally);
-      const current = yield* listeners.listener;
-      const byMeaning = new Set(found.filter(({ finds }) => finds.byMeaning).map(({ path }) => path));
-      // What the first part of this dig added is no news to the second.
-      const now = { ...listener, waiting: current.waiting };
-      const candidates = chooseCandidates(
-        found.map(({ finds: { releases }, path }) => ({ path, releases })),
-        now,
-        judgementOf(listener),
-        lookups - tally.lookups,
+      const { waiting } = yield* listeners.listener;
+      const now = { ...listener, waiting };
+      yield* gather(
+        {
+          paths,
+          listener: now,
+          goal: goalFor(now),
+          lookups: Math.min(lookups, MOST_LOOKUPS - tally.lookups),
+          planned,
+          isAnswering: paths.some(({ lane }) => lane === "asked"),
+        },
+        tally,
       );
-      yield* enrich({ candidates, byMeaning, listener: now, goal: enough, planned }, tally);
     });
-    const paths = planDig(listener, judgementOf(listener));
-    const work = Effect.gen(function* () {
-      // What the listener asked for comes first, so it is there before the rest is even searched.
+
+    /** With a direction, all that was asked for comes first and the rest gets what is left over. */
+    const seek = Effect.gen(function* () {
       yield* follow(
-        paths.filter(({ lane }) => lane === "asked"),
-        Math.ceil(goal * ASKED_SHARE),
+        paths.filter(({ isDirection }) => isDirection === true),
+        (now) => Math.max(ANSWERS - countAnswers(now), force ? FEW : 0),
         Math.ceil(MOST_LOOKUPS * ASKED_SHARE),
       );
+      if (!tally.hasStopped) {
+        yield* Ref.set(dry, tally.placed.length === 0 ? (listener.direction?.text ?? null) : null);
+      }
+      const isEnough = ({ thread }: SearchPath, now: Listener) =>
+        thread !== undefined && now.waiting.filter(({ release }) => isOn(release, thread)).length >= FOLLOWED;
+      const now = yield* listeners.listener;
+      const thin = paths.filter(
+        (path) => path.lane === "asked" && path.isDirection !== true && !isEnough(path, now),
+      );
+      const rest = paths.filter(({ lane }) => lane !== "asked");
+      yield* follow(thin, () => thin.length * FOLLOWED, thin.length * FOLLOWED * 2).pipe(
+        Effect.andThen(
+          follow(rest, (now) => Math.max(FULL - countFresh(now), like === undefined ? 0 : FEW), MOST_LOOKUPS),
+        ),
+        Effect.provideService(InBackground, errand),
+      );
+    });
+
+    /** Without one, threads and likes share a dig. What was asked for is there before the rest is even searched. */
+    const wander = Effect.gen(function* () {
+      const goal = Math.max(FULL - waiting, force ? FRESH : 0);
+      const before = tally.placed.length;
+      const asked = paths.filter(({ lane }) => lane === "asked");
+      if (!isForLike)
+        yield* follow(asked, () => Math.ceil(goal * ASKED_SHARE), Math.ceil(MOST_LOOKUPS * ASKED_SHARE));
       yield* follow(
         paths.filter(({ lane }) => lane !== "asked"),
-        goal,
+        () => (isForLike ? FEW : goal - (tally.placed.length - before)),
         MOST_LOOKUPS,
-      ).pipe(Effect.provideService(InBackground, wanted));
+      ).pipe(Effect.provideService(InBackground, errand));
     });
+    const work = seeking ? seek : wander;
     yield* Effect.raceFirst(work, Deferred.await(overtakenBy));
     const { byMeaning, placed } = tally;
     const problem = tally.problem === null ? null : sentence(tally.problem);
@@ -398,7 +554,7 @@ const make = Effect.gen(function* () {
         const isOutdated = (yield* Ref.get(taste)) !== planned;
         // A failing catalog is not asked again at once, whatever changed.
         if (isOutdated && problem === null) return "outdated" as const;
-        yield* arrange();
+        yield* arrange("read", true);
         // Sorting lets go of what does not fit, so count what stayed.
         const kept = yield* present;
         const report: DigReport = {
@@ -415,7 +571,6 @@ const make = Effect.gen(function* () {
             : null,
         };
         yield* listeners.logDig(report);
-        const like = unansweredLike(listener);
         if (like !== undefined) yield* Ref.set(answered, like);
         const failed = tally.hasStopped || (report.added === 0 && problem !== null);
         if (failed || report.added === 0) yield* rest(failed);
@@ -452,7 +607,12 @@ const make = Effect.gen(function* () {
       ),
     ),
     Effect.ensuring(
-      Ref.set(isUrgent, false).pipe(Effect.andThen(Ref.set(digging, false)), Effect.andThen(wanted.close)),
+      Ref.set(isUrgent, false).pipe(
+        Effect.andThen(Ref.set(digging, false)),
+        Effect.andThen(Ref.set(progress, null)),
+        Effect.andThen(errand.asked.close),
+        Effect.andThen(errand.awaited.close),
+      ),
     ),
   );
 
@@ -511,6 +671,7 @@ const make = Effect.gen(function* () {
           (yield* Ref.get(asked)) ||
           ((yield* Ref.get(pause)) === null && (yield* Queue.size(wakeUps)) > 0),
         last: yield* listeners.lastDig,
+        progress: yield* Ref.get(progress),
         nextTryAt: (yield* Ref.get(pause))?.until ?? null,
       };
     }),
@@ -536,7 +697,7 @@ const make = Effect.gen(function* () {
           return result;
         }).pipe(Effect.uninterruptible),
       ),
-    start: Ref.set(asked, true).pipe(Effect.andThen(hurry), Effect.andThen(wake)),
+    start: Ref.set(asked, true).pipe(Effect.andThen(demand), Effect.andThen(wake)),
     retune: (work, dig, front) =>
       change.withPermit(
         Effect.gen(function* () {
@@ -548,6 +709,7 @@ const make = Effect.gen(function* () {
             // Finding nothing under the old taste says nothing about the new one.
             yield* Ref.update(pause, (current) => (current?.failed === true ? current : null));
             yield* Ref.update(streak, (last) => (last.failed ? last : { failed: false, length: 0 }));
+            yield* Ref.set(dry, null);
           }
           yield* arrange(front).pipe(Effect.ensuring(wake));
           return result;
@@ -556,7 +718,7 @@ const make = Effect.gen(function* () {
     dig: Effect.fn("Digger.dig")((force: boolean) =>
       Effect.acquireUseRelease(
         Ref.update(callers, (count) => count + 1),
-        () => Effect.andThen(hurry, turn.withPermit(digInTurn(force))),
+        () => Effect.andThen(demand, turn.withPermit(digInTurn(force))),
         () => Ref.update(callers, (count) => count - 1),
       ),
     ),

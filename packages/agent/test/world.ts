@@ -40,7 +40,7 @@ export const layerWorld = (mode: Mode, sleeve: Sleeve | null) =>
       lastDig: Effect.succeed(null),
     }),
     Layer.succeed(Digger, {
-      status: Effect.succeed({ digging: false, last: null, nextTryAt: null }),
+      status: Effect.succeed({ digging: false, last: null, progress: null, nextTryAt: null }),
       topUp: Effect.die("not expected"),
       follow: () => Effect.die("not expected"),
       retune: () => Effect.die("not expected"),

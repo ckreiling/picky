@@ -270,9 +270,18 @@ const makeCrateStore = Effect.gen(function* () {
   );
 
   const setAside = Effect.fn("CrateStore.setAside")(
-    function* (albumKey: AlbumKey) {
+    function* (albumKey: AlbumKey, next?: AlbumKey) {
       const sleeve = yield* front;
       if (sleeve?.albumKey !== albumKey) return yield* new SleeveNotCurrent({ albumKey });
+      if (next !== undefined && next !== albumKey) {
+        // It takes the place of the front record. One that a dig let go of just now stays out.
+        yield* sql`
+          UPDATE sleeves SET aside_at = NULL, rank = (SELECT rank FROM sleeves WHERE album_key = ${albumKey})
+          WHERE album_key = ${next} AND removed_at IS NULL AND NOT EXISTS (
+            SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key AND retracted_at IS NULL
+          )
+        `;
+      }
       yield* sql`
         UPDATE sleeves SET aside_at = ${DateTime.formatIso(yield* DateTime.now)},
           rank = (SELECT max(rank) + 1 FROM sleeves)

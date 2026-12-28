@@ -1,5 +1,6 @@
-import type { Crate, Direction, Follow, ThreadRef } from "@picky/contracts";
+import type { Answer, Crate, Direction, Follow, Match, ThreadRef } from "@picky/contracts";
 import { shortName } from "@picky/contracts";
+import { DateTime } from "effect";
 import type { Html } from "effect/ui/html";
 
 import { icon } from "../ui/icon.ts";
@@ -7,6 +8,11 @@ import { briefText } from "./direction.ts";
 
 /** How many followed threads the panel lists at once. The rest is one press away. */
 const MOST_LISTED = 2;
+/** How many answers the list names. They come up by themselves after these. */
+const MOST_ANSWERS = 8;
+
+const nameOf = ({ artist, title }: { readonly artist: string; readonly title: string }) =>
+  `${shortName(title)} by ${shortName(artist)}`;
 
 const waitingText = (count: number) => (count === 0 ? "" : `${count} waiting`);
 
@@ -14,23 +20,66 @@ const waitingText = (count: number) => (count === 0 ? "" : `${count} waiting`);
 const isSeeking = (direction: Direction | null) => direction !== null && direction.reading.search !== "";
 
 /** Whether the record on top is what one request asked for. Each request answers for itself. */
-export interface Answer {
-  readonly fits: boolean;
+export interface Verdict {
+  /** A guess fits as well, but nobody can check it. */
+  readonly fits: "yes" | "guess" | "no";
   readonly text: string;
 }
 
-/** How the crate answers the direction, or `undefined` when that says only what to leave out or how to look. */
-export const directionAnswer = ({ dig, direction, sleeve, steering }: Crate): Answer | undefined => {
-  if (sleeve === null || !isSeeking(direction)) return undefined;
-  const { currentFits, waiting } = steering;
-  if (currentFits) {
-    return { fits: true, text: ["This record fits", waitingText(waiting)].filter(Boolean).join(" · ") };
+/** Why a record answers, with what the catalog says apart from what Picky guesses. */
+const matchText = ({ facts, guesses }: Match) =>
+  [
+    facts.join(", "),
+    guesses.length === 0 ? "" : `${facts.length === 0 ? "A guess" : "mood guess"}: ${guesses.join(", ")}`,
+  ]
+    .filter((part) => part !== "")
+    .join(" · ");
+
+/** What is known about the mood of the record on top, when the catalog says that the rest fits. */
+export const moodAnswer = ({ facts, guesses, unheard }: Match) => {
+  if (facts.length === 0) return "";
+  if (guesses.length > 0) return `Mood guess: ${guesses.join(", ")}`;
+  return unheard.length === 0 ? "" : `Mood unknown: nothing says ${unheard.join(", ")}`;
+};
+
+/** Why nothing that fits is here yet. */
+const missingText = ({ dig }: Crate) => {
+  const { digging, last, nextTryAt, progress } = dig;
+  if (digging) {
+    return progress === null || progress.looked === 0
+      ? "Digging for some…"
+      : `Digging for some… ${progress.looked} looked at`;
   }
-  if (waiting > 0) return { fits: false, text: `Not this record · ${waitingText(waiting)}` };
+  if (last === null || last.problem === null) return "Nothing in the crate fits yet";
+  return nextTryAt === null
+    ? "The last dig failed"
+    : `The last dig failed. Next try at ${DateTime.formatLocal(nextTryAt, { timeStyle: "medium" })}`;
+};
+
+/** How the crate answers the direction, or `undefined` when that says only what to leave out or how to look. */
+export const directionAnswer = (crate: Crate): Verdict | undefined => {
+  const { direction, sleeve, steering } = crate;
+  const { answers, match } = steering;
+  if (!isSeeking(direction)) return undefined;
+  if (sleeve !== null && match !== null) {
+    return match.facts.length > 0
+      ? { fits: "yes", text: `This record fits: ${match.facts.join(", ")}` }
+      : { fits: "guess", text: `This record may fit, a guess: ${match.guesses.join(", ")}` };
+  }
+  const missing = answers.length > 0 ? "" : missingText(crate);
   return {
-    fits: false,
-    text: `Not this record · ${dig.digging ? "Digging for some…" : "Nothing in the crate fits yet"}`,
+    fits: "no",
+    text: [sleeve === null ? "" : "Not this record", missing].filter((text) => text !== "").join(" · "),
   };
+};
+
+/** How many records wait for the direction, and how many of those by a guess. */
+export const answersText = (answers: ReadonlyArray<Answer>) => {
+  const guesses = answers.filter(({ match }) => match.guesses.length > 0).length;
+  // With only a mood to go by, nobody can say that one fits.
+  if (answers.every(({ match }) => match.facts.length === 0)) return `${answers.length} waiting may fit`;
+  const count = `${answers.length} waiting ${answers.length === 1 ? "fits" : "fit"}`;
+  return guesses === 0 ? count : `${count}, ${guesses} with a mood guess`;
 };
 
 /** What a direction without a search does. */
@@ -47,12 +96,12 @@ const quietText = (direction: Direction | null) =>
         .join(" ");
 
 /** How the crate answers one followed thread. */
-export const followAnswer = ({ here, waiting }: Follow, { sleeve }: Crate): Answer => {
+export const followAnswer = ({ here, waiting }: Follow, { sleeve }: Crate): Verdict => {
   const more = waitingText(waiting);
-  if (here) return { fits: true, text: ["On this record", more].filter(Boolean).join(" · ") };
-  if (waiting > 0) return { fits: false, text: sleeve === null ? more : `Not on this record · ${more}` };
+  if (here) return { fits: "yes", text: ["On this record", more].filter(Boolean).join(" · ") };
+  if (waiting > 0) return { fits: "no", text: sleeve === null ? more : `Not on this record · ${more}` };
   // A dig looks for a few of them at a time, so do not promise that this one is among those.
-  return { fits: false, text: "None in the crate yet" };
+  return { fits: "no", text: "None in the crate yet" };
 };
 
 /** What the closed part of the list holds, without hiding that this record is on one of them. */
@@ -69,22 +118,25 @@ export const steeringPanel = <M>(
     readonly isBusy: boolean;
     readonly onClear: M;
     readonly onSkip: M;
+    /** Brings up one of the waiting records. The one on top waits at the back. */
+    readonly onJump: (answer: Answer) => M;
     readonly onDig: M;
     readonly onUnfollow: (thread: ThreadRef) => M;
   },
 ) => {
   const { dig, direction, next, sleeve, steering } = crate;
-  const { currentFits, following, nextFits, waiting } = steering;
+  const { answers, currentFits, following, hasMeaning, match, nextFits, waiting } = steering;
   if (direction === null && following.length === 0) return null;
-  const isAsking = isSeeking(direction) || following.length > 0;
-  const isMissing = sleeve !== null && !currentFits && isAsking;
   const answered = directionAnswer(crate);
+  const mood = match === null ? "" : moodAnswer(match);
   const quiet = quietText(direction);
   // Those on the record in view come first, so what is said about it is never hidden.
   const sorted = following.toSorted((a, b) => Number(b.here) - Number(a.here));
   const rest = sorted.slice(MOST_LISTED);
-  const verdict = ({ fits, text }: Answer) =>
-    h.span.class(fits ? "answer fits" : "answer").children(fits && icon(h, "check"), h.span(text));
+  const verdict = ({ fits, text }: Verdict) =>
+    h.span
+      .class(fits === "yes" ? "answer fits" : "answer")
+      .children(fits === "yes" && icon(h, "check"), h.span(text));
 
   const followed = (follow: Follow) =>
     h.li
@@ -102,35 +154,85 @@ export const steeringPanel = <M>(
         verdict(followAnswer(follow, crate)),
       );
 
-  /** The way to what was asked for, when the record on top is something else. */
-  const onward = () =>
-    isMissing && nextFits && next !== null
-      ? h.div
-          .key("skip")
-          .class("onward")
-          .children(
-            h.p("Next: ", h.strong(shortName(next.title)), ` by ${shortName(next.artist)}`),
-            h.button
-              .class("outlined primary")
-              .attrs({ type: "button", title: "Keeps this record for later, without a vote" })
-              .disabled(options.isBusy)
-              .on("click", options.onSkip)
-              .children("Skip to it"),
-          )
-      : isMissing &&
-        !dig.digging &&
-        waiting === 0 &&
-        h.div
-          .key("dig")
-          .class("onward")
-          .children(
-            h.p("This record stays until you decide."),
-            h.button
-              .class("outlined")
-              .attr("type", "button")
-              .on("click", options.onDig)
-              .children("Dig for some"),
-          );
+  const way = (key: string, says: string, does: string, message: M) =>
+    h.div
+      .key(key)
+      .class("onward")
+      .children(
+        h.p(says),
+        h.button
+          .class("outlined primary")
+          .attrs({ type: "button", title: "Keeps this record for later, without a vote" })
+          .disabled(options.isBusy)
+          .on("click", message)
+          .children(does),
+      );
+  const digForSome = () =>
+    h.div
+      .key("dig")
+      .class("onward")
+      .children(
+        h.p("This record stays until you decide."),
+        h.button.class("outlined").attr("type", "button").on("click", options.onDig).children("Dig for some"),
+      );
+
+  /** The way to what the direction asks for: any answer first, and from one without a mood to one with. */
+  const towardsAnswer = () => {
+    if (sleeve === null) return false;
+    const [first] = answers;
+    if (match === null) {
+      if (first !== undefined)
+        return way("skip", `Next: ${nameOf(first)}`, "Skip to it", options.onJump(first));
+      return !dig.digging && digForSome();
+    }
+    const guess =
+      match.guesses.length > 0 ? undefined : answers.find((other) => other.match.guesses.length > 0);
+    return (
+      guess !== undefined &&
+      way("guess", `Closer to the mood, a guess: ${nameOf(guess)}`, "Try it", options.onJump(guess))
+    );
+  };
+
+  /** The way to a followed thread, when the record on top is on none. */
+  const towardsThread = () => {
+    if (sleeve === null || currentFits) return false;
+    if (nextFits && next !== null) return way("skip", `Next: ${nameOf(next)}`, "Skip to it", options.onSkip);
+    return !dig.digging && waiting === 0 && digForSome();
+  };
+
+  /** All that waits for the direction, each with why, so a find by meaning is one press away. */
+  const answerList = () =>
+    h.details
+      .key("answers")
+      .class("rest answers")
+      .children(
+        h.summary.class("link").children(answersText(answers)),
+        h.ul.children(
+          answers
+            .slice(0, MOST_ANSWERS)
+            .map((other) =>
+              h.li
+                .key(other.albumKey)
+                .children(
+                  h.button
+                    .class("link")
+                    .attrs({ type: "button", title: "Bring it up now", dir: "auto" })
+                    .disabled(options.isBusy)
+                    .on("click", options.onJump(other))
+                    .children(nameOf(other)),
+                  h.span.children(matchText(other.match)),
+                ),
+            ),
+        ),
+        answers.length > MOST_ANSWERS &&
+          h.p.key("more").children(`${answers.length - MOST_ANSWERS} more come up after these.`),
+        direction !== null &&
+          direction.reading.moods.length > 0 &&
+          !hasMeaning &&
+          h.p
+            .key("meaning")
+            .children("No search by meaning is set up, so moods are guessed from titles and tags."),
+      );
 
   return h.section
     .key("steering")
@@ -149,9 +251,11 @@ export const steeringPanel = <M>(
                 h.button.class("link").attr("type", "button").on("click", options.onClear).children("Clear"),
               ),
             h.p.class("request-reading").children(briefText(direction)),
-            answered !== undefined && verdict(answered),
+            answered !== undefined && answered.text !== "" && verdict(answered),
+            mood !== "" && h.p.key("mood").class("mood").children(mood),
             quiet !== "" && h.p.key("quiet").children(quiet),
-            isSeeking(direction) && onward(),
+            isSeeking(direction) && towardsAnswer(),
+            answers.length > 0 && answerList(),
           ),
       following.length > 0 &&
         h.div
@@ -167,7 +271,7 @@ export const steeringPanel = <M>(
                   h.summary.class("link").children(restText(rest)),
                   h.ul.children(rest.map(followed)),
                 ),
-            !isSeeking(direction) && onward(),
+            !isSeeking(direction) && towardsThread(),
           ),
     );
 };

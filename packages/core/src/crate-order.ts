@@ -1,8 +1,16 @@
-import { type AlbumKey, CRATE_VOTES, type Lane, labelOf, type Release, type VoteId } from "@picky/contracts";
+import {
+  type AlbumKey,
+  albumKeyOf,
+  CRATE_VOTES,
+  type Lane,
+  labelOf,
+  type Release,
+  type VoteId,
+} from "@picky/contracts";
 
 import { readDirection } from "./direction.ts";
 import { handwritten } from "./fixture.ts";
-import { type Found, type Note, writeNote } from "./notes.ts";
+import { type Found, type Note, STALE, writeNote } from "./notes.ts";
 import type { SearchPath } from "./plan.ts";
 import {
   type Judgement,
@@ -24,6 +32,8 @@ import {
 
 /** Waiting records past this many are let go. A later dig can find them again. */
 const MOST_WAITING = 24;
+/** With this many others waiting, a find for an earlier request is no longer needed. */
+const ENOUGH = 6;
 /** One record in this many comes from further away, so the crate keeps asking questions. */
 const SURPRISE_EVERY = 5;
 /** How many records back a repeated artist, label or reason still counts. */
@@ -139,6 +149,8 @@ export const arrangeCrate = (
   listener: Listener,
   judgement: Judgement,
   front: "read" | "unread" = "read",
+  /** Whether a dig just ended. Then finds for an earlier request make room, unless that leaves too few. */
+  isSettled = false,
 ): {
   readonly order: ReadonlyArray<AlbumKey>;
   readonly remove: ReadonlyArray<AlbumKey>;
@@ -155,6 +167,7 @@ export const arrangeCrate = (
     .map((sleeve) => {
       const { about, lane, weight } = writeNote(sleeve.release, foundOf(sleeve), listener, judgement);
       const fits = judgement.fits(sleeve);
+      const match = judgement.matchOf(sleeve.release, sleeve.origin);
       return {
         sleeve,
         about,
@@ -164,7 +177,9 @@ export const arrangeCrate = (
         score:
           judgement.score(sleeve.release) +
           weight +
-          (fits && !judgement.isAsked(sleeve.release) ? 1.5 : 0) -
+          (fits && !judgement.isAsked(sleeve.release) ? 1.5 : 0) +
+          // Of two that have the facts, the one that may have the mood too comes first.
+          (match !== undefined && match.facts.length > 0 && match.guesses.length > 0 ? 1 : 0) -
           // One more by a leader the listener already has is the least of discoveries.
           (!fits && liked.some(({ release }) => isSameArtist(release, sleeve.release)) ? 1.2 : 0),
       };
@@ -225,8 +240,13 @@ export const arrangeCrate = (
     ordered.push(next.candidate);
   }
 
+  const queue = ordered.slice(current === undefined ? 0 : 1);
+  // Found for something the listener no longer asks for, and nothing else speaks for it.
+  const fresh = queue.filter(({ about }) => about !== STALE);
   const kept = [
-    ...ordered.map(({ sleeve }) => sleeve).slice(current === undefined ? 0 : 1, MOST_WAITING),
+    ...(isSettled && fresh.length >= ENOUGH ? fresh : queue)
+      .map(({ sleeve }) => sleeve)
+      .slice(0, MOST_WAITING),
     // The listener was told that these wait, so they do, even when a request now rules them out.
     ...rest.filter(({ isAside, release }) => isAside && !isOwned(release)),
   ];
@@ -276,29 +296,40 @@ export interface Candidate {
   readonly score: number;
 }
 
+/** How many albums a search for a mood may offer. After the closest ones it is only guessing. */
+const MOST_MOODY = 12;
+
+interface Line {
+  readonly path: SearchPath;
+  readonly releases: ReadonlyArray<Release>;
+  /** Whether the search by meaning found these for a mood. */
+  readonly isMeant: boolean;
+  taken: number;
+}
+
 /**
- * Chooses which finds to look at closely, in order. Paths take turns, so one
- * line of thought cannot fill the crate.
+ * Chooses which finds to look at closely, one at a time, while more of them
+ * come in. The path that had the fewest turns is next, so one line of thought
+ * cannot fill the crate, and one that answers late still gets its share.
  */
-export const chooseCandidates = (
-  finds: ReadonlyArray<{ readonly path: SearchPath; readonly releases: ReadonlyArray<Release> }>,
-  listener: Listener,
-  judgement: Judgement,
-  limit: number,
-): ReadonlyArray<Candidate> => {
+export const makeChooser = (listener: Listener, judgement: Judgement) => {
   const known = knownAlbums(listener);
   const { votes, waiting } = listener;
   const judged = votes.filter(({ verdict }) => verdict === "like");
   const here = [...waiting, ...judged].map((entry) => entry.release);
-  const leaderOf = makeLeaderKeys(
-    [...here, ...finds.flatMap(({ releases }) => releases)].map(({ artist }) => artist),
-  );
-  const leaders = new Set(
-    here.filter((release) => !isVarious(release)).map(({ artist }) => leaderOf(artist)),
-  );
+  const lines: Array<Line> = [];
+  /** The artists chosen so far. */
+  const chosen: Array<string> = [];
+  let familiar = 0;
+  let leaderOf = makeLeaderKeys([]);
+  let leaders = new Set<string>();
+  /** The finds of each path that are still to be had, best first. */
+  let open = new Map<Line, Array<Candidate>>();
+
   /** Another record by a leader who is already in the crate or liked. */
   const isMoreOfTheSame = (release: Release) => leaders.has(leaderOf(release.artist));
-  const lines = finds.map(({ path, releases }) =>
+
+  const candidatesOf = ({ path, releases }: Line) =>
     releases
       .filter((release) => isAlbum(release) && !judgement.isUnwanted(release))
       .filter((release) => path.isName !== true || judgement.named(release) !== undefined)
@@ -315,33 +346,76 @@ export const chooseCandidates = (
           (1 - index / releases.length) * 1.5 -
           (isVarious(release) || /Compilation/i.test(release.pressing ?? "") ? 2 : 0),
       }))
-      .toSorted((a, b) => b.score - a.score),
-  );
-  const chosen: Array<Candidate> = [];
-  const artists = new Map<string, number>();
-  let familiar = 0;
-  const take = (line: Array<Candidate>): Candidate | undefined => {
-    for (let candidate = line.shift(); candidate !== undefined; candidate = line.shift()) {
+      .toSorted((a, b) => b.score - a.score);
+
+  /** The albums a search for a mood came closest to, each once, in its own order. */
+  const closest = (releases: ReadonlyArray<Release>) => {
+    const albums = new Set<string>();
+    return releases.filter((release) => {
+      if (!isAlbum(release) || judgement.isUnwanted(release)) return false;
+      const key = albumKeyOf(release.source);
+      return !albums.has(key) && albums.size < MOST_MOODY && albums.add(key).size > 0;
+    });
+  };
+
+  const take = (line: Line): Candidate | undefined => {
+    const left = open.get(line) ?? [];
+    for (let candidate = left.shift(); candidate !== undefined; candidate = left.shift()) {
       const { path, release } = candidate;
       const artist = leaderOf(release.artist);
       const most = path.query.artist === undefined && !isAskedArtist(release, judgement) ? 1 : 3;
-      if (known.has(release) || (artists.get(artist) ?? 0) >= most) continue;
+      if (known.has(release) || chosen.filter((name) => leaderOf(name) === artist).length >= most) continue;
       if (path.lane !== "asked" && isMoreOfTheSame(release)) {
         if (familiar >= MOST_FAMILIAR) continue;
         familiar += 1;
       }
       known.add(release);
-      artists.set(artist, (artists.get(artist) ?? 0) + 1);
+      chosen.push(release.artist);
+      line.taken += 1;
       return candidate;
     }
     return undefined;
   };
+
+  return {
+    /** Offers what one path found. */
+    add: (path: SearchPath, releases: ReadonlyArray<Release>, byMeaning: boolean) => {
+      const isMeant = path.isMood === true && byMeaning;
+      lines.push({ path, releases: isMeant ? closest(releases) : releases, isMeant, taken: 0 });
+      // One search may spell a leader in a way that shows who another one meant.
+      const all = lines.flatMap((line) => line.releases);
+      leaderOf = makeLeaderKeys([...here, ...all].map(({ artist }) => artist));
+      leaders = new Set(here.filter((release) => !isVarious(release)).map(({ artist }) => leaderOf(artist)));
+      open = new Map(lines.map((line) => [line, candidatesOf(line)]));
+    },
+    /** The next one worth a closer look, or `undefined` when there is none for now. `isMeant` asks for one by mood. */
+    next: (isMeant = false): Candidate | undefined => {
+      for (const line of lines.toSorted((a, b) => a.taken - b.taken)) {
+        if (isMeant && !line.isMeant) continue;
+        const candidate = take(line);
+        if (candidate !== undefined) return candidate;
+      }
+      return undefined;
+    },
+  };
+};
+
+/** Chooses from all finds at once. */
+export const chooseCandidates = (
+  finds: ReadonlyArray<{ readonly path: SearchPath; readonly releases: ReadonlyArray<Release> }>,
+  listener: Listener,
+  judgement: Judgement,
+  limit: number,
+): ReadonlyArray<Candidate> => {
+  const chooser = makeChooser(listener, judgement);
+  for (const { path, releases } of finds) chooser.add(path, releases, false);
+  const chosen: Array<Candidate> = [];
   while (chosen.length < limit) {
-    const round = lines.map(take).filter((candidate) => candidate !== undefined);
-    if (round.length === 0) break;
-    chosen.push(...round);
+    const candidate = chooser.next();
+    if (candidate === undefined) break;
+    chosen.push(candidate);
   }
-  return chosen.slice(0, limit);
+  return chosen;
 };
 
 /** Whether the full record is what its path was looking for. Searches match names loosely. */

@@ -64,28 +64,32 @@ Migrations in `packages/storage/src/migrations.ts` are append only.
 
 A dig is a plan, some searches, some lookups and a sort. It uses no model. `packages/core/src` has one file for each step:
 
-| File             | Does                                                                              |
-| ---------------- | --------------------------------------------------------------------------------- |
-| `threads.ts`     | Splits a release into threads: styles, artists, labels, players, a place and time |
-| `taste.ts`       | Scores each thread from likes, passes, what the listener said and what they own   |
-| `direction.ts`   | Turns plain words into styles, places, years and words to leave out               |
-| `plan.ts`        | Picks the searches: what was asked, close to a like, a shared player, a side step |
-| `crate-order.ts` | Chooses which finds to look up, and sorts the waiting records                     |
-| `notes.ts`       | Writes why a record is there, only from facts in the catalog, with the evidence   |
-| `digger.ts`      | Runs digs one at a time in a scoped fiber, so they stop with the service          |
+| File             | Does                                                                               |
+| ---------------- | ---------------------------------------------------------------------------------- |
+| `threads.ts`     | Splits a release into threads: styles, artists, labels, players, a place and time  |
+| `taste.ts`       | Scores each thread from likes, passes, what the listener said and what they own    |
+| `direction.ts`   | Turns plain words into styles, genres, places, years, moods and words to leave out |
+| `mood.ts`        | Knows words for a mood, and guesses from a title and tags whether a record has it  |
+| `plan.ts`        | Picks the searches: what was asked, close to a like, a shared player, a side step  |
+| `crate-order.ts` | Chooses which finds to look up, and sorts the waiting records                      |
+| `notes.ts`       | Writes why a record is there, only from facts in the catalog, with the evidence    |
+| `digger.ts`      | Runs digs one at a time in a scoped fiber, so they stop with the service           |
 
 These rules hold:
 
 - **The front record stays.** Votes, digs and changes of taste sort only the records behind it. The listener can put it at the back without a vote; such a record stays last whatever is asked next, and does not count when Picky decides whether the crate runs low.
 - **A note says what is true now.** Sorting the crate writes the notes of the waiting records again, so a record from the first dig that fits a new direction says so, and stops saying so once the direction is cleared. The front record's note changes only when it is about something the listener asked for, or should be. `origin` keeps how each record was found. Notes that the agent wrote are kept as they are.
 - **Variety comes before more of the same.** A shared musician or label counts for more than a shared style. A record by a leader the listener already has counts for less, one dig adds at most one of those, and a search for a musician skips that leader's own records in any spelling.
-- **What was asked comes first.** A dig searches for the direction and the followed threads before anything else, and puts each find in the crate at once. It searches at most three followed threads: the newest one always, and the others in turn.
+- **What was asked comes first.** A dig searches for the direction, then for followed threads that have fewer than two waiting, then for the rest. It searches at most three followed threads: the newest one always, and the others in turn. With a direction the rest only fills up a crate that has room, or answers a new like.
+- **Nothing waits for the slowest search.** The searches for one part run at once, and lookups start as soon as the first one answers. Each find goes in the crate as it comes. When there are enough, searches that still run are given up. `makeChooser` takes turns between searches, and with a mood three places are kept for the search by meaning, which is slower than Discogs.
+- **Facts and guesses stay apart.** `Judgement.matchOf` says how a record answers the direction: `facts` are in the catalog, `guesses` are about the mood, `unheard` are the moods that nothing speaks for. With a style, place or year in the direction, a guess never replaces it. A guess takes a word in the title, two tags that lean that way, or a find by meaning. Notes, the panel and the bar all use this one answer.
+- **A direction keeps enough answers.** A dig aims for eight that wait and Picky digs again below three, unless the last dig for it found none. After a dig, finds for an earlier direction leave the crate once six others wait.
 - **Artists and labels go by id when it is known.** Two of them can have one name. Search results, collections and records stored by older versions only have names, so those are matched by name, and `settleStances` gives an older choice its id once a liked record shows which one was meant.
 - **Every pick keeps its origin.** Undoing a like takes out the waiting picks whose note relies on it, in the same transaction. A record that ever had a vote is hidden instead of deleted.
-- **A dig has a budget.** It makes at most 22 release lookups, four at a time. `pace.ts` keeps all requests to Discogs, retries included, to 54 in any minute, and answers are cached: a release for an hour, a page of search results for ten minutes. The part of a dig that nobody waits for runs with `InBackground` set, and leaves 18 of those 54 free. So the next tune or follow finds something in seconds, even right after a big dig. `InBackground` is a latch: once someone does wait, because they asked for a dig, liked something or have nothing left to judge, the running dig stops holding back.
+- **A dig has a budget.** It makes at most 22 release lookups, four at a time. `pace.ts` keeps all requests to Discogs, retries included, to 54 in any minute, less what Discogs says that others on the account sent, and answers are cached: a release for an hour, a page of search results for ten minutes. With a direction, all that comes after it runs with `InBackground` set to an `Errand`, two latches that can open while it runs. Without one, that is all but the followed threads. It leaves 24 of those 54 free, or 12 when someone looks forward to it, because they liked something or have nothing left to judge. Only a dig that was asked for as such may use them all. So the next tune or follow finds something in seconds, even right after a big dig. In a full crate a like gets a small dig, for three records.
 - **A dig never adds what the listener just ruled out.** An undo, a stance, a direction or an import goes through `Digger.retune`. The running dig is cut short, adds nothing more and starts over with the new taste. Votes go through `Digger.follow`, so none lands in the middle of such a change.
 - **A dig that is due is not forgotten.** What is left to do is kept as state, so a caller who leaves or a failure cannot lose it. Each new like gets one dig as long as nothing in the crate follows from a like.
-- **A failing catalog is left alone.** Picky waits 45 seconds, then longer each time, up to 30 minutes. Changes of taste sort the crate at once and dig after the wait. Only "Dig now" and `picky dig` skip it. A dig that found nothing new waits 5 minutes first, and a change of taste ends that wait. The page says when Picky will try again.
+- **A failing catalog is left alone.** Picky waits 20 seconds, then longer each time, up to 30 minutes. Changes of taste sort the crate at once and dig after the wait. Only "Dig now" and `picky dig` skip it. A dig that found nothing new waits 5 minutes first, and a change of taste ends that wait. The page says when Picky will try again.
 
 `ReleaseCatalog` is the port for finding releases. In live mode Discogs searches by fact and Pinecone, if there is a catalog, by meaning. Discogs stands in when Pinecone fails, and the dig reports that. Every release is looked up in Discogs before it goes in the crate, so only Discogs is required.
 
@@ -118,7 +122,7 @@ Only public catalog data is read: search and single releases from Discogs, and m
 
 The page has three routes in the URL's hash: the crate, the likes and the taste. It asks for the crate every second while a dig runs, and every 15 seconds otherwise.
 
-`Crate.steering` answers the direction and each followed thread apart, because a record can fit one and not the other. `Crate.ahead` has one entry for each waiting record, in order, and the bar at the top draws them.
+`Crate.steering` answers the direction and each followed thread apart, because a record can fit one and not the other. `steering.answers` lists the waiting records that answer the direction, each with its facts and guesses. `setAside` takes one of them as `next`, which is how the panel goes straight to it. `Crate.ahead` has one entry for each waiting record, in order, and the bar at the top draws them. `dig.progress` counts what the running dig did, and says whether it is still after what was asked or only fills up the crate.
 
 "Listen" and the votes are one dock. It stays at the bottom of a phone or a low window, and under the sleeve on a wide one, where it covers the lower part of the picture if the window is not high enough. At the bottom, `Overlay` tells the CSS how high it is, so the end of the page and whatever has the focus stop above it.
 
