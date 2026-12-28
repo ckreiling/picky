@@ -1,0 +1,37 @@
+# Everything here is offline: invented records, a scripted model and no secrets.
+# The jobs never call a connector or a paid model.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The secret scan reads the whole history.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the toolchain from mise.toml
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+      - name: Install packages
+        run: bun install --frozen-lockfile
+      - name: Format, lint, types, build and tests
+        run: bun run check
+      - name: Lint the workflows
+        run: actionlint
+      - name: Scan for secrets
+        run: gitleaks git --redact --no-banner

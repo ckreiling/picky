@@ -1,0 +1,76 @@
+import type { UnavailableReason } from "@picky/contracts";
+import { Cause, Effect, Schedule, type Schema } from "effect";
+import {
+  FetchHttpClient,
+  HttpClient,
+  type HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
+
+const USER_AGENT = "picky/0.1";
+
+/** Why a call failed, without the original error: that one holds the connector URL. */
+export interface CallFailure {
+  readonly reason: UnavailableReason;
+  /** The HTTP status, when the upstream answered with a failing one. */
+  readonly status?: number;
+}
+
+const statusReason = (status: number): UnavailableReason => {
+  if (status === 429) return "rate-limited";
+  return status >= 500 ? "upstream-failed" : "rejected";
+};
+
+const failureOf = ({ reason }: HttpClientError.HttpClientError): CallFailure => {
+  switch (reason._tag) {
+    case "StatusCodeError":
+      return { reason: statusReason(reason.response.status), status: reason.response.status };
+    case "DecodeError":
+    case "EmptyBodyError":
+      return { reason: "invalid-response" };
+    default:
+      return { reason: Cause.isTimeoutError(reason.cause) ? "timeout" : "upstream-failed" };
+  }
+};
+
+/**
+ * Sends one read to a connector and decodes the answer.
+ *
+ * Every connector shares its limits: ten seconds an attempt, twenty-five in
+ * all, two retries. Only call it with requests that are safe to repeat.
+ */
+export const call = <S extends Schema.Constraint & { readonly DecodingServices: never }>(
+  http: HttpClient.HttpClient,
+  request: HttpClientRequest.HttpClientRequest,
+  answer: S,
+): Effect.Effect<S["Type"], CallFailure> => {
+  const client = http.pipe(
+    HttpClient.filterStatusOk,
+    HttpClient.timeout("10 seconds"),
+    HttpClient.retryTransient({
+      times: 2,
+      schedule: Schedule.exponential("200 millis").pipe(
+        Schedule.jittered,
+        Schedule.while(HttpClient.retryAfterAtMost("5 seconds")),
+      ),
+    }),
+  );
+  return request.pipe(
+    HttpClientRequest.acceptJson,
+    HttpClientRequest.setHeader("user-agent", USER_AGENT),
+    client.execute,
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(answer)),
+    Effect.timeout("25 seconds"),
+    Effect.catchTags({
+      HttpClientError: (error) => Effect.fail(failureOf(error)),
+      SchemaError: () => Effect.fail<CallFailure>({ reason: "invalid-response" }),
+      TimeoutError: () => Effect.fail<CallFailure>({ reason: "timeout" }),
+    }),
+    // A redirect would carry the request away from the gateway.
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    // Spans and trace headers would record the connector URL.
+    Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+    Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+  );
+};

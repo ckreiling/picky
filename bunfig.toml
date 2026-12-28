@@ -1,0 +1,6 @@
+# Picky never reads .env files. Configuration is flags, then PICKY_* variables, then the config file,
+# then defaults. See README.md.
+env = false
+
+[install]
+exact = true

@@ -1,0 +1,262 @@
+import { assert, describe, it } from "@effect/vitest";
+import { ReleaseId } from "@picky/contracts";
+import { ReleaseCatalog } from "@picky/core";
+import { Effect, Layer, Redacted } from "effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
+
+import { ConnectorGateway, layerLiveCatalog, OpenCodeConsole } from "../src/index.ts";
+
+interface Sent {
+  readonly method: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string | undefined>>;
+  readonly body: unknown;
+}
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+
+const connection = (provider: string, upstream_host: string) => ({
+  provider,
+  upstream_host,
+  gateway_base_url: `http://sprite.internal/v1/gateway/${provider}/synthetic-connection`,
+});
+
+const everyConnector = {
+  connections: [
+    connection("custom_api", "api.discogs.com"),
+    connection("pinecone", "api.pinecone.io"),
+    connection("opencode_console", "opencode.ai"),
+  ],
+  restricted: [],
+};
+
+/** Answers from a script instead of the network, and records what was sent. */
+const scripted = (answer: (sent: Sent, count: number) => Response, list: unknown = everyConnector) => {
+  const sent: Array<Sent> = [];
+  const http = HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      if (url.pathname === "/v1/gateway/list") return HttpClientResponse.fromWeb(request, json(list));
+      const { body } = request;
+      const entry: Sent = {
+        method: request.method,
+        url: url.href,
+        headers: request.headers,
+        body: body._tag === "Uint8Array" ? JSON.parse(new TextDecoder().decode(body.body)) : undefined,
+      };
+      sent.push(entry);
+      return HttpClientResponse.fromWeb(request, answer(entry, sent.length));
+    }),
+  );
+  const layer = Layer.merge(
+    layerLiveCatalog({ index: "test index", namespace: "test-namespace" }),
+    OpenCodeConsole.layer,
+  ).pipe(Layer.provide(ConnectorGateway.layer), Layer.provide(Layer.succeed(HttpClient.HttpClient, http)));
+  return { layer, sent };
+};
+
+const release = {
+  id: 7,
+  title: "Synthetic Tides",
+  artists: [{ name: "The Placeholders (3)" }, { name: "Null Island" }],
+  year: 0,
+  country: "",
+  master_id: 0,
+  labels: [{ name: "Example (2)", catno: "EX-1" }],
+  formats: [{ name: "Vinyl", descriptions: ["LP", "Album"] }],
+  images: [{ type: "primary", uri: "https://elsewhere.example/cover.jpg" }],
+};
+
+const lookUp = Effect.gen(function* () {
+  const catalog = yield* ReleaseCatalog;
+  return yield* catalog.lookUp(ReleaseId.make(7));
+});
+
+describe("Discogs", () => {
+  it.effect("turns a release into Picky's shape and treats zero and blank as unknown", () => {
+    const { layer, sent } = scripted(() => json(release));
+    return Effect.gen(function* () {
+      assert.deepStrictEqual(yield* lookUp, {
+        source: { _tag: "Discogs", releaseId: ReleaseId.make(7), masterId: null },
+        artist: "The Placeholders, Null Island",
+        title: "Synthetic Tides",
+        year: null,
+        country: null,
+        label: "Example",
+        catalogNumber: "EX-1",
+        pressing: "Vinyl, LP, Album",
+        genres: [],
+        styles: [],
+        coverUrl: null,
+      });
+      assert.deepStrictEqual(
+        sent.map(({ method, url }) => `${method} ${new URL(url).pathname}`),
+        ["GET /v1/gateway/custom_api/synthetic-connection/releases/7"],
+      );
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("tells a missing release apart from an unavailable connector", () =>
+    Effect.gen(function* () {
+      const missing = yield* Effect.flip(lookUp).pipe(Effect.provide(scripted(() => json({}, 404)).layer));
+      assert.strictEqual(missing._tag, "ReleaseNotFound");
+      const refused = yield* Effect.flip(lookUp).pipe(Effect.provide(scripted(() => json({}, 403)).layer));
+      assert.deepInclude(refused, { _tag: "UpstreamUnavailable", reason: "rejected" });
+      const garbled = yield* Effect.flip(lookUp).pipe(
+        Effect.provide(scripted(() => json({ id: "x" })).layer),
+      );
+      assert.deepInclude(garbled, { _tag: "UpstreamUnavailable", reason: "invalid-response" });
+    }),
+  );
+
+  it.live("retries a passing failure and gives up after two retries", () =>
+    Effect.gen(function* () {
+      const recovers = scripted((_, count) => (count === 1 ? json({}, 503) : json(release)));
+      assert.strictEqual((yield* lookUp.pipe(Effect.provide(recovers.layer))).title, "Synthetic Tides");
+      assert.strictEqual(recovers.sent.length, 2);
+
+      const down = scripted(() => json({}, 503));
+      const failure = yield* Effect.flip(lookUp).pipe(Effect.provide(down.layer));
+      assert.deepInclude(failure, { _tag: "UpstreamUnavailable", reason: "upstream-failed" });
+      assert.strictEqual(down.sent.length, 3);
+    }),
+  );
+
+  it.effect("does not wait out a long rate limit", () => {
+    const { layer, sent } = scripted(() => json({}, 429, { "retry-after": "600" }));
+    return Effect.gen(function* () {
+      assert.deepInclude(yield* Effect.flip(lookUp), { reason: "rate-limited" });
+      assert.strictEqual(sent.length, 1);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("Pinecone", () => {
+  const search = Effect.gen(function* () {
+    const catalog = yield* ReleaseCatalog;
+    return yield* catalog.search("quiet piano", 3);
+  });
+
+  it.effect("sends only a bounded search, and skips entries without a name", () => {
+    const { layer, sent } = scripted(() =>
+      json({
+        matches: [
+          { _id: "12", artist: "Null Island", title: "Zero", year: 1980.0, master_id: 34.0 },
+          { _id: "13", artist: "", title: "Nameless" },
+        ],
+      }),
+    );
+    return Effect.gen(function* () {
+      const found = yield* search;
+      assert.deepStrictEqual(
+        found.map(({ source, title }) => ({ source, title })),
+        [{ source: { _tag: "Discogs", releaseId: ReleaseId.make(12), masterId: 34 }, title: "Zero" }],
+      );
+      const [request] = sent;
+      assert.strictEqual(sent.length, 1);
+      assert.match(
+        request?.url ?? "",
+        /\/indexes\/test%20index\/namespaces\/test-namespace\/documents\/search$/,
+      );
+      assert.strictEqual(request?.headers["x-pinecone-api-version"], "2026-10");
+      assert.deepInclude(request?.body, { top_k: 3 });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("says which setting is missing instead of guessing an index", () =>
+    Effect.gen(function* () {
+      const layer = layerLiveCatalog(undefined).pipe(
+        Layer.provide(ConnectorGateway.layer),
+        Layer.provide(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("no request expected")),
+          ),
+        ),
+      );
+      assert.deepInclude(yield* Effect.flip(search).pipe(Effect.provide(layer)), {
+        reason: "not-configured",
+      });
+    }),
+  );
+});
+
+const MODEL = "synthetic-model";
+const GO_URL = "http://sprite.internal/v1/gateway/custom_api/synthetic-go";
+
+const listing = { "some-plan": { models: {} }, "synthetic-plan": { models: { [MODEL]: {} } } };
+
+const chatRoute = Effect.gen(function* () {
+  const console = yield* OpenCodeConsole;
+  return yield* console.chatRoute(MODEL);
+});
+
+const withList = (list: unknown, models: unknown = listing) => scripted(() => json(models), list);
+
+const reasonFor = (list: unknown, models?: unknown) =>
+  Effect.flip(chatRoute).pipe(
+    Effect.map(({ reason }) => reason),
+    Effect.provide(withList(list, models).layer),
+  );
+
+describe("ConnectorGateway", () => {
+  it.effect("finds the chat API on the gateway, without showing its URL", () =>
+    Effect.gen(function* () {
+      const { baseUrl: url, paidBy } = yield* chatRoute;
+      assert.strictEqual(paidBy, "balance");
+      assert.match(
+        Redacted.value(url),
+        /^http:\/\/sprite\.internal\/.*\/synthetic-connection\/inference\/openai\/v1$/,
+      );
+      assert.notInclude(JSON.stringify({ url }), "synthetic-connection");
+    }).pipe(Effect.provide(withList(everyConnector).layer)),
+  );
+
+  it.effect("prefers the subscription, and never falls back from it to the balance", () =>
+    Effect.gen(function* () {
+      const go = { ...connection("custom_api", "opencode.ai"), gateway_base_url: `${GO_URL}/` };
+      const both = [...everyConnector.connections, go];
+      const { baseUrl, paidBy } = yield* chatRoute.pipe(
+        Effect.provide(withList({ connections: both }).layer),
+      );
+      assert.strictEqual(paidBy, "subscription");
+      assert.strictEqual(Redacted.value(baseUrl), `${GO_URL}/inference/go/openai/v1`);
+      assert.strictEqual(yield* reasonFor({ ...everyConnector, restricted: [go] }), "connector-restricted");
+    }),
+  );
+
+  it.effect("notices a subscription that is set up after the first request", () => {
+    const go = connection("custom_api", "opencode.ai");
+    const list = { connections: [...everyConnector.connections] };
+    return Effect.gen(function* () {
+      assert.strictEqual((yield* chatRoute).paidBy, "balance");
+      list.connections.push(go);
+      assert.strictEqual((yield* chatRoute).paidBy, "subscription");
+    }).pipe(Effect.provide(withList(list).layer));
+  });
+
+  it.effect("explains a missing, a restricted and an untrusted connector", () =>
+    Effect.gen(function* () {
+      const listed = connection("opencode_console", "opencode.ai");
+      assert.strictEqual(yield* reasonFor({ connections: [] }), "connector-missing");
+      assert.strictEqual(yield* reasonFor({ connections: [], restricted: [listed] }), "connector-restricted");
+      const elsewhere = { ...listed, gateway_base_url: "https://elsewhere.example/v1/gateway/x" };
+      assert.strictEqual(yield* reasonFor({ connections: [elsewhere] }), "invalid-response");
+    }),
+  );
+
+  it.effect("explains a model that the Console does not list", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(yield* reasonFor(everyConnector, { "some-plan": { models: {} } }), "model-missing");
+    }),
+  );
+
+  it.effect("never sends an authorization header", () => {
+    const { layer, sent } = withList(everyConnector);
+    return Effect.gen(function* () {
+      yield* chatRoute;
+      assert.strictEqual(sent.length, 1);
+      assert.isTrue(sent.every(({ headers }) => headers["authorization"] === undefined));
+    }).pipe(Effect.provide(layer));
+  });
+});

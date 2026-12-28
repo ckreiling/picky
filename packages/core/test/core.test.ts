@@ -1,0 +1,56 @@
+import { assert, describe, it } from "@effect/vitest";
+import { albumKeyOf, PickyRpcs, ReleaseId, searchCatalog } from "@picky/contracts";
+import { Effect, Schema } from "effect";
+
+import { FixtureCatalog, fixtureSleeves, ReleaseCatalog } from "../src/index.ts";
+
+const pressing = (id: number, masterId: number | null) =>
+  albumKeyOf({ _tag: "Discogs", releaseId: ReleaseId.make(id), masterId });
+
+describe("contracts", () => {
+  it("groups pressings by master, and keeps releases without one apart", () => {
+    assert.strictEqual(pressing(1, 9), pressing(2, 9));
+    assert.notStrictEqual(pressing(1, null), pressing(2, null));
+    // A master and a release can share a number without being the same album.
+    assert.notStrictEqual(pressing(9, null), pressing(1, 9));
+  });
+
+  it("bounds what a caller may search for", () => {
+    const accepts = Schema.is(searchCatalog.input);
+    assert.isTrue(accepts({ query: "dub" }));
+    assert.isFalse(accepts({ query: "" }));
+    assert.isFalse(accepts({ query: "dub", limit: 21 }));
+  });
+
+  it("gives every capability the browser needs an RPC", () => {
+    assert.sameMembers(
+      [...PickyRpcs.requests.keys()],
+      [
+        "openCrate",
+        "searchCatalog",
+        "lookUpRelease",
+        "castVote",
+        "undoVote",
+        "voteHistory",
+        "askAgent",
+        "serviceStatus",
+      ],
+    );
+  });
+});
+
+describe("the fixture catalog", () => {
+  it.effect("ranks by matching words and is honest about no match", () =>
+    Effect.gen(function* () {
+      const catalog = yield* ReleaseCatalog;
+      const [best] = yield* catalog.search("dub ambient France", 3);
+      assert.strictEqual(best?.title, "Night Ferry Dub");
+      assert.deepStrictEqual(yield* catalog.search("zzz", 3), []);
+      assert.strictEqual((yield* Effect.flip(catalog.lookUp(ReleaseId.make(999))))._tag, "ReleaseNotFound");
+    }).pipe(Effect.provide(FixtureCatalog)),
+  );
+
+  it("never poses as Discogs", () => {
+    assert.isTrue(fixtureSleeves.every(({ release }) => release.source._tag === "Fixture"));
+  });
+});
