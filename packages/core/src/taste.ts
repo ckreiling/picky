@@ -381,7 +381,8 @@ export const judgementOf = (listener: Listener): Judgement => {
         0,
       );
       const mood = moods.length === 0 ? 0 : Math.max(-1.5, Math.min(moodOf(release).score, 2.5)) * 1.2;
-      if (!isAsked(release)) return taste + (isMoodAlone ? mood : 0);
+      // Without facts the mood is the only thing that tells one find for the words from another.
+      if (!isAsked(release)) return taste + (asksFacts ? 0 : mood);
       // "Fusion that crosses into dub" is better served by a record that is both.
       const matched = stylesOf(release).filter((style) => reading?.styles.includes(style)).length;
       return taste + mood + (named(release) === undefined ? 4 : 6) + Math.max(0, matched - 1) * 0.7;

@@ -1043,6 +1043,13 @@ describe("a mood", () => {
     assert.deepInclude(loose, { facts: [], guesses: [], found: "a search for “piano” found it" });
   });
 
+  it("sorts what a search for the other words found", () => {
+    const asked = judgementOf(listener({ direction: direct("warm piano") }));
+    const loud = release(1, { styles: ["Hardcore"] });
+    const soul = release(2, { styles: ["Soul-Jazz", "Ballad"] });
+    assert.isAbove(asked.score(soul), asked.score(loud));
+  });
+
   it("counts a tag or a word once, however many moods it leans towards", () => {
     // One tag for two moods is as little as one tag for one.
     const ballads = release(1, { styles: ["Ballad"] });
