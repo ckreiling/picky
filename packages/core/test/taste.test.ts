@@ -227,6 +227,47 @@ describe("ranking", () => {
   });
 });
 
+describe("a request that rules out what is already there", () => {
+  const both = release(1, { styles: ["Fusion", "Disco"] });
+
+  it("is not answered by a record that has what it leaves out", () => {
+    const asked = listener({ direction: direct("Japanese fusion, no disco") });
+    const judgement = judgementOf(asked);
+    assert.isFalse(judgement.fits(sleeve(both)));
+    assert.isTrue(judgement.fits(sleeve(release(2))));
+    const { note } = writeNote(both, foundBy(), asked, judgement);
+    assert.match(note, /^This was here before you asked to leave out records like it\./);
+  });
+
+  it("keeps a record that the listener set aside", () => {
+    const waiting = [sleeve(release(2)), sleeve(both, {}, true), sleeve(release(3, { styles: ["Disco"] }))];
+    const asked = listener({ waiting, direction: direct("Japanese fusion, no disco") });
+    const { order, remove } = arrangeCrate(asked, judgementOf(asked));
+    assert.deepStrictEqual(order, [albumKeyOf(both.source)]);
+    assert.strictEqual(remove.length, 1);
+  });
+});
+
+const credited = (role: string) => release(2, { credits: [player(7, "Ada Example", role)] });
+
+describe("a find that connects to nothing", () => {
+  it("is not taken when the musician only engineered it", () => {
+    const credit = { artistId: 7, name: "Ada Example" };
+    const byPlayer: SearchPath = { ...path, query: { ...path.query, credit } };
+    assert.isFalse(isAsSearched(credited("Engineer"), byPlayer));
+    assert.isTrue(isAsSearched(credited("Congas"), byPlayer));
+  });
+
+  it("says which like the search began at, not that it is from the opening crate", () => {
+    const seed = release(1, { title: "Seed", styles: ["Folk"] });
+    const told = listener({ votes: [judged("like", seed)] });
+    const found = foundBy({ seeds: [albumKeyOf(seed.source)] });
+    const note = writeNote(release(2), found, told, judgementOf(told));
+    assert.match(note.note, /^A search that began at Seed, which you liked, led here/);
+    assert.strictEqual(note.lane, "close");
+  });
+});
+
 describe("choosing what to look at", () => {
   it("skips what was judged, in any pressing, and takes turns between paths", () => {
     const known = release(1);

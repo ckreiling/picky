@@ -3,7 +3,7 @@ import type { CatalogQuery } from "@picky/core";
 import { Array, Cache, type Duration, Effect, Exit, Redacted, Schema } from "effect";
 import { type HttpClient, HttpClientRequest } from "effect/http";
 
-import { call } from "./call.ts";
+import { call, type InTurn } from "./call.ts";
 import type { ConnectorGateway } from "./gateway.ts";
 import { makePace } from "./pace.ts";
 
@@ -153,13 +153,13 @@ export const makeDiscogs = Effect.fnUntraced(function* (
 ) {
   const inTurn = yield* makePace(REQUESTS_A_MINUTE, "1 minute");
   const releases = yield* Cache.makeWith(
-    (releaseId: ReleaseId) => readRelease(http, gateway)(releaseId).pipe(inTurn),
+    (releaseId: ReleaseId) => readRelease(http, gateway, inTurn)(releaseId),
     { capacity: 500, timeToLive: keepGoodAnswers("1 hour") },
   );
-  const pages = yield* Cache.makeWith(
-    (params: string) => readSearchPage(http, gateway)(params).pipe(inTurn),
-    { capacity: 300, timeToLive: keepGoodAnswers("10 minutes") },
-  );
+  const pages = yield* Cache.makeWith((params: string) => readSearchPage(http, gateway, inTurn)(params), {
+    capacity: 300,
+    timeToLive: keepGoodAnswers("10 minutes"),
+  });
   return {
     readRelease: (releaseId: ReleaseId) => Cache.get(releases, releaseId),
     searchReleases: searchReleases((params) => Cache.get(pages, params)),
@@ -168,7 +168,7 @@ export const makeDiscogs = Effect.fnUntraced(function* (
 
 /** Reads one public release. */
 const readRelease =
-  (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"]) =>
+  (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"], inTurn: InTurn) =>
   (releaseId: ReleaseId): Effect.Effect<Release, ReleaseNotFound | UpstreamUnavailable> =>
     Effect.gen(function* () {
       const base = Redacted.value(yield* gateway.baseUrl("Discogs"));
@@ -176,6 +176,7 @@ const readRelease =
         http,
         HttpClientRequest.get(`${base}/releases/${releaseId}`),
         DiscogsRelease,
+        inTurn,
       ).pipe(
         Effect.mapError(({ reason, status }) =>
           status === 404 ? new ReleaseNotFound({ releaseId }) : unavailable(reason),
@@ -237,7 +238,7 @@ const PAST_FAVOURITES = 2;
 
 /** Reads one page of search results, by the search part of its address. */
 const readSearchPage =
-  (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"]) =>
+  (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"], inTurn: InTurn) =>
   (params: string): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable> =>
     Effect.gen(function* () {
       const base = Redacted.value(yield* gateway.baseUrl("Discogs"));
@@ -247,6 +248,7 @@ const readSearchPage =
           HttpClientRequest.setUrlParams(new URLSearchParams(params)),
         ),
         SearchPage,
+        inTurn,
       ).pipe(
         // Past the last page there is nothing, which is an answer and not a fault.
         Effect.catchIf(

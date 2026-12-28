@@ -264,6 +264,13 @@ describe("ListenerStore", () => {
         assert.strictEqual((yield* direction)?.votesLeft, 11);
         yield* store.undoVote(vote.voteId);
         assert.strictEqual((yield* direction)?.votesLeft, 12);
+        // Taking back a clear, and then the vote before it, gives that vote back as well.
+        const again = yield* store.castVote(first.albumKey, "pass");
+        yield* listeners.steer(null);
+        yield* listeners.steer({ text: "dub", scope: "crate", reading, votesLeft: 11 });
+        assert.strictEqual((yield* direction)?.votesLeft, 11);
+        yield* store.undoVote(again.voteId);
+        assert.strictEqual((yield* direction)?.votesLeft, 12);
         // One that comes back after a detour has the votes it had left, and goes on from there.
         yield* listeners.steer({ text: "dub", scope: "crate", reading, votesLeft: 3 });
         yield* store.castVote(first.albumKey, "pass");

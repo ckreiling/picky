@@ -253,6 +253,28 @@ describe("Digger", () => {
     }),
   );
 
+  it.effect("adds one record without a video in a dig, also when it looks in two rounds", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        const reading = {
+          search: "dub",
+          styles: ["Dub"],
+          countries: [],
+          years: null,
+          avoid: [],
+          deep: false,
+        };
+        yield* listeners.steer({ text: "dub", scope: "lasting", reading });
+        state.albums = many(6).map((release) => Object.assign(release, { videos: [] }));
+        yield* digger.dig(true);
+        assert.strictEqual((yield* crateKeys).length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("sorts what waits after each vote, however full the crate is", () =>
     Effect.gen(function* () {
       const { layer } = yield* makeWorld;

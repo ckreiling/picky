@@ -108,6 +108,8 @@ export const VideoPanel = Html.component({
     skipped: Schema.Int,
     /** Videos YouTube wanted a sign-in for. One may be private. Two in a row are about the connection. */
     held: Schema.Array(Schema.String),
+    /** Videos that played to their end. Nothing goes back to them by itself. */
+    heard: Schema.Array(Schema.String),
     /** Counts the tries, so that a new one loads the player again. */
     attempt: Schema.Int,
   }),
@@ -122,16 +124,17 @@ export const VideoPanel = Html.component({
       state: first === undefined ? "failed" : "starting",
       skipped: 0,
       held: [],
+      heard: [],
       attempt: 0,
     }).run(HtmlCommand.focus(VideoSelect, () => Component.noop));
   },
   update: ($, message) => {
     const { broken, release } = $.props;
     const { videos } = release;
-    const { attempt, held, index, skipped } = $.model;
+    const { attempt, heard, held, index, skipped } = $.model;
     return VideoPanelMessage.match(message, {
       PickedVideo: ({ index: picked }) =>
-        $.set({ index: picked, state: "starting", skipped: 0, held: [], attempt: attempt + 1 }),
+        $.set({ index: picked, state: "starting", skipped: 0, held: [], heard: [], attempt: attempt + 1 }),
       ChangedState: ({ state, youtubeId }) => {
         // A late report about a video the listener already left changes nothing.
         if (videos[index]?.youtubeId !== youtubeId) return $.model;
@@ -139,24 +142,27 @@ export const VideoPanel = Html.component({
           const next = index + 1 < videos.length ? nextOf(videos.slice(index + 1), 0, broken) : undefined;
           return next === undefined
             ? $.evolve({ state })
-            : $.set({ index: index + 1 + next, state: "starting", skipped: 0, held: [], attempt });
+            : $.evolve({
+                index: index + 1 + next,
+                state: "starting",
+                skipped: 0,
+                held: [],
+                heard: [...heard, youtubeId],
+              });
         }
+        const next = nextOf(videos, index, [...broken, ...heard, ...held, youtubeId]);
         if (state === "gated") {
-          const next = nextOf(videos, index, [...broken, youtubeId]);
           return next === undefined || held.length > 0
             ? $.evolve({ state })
             : $.evolve({ index: next, state: "starting", held: [youtubeId] });
         }
         if (state !== "failed") return $.evolve({ state });
-        const next = nextOf(videos, index, [...broken, youtubeId]);
-        return $.set(
-          next === undefined
-            ? { index, state, skipped, held, attempt }
-            : { index: next, state: "starting", skipped: skipped + 1, held, attempt },
+        return $.evolve(
+          next === undefined ? { state } : { index: next, state: "starting", skipped: skipped + 1 },
         ).emit(VideoPanelEvents.Failed({ youtubeId }));
       },
       RequestedRetry: () =>
-        $.set({ index, state: "starting", skipped: 0, held: [], attempt: attempt + 1 }).emit(
+        $.set({ index, state: "starting", skipped: 0, held: [], heard: [], attempt: attempt + 1 }).emit(
           VideoPanelEvents.Forgot(),
         ),
       ClickedClose: () => $.emit(VideoPanelEvents.Closed()),
@@ -167,9 +173,10 @@ export const VideoPanel = Html.component({
     const { videos } = release;
     const video = videos[index];
     if (video === undefined) return h.p("There is no video for this record.");
-    const allFailed = state === "failed";
+    const isDead = state === "failed";
+    const allFailed = isDead && videos.every((other) => other === video || broken.includes(other.youtubeId));
     const passedOver =
-      skipped === 0 || allFailed
+      skipped === 0 || isDead
         ? ""
         : `Skipped ${skipped === 1 ? "a video" : `${skipped} videos`} that ${skipped === 1 ? "does" : "do"} not play here. `;
     const said =

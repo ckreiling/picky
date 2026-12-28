@@ -157,12 +157,17 @@ const makeListenerStore = Effect.gen(function* () {
       yield* sql`UPDATE directions SET cleared_at = ${now} WHERE cleared_at IS NULL`;
       if (direction === null) return;
       const reading = yield* Schema.encodeEffect(Schema.fromJsonString(Reading))(direction.reading);
+      const used = direction.votesLeft === undefined ? 0 : CRATE_VOTES - direction.votesLeft;
+      // A direction that is put back starts before the votes it had already used,
+      // so taking one of those back gives it a vote again.
       yield* sql`
         INSERT INTO directions (text, scope, reading, after_vote_id, set_at, votes_used)
         VALUES (
           ${direction.text}, ${direction.scope}, ${reading},
-          (SELECT coalesce(max(vote_id), 0) FROM votes), ${now},
-          ${direction.votesLeft === undefined ? 0 : CRATE_VOTES - direction.votesLeft}
+          coalesce((
+            SELECT vote_id FROM votes WHERE retracted_at IS NULL ORDER BY vote_id DESC LIMIT 1 OFFSET ${used}
+          ), 0), ${now},
+          max(0, ${used} - (SELECT count(*) FROM votes WHERE retracted_at IS NULL))
         )
       `;
     },

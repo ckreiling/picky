@@ -76,12 +76,12 @@ A dig is a plan, some searches, some lookups and a sort. It uses no model. `pack
 
 These rules hold:
 
-- **The front record stays.** Votes, digs and changes of taste sort only the records behind it. The listener can put it at the back without a vote; such a record stays last, and does not count when Picky decides whether the crate runs low.
+- **The front record stays.** Votes, digs and changes of taste sort only the records behind it. The listener can put it at the back without a vote; such a record stays last whatever is asked next, and does not count when Picky decides whether the crate runs low.
 - **A note says what is true now.** Sorting the crate writes the notes of the waiting records again, so a record from the first dig that fits a new direction says so, and stops saying so once the direction is cleared. The front record's note changes only when it answers a request, or did. `origin` keeps how each record was found. Notes that the agent wrote are kept as they are.
 - **Variety comes before more of the same.** A shared musician or label counts for more than a shared style. A record by a leader the listener already has counts for less, one dig adds at most one of those, and a search for a musician skips that leader's own records in any spelling.
 - **What was asked comes first.** A dig searches for the direction and the followed threads before anything else, and puts each find in the crate at once.
 - **Every pick keeps its origin.** Undoing a like takes out the waiting picks whose note relies on it, in the same transaction. A record that ever had a vote is hidden instead of deleted.
-- **A dig has a budget.** It makes at most 22 release lookups, four at a time. `pace.ts` keeps all requests to Discogs under 54 in any minute, and answers are cached: a release for an hour, a page of search results for ten minutes.
+- **A dig has a budget.** It makes at most 22 release lookups, four at a time. `pace.ts` keeps all requests to Discogs, retries included, to 54 in any minute, and answers are cached: a release for an hour, a page of search results for ten minutes.
 - **A dig never adds what the listener just ruled out.** An undo, a stance, a direction or an import goes through `Digger.retune`. The running dig is cut short, adds nothing more and starts over with the new taste. Votes go through `Digger.follow`, so none lands in the middle of such a change.
 - **A dig that is due is not forgotten.** What is left to do is kept as state, so a caller who leaves or a failure cannot lose it. Each new like gets one dig as long as nothing in the crate follows from a like.
 - **A failing catalog is left alone.** Picky waits 45 seconds, then longer each time, up to 30 minutes. Changes of taste sort the crate at once and dig after the wait. Only "Dig now" and `picky dig` skip it. A dig that found nothing new waits 5 minutes first, and a change of taste ends that wait. The page says when Picky will try again.

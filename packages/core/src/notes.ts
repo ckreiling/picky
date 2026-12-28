@@ -480,6 +480,22 @@ export const writeNote = (
   // The agent wrote its note in a conversation, for a reason these rules do not know.
   if (own !== null && lane === "asked") return asWritten();
 
+  // Nothing ruled out is ever added, so this one was here first, on top or set aside.
+  if (judgement.isUnwanted(release)) {
+    return say(
+      lane,
+      plain(
+        "ruled-out",
+        join(
+          "This was here before you asked to leave out records like it.",
+          sentence(pressing(release), filedUnder(release)),
+          whoPlays(release),
+        ),
+        ["You asked to leave out records like this"],
+      ),
+    );
+  }
+
   const tie = bestTie(release, listener, told);
   const leader = judgement.followed(release);
   const followed = leader === undefined ? undefined : onFollowed(release, leader, listener);
@@ -542,12 +558,15 @@ export const writeNote = (
   const seed = listener.votes.find(
     ({ albumKey, verdict }) => verdict === "like" && found.seeds.includes(albumKey),
   );
-  if (byMeaning && seed !== undefined) {
-    return say("close", {
+  if (lane !== "wildcard" && seed !== undefined) {
+    const led = byMeaning
+      ? `The catalog describes this much like ${titleOf(seed.release)}, which you liked`
+      : `A search that began at ${titleOf(seed.release)}, which you liked, led here`;
+    return say(lane === "side-step" ? "side-step" : "close", {
       ...plain(
         `album:${seed.albumKey}`,
         join(
-          `The catalog describes this much like ${titleOf(seed.release)}, which you liked, though they share no player, label or style.`,
+          `${led}, though they share no player, label or style.`,
           sentence(pressing(release), filedUnder(release)),
           whoPlays(release),
         ),

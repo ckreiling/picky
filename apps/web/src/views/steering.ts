@@ -7,15 +7,24 @@ import { lastingText, readingText } from "./direction.ts";
 
 const count = (records: number) => `${records} ${records === 1 ? "record" : "records"}`;
 
-/** Whether there is something to find, and not only something to leave out. */
+/** Whether there is something to find, and not only something to leave out or a way to look. */
 const isSeeking = (direction: Direction | null, following: ReadonlyArray<ThreadRef>) =>
-  following.length > 0 || (direction !== null && (direction.reading.search !== "" || direction.reading.deep));
+  following.length > 0 || (direction !== null && direction.reading.search !== "");
 
 /** How the crate answers what the listener asked for, starting with the record they look at. */
 export const answerText = ({ dig, direction, next, sleeve, steering }: Crate) => {
   const { currentFits, following, nextFits, waiting } = steering;
   if (sleeve === null) return "";
-  if (!isSeeking(direction, following)) return "Records like that are left out from the next one on.";
+  if (!isSeeking(direction, following)) {
+    return [
+      direction?.reading.deep === true ? "Every dig now looks past the records everyone wants." : "",
+      (direction?.reading.avoid.length ?? 0) > 0
+        ? "Records like that are left out from the next one on."
+        : "",
+    ]
+      .filter((text) => text !== "")
+      .join(" ");
+  }
   if (currentFits) {
     return waiting === 0
       ? `This record fits.${dig.digging ? " Digging for more like it…" : ""}`

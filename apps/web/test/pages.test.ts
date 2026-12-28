@@ -73,6 +73,29 @@ describe("VideoPanel", () => {
 
 const read = (message: object) => readReport(JSON.stringify(message));
 
+describe("VideoPanel, after a video was heard", () => {
+  it.effect("does not go back to it when the next one is held back", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([]);
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "ended" });
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "gated" });
+      s.expect(HtmlLocator.role("combobox")).toHaveValue("1").expect(button("Try again")).toExist();
+    }),
+  );
+
+  it.effect("nor when the next one is dead, and does not say that none plays", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([]);
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "ended" });
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "failed" });
+      s.emitted(VideoPanelEvents.Failed({ youtubeId: "bbbbbbbbbbb" }));
+      s.expect(HtmlLocator.role("status")).toHaveText(
+        "This video does not play here. YouTube itself may still have it.",
+      );
+    }),
+  );
+});
+
 describe("readReport", () => {
   it("understands what YouTube's player says, and nothing else", () => {
     assert.deepStrictEqual(read({ event: "onError", info: 150 }), { state: undefined, refusal: "failed" });

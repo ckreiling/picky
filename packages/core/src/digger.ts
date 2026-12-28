@@ -67,6 +67,8 @@ interface Pause {
 
 /** What one attempt found out so far. It outlives an attempt that is cut short. */
 interface Tally {
+  /** How many records without a video it added. */
+  silent: number;
   readonly placed: Array<AlbumKey>;
   readonly byMeaning: Set<AlbumKey>;
   looked: number;
@@ -258,8 +260,12 @@ const make = Effect.gen(function* () {
       }
       yield* put(ready.slice(0, goal - placed.length));
     }
-    const room = Math.min(MOST_SILENT, goal - placed.length);
-    if (room > 0) yield* put(silent.slice(0, room));
+    const room = Math.min(MOST_SILENT - tally.silent, goal - placed.length);
+    if (room > 0) {
+      const before = placed.length;
+      yield* put(silent.slice(0, room));
+      tally.silent += placed.length - before;
+    }
   });
 
   /** Puts off the next dig. The listener is told when it comes, so one that was due stays due. */
@@ -308,6 +314,7 @@ const make = Effect.gen(function* () {
     }
     const goal = Math.max(FULL - waiting, force ? FRESH : 0);
     const tally: Tally = {
+      silent: 0,
       placed: [],
       byMeaning: new Set(),
       looked: 0,

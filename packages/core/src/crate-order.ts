@@ -3,7 +3,7 @@ import { type AlbumKey, type Lane, labelOf, type Release } from "@picky/contract
 import { type Found, type Note, writeNote } from "./notes.ts";
 import type { SearchPath } from "./plan.ts";
 import { type Judgement, knownAlbums, type Listener, ownedAlbums, type Waiting } from "./taste.ts";
-import { isOn, isSameArtist, isVarious, makeLeaderKeys } from "./threads.ts";
+import { isOn, isSameArtist, isVarious, makeLeaderKeys, peopleOf } from "./threads.ts";
 
 /** Waiting records past this many are let go. A later dig can find them again. */
 const MOST_WAITING = 24;
@@ -119,8 +119,8 @@ export const arrangeCrate = (
 
   const kept = [
     ...ordered.map(({ sleeve }) => sleeve).slice(current === undefined ? 0 : 1, MOST_WAITING),
-    // The listener asked to see these later, so they stay whatever else is found.
-    ...wanted.filter(({ isAside }) => isAside),
+    // The listener was told that these wait, so they do, even when a request now rules them out.
+    ...rest.filter(({ isAside, release }) => isAside && !isOwned(release)),
   ];
   const keeps = new Set(kept.map(({ albumKey }) => albumKey));
 
@@ -241,7 +241,8 @@ export const isAsSearched = (release: Release, { query, thread }: SearchPath) =>
   const { credit } = query;
   if (
     credit !== undefined &&
-    ![...release.credits, ...release.leaders].some(({ artistId }) => artistId === credit.artistId)
+    // Playing on it, not engineering it: the note names what they play.
+    !peopleOf(release).some(({ artistId }) => artistId === credit.artistId)
   ) {
     return false;
   }

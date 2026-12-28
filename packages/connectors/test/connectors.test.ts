@@ -265,6 +265,26 @@ describe("the pace of requests", () => {
   });
 });
 
+describe("the pace of retries", () => {
+  it.effect("counts every attempt against Discogs' limit, not every question", () => {
+    const { layer, sent } = scripted(() => json({}, 503));
+    return Effect.gen(function* () {
+      const catalog = yield* ReleaseCatalog;
+      const many = yield* Effect.forkChild(
+        Effect.forEach(
+          Array.from({ length: 40 }, (_, index) => ReleaseId.make(index + 100)),
+          (id) => Effect.exit(catalog.lookUp(id)),
+          { concurrency: 40 },
+        ),
+      );
+      yield* TestClock.adjust("59 seconds");
+      assert.isAtMost(sent.length, 54);
+      yield* TestClock.adjust("5 minutes");
+      yield* Fiber.join(many);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
 describe("Pinecone", () => {
   const search = Effect.gen(function* () {
     const catalog = yield* ReleaseCatalog;

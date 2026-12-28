@@ -160,8 +160,13 @@ export const judgementOf = (listener: Listener): Judgement => {
   const wanted = listener.stances.filter(({ stance }) => stance === "more").map(({ thread }) => thread);
   const followed = (release: Release) => wanted.find((thread) => isOn(release, thread));
 
+  const isUnwanted = (release: Release) =>
+    spoken.some((thread) => stances.get(thread.id) === "pause" && isOn(release, thread)) ||
+    [...stylesOf(release), release.country ?? ""].some((name) => avoided.has(name.toLowerCase()));
+
   const isAsked = (release: Release) => {
-    if (reading === undefined) return false;
+    // "Fusion, no disco" is not answered by a record that is both.
+    if (reading === undefined || isUnwanted(release)) return false;
     const { countries, styles, years } = reading;
     if (styles.length === 0 && countries.length === 0 && years === null) return false;
     return (
@@ -175,14 +180,13 @@ export const judgementOf = (listener: Listener): Judgement => {
     isAsked,
     followed,
     fits: ({ origin, release }) =>
-      isAsked(release) ||
-      followed(release) !== undefined ||
-      // Words that name no style or place can only be answered by the search for them.
-      (listener.direction !== null && origin?.direction === listener.direction.text),
+      !isUnwanted(release) &&
+      (isAsked(release) ||
+        followed(release) !== undefined ||
+        // Words that name no style or place can only be answered by the search for them.
+        (listener.direction !== null && origin?.direction === listener.direction.text)),
     stanceOf: (thread) => stances.get(thread.id) ?? "auto",
-    isUnwanted: (release) =>
-      spoken.some((thread) => stances.get(thread.id) === "pause" && isOn(release, thread)) ||
-      [...stylesOf(release), release.country ?? ""].some((name) => avoided.has(name.toLowerCase())),
+    isUnwanted,
     score: (release) => {
       const byKind = new Map<ThreadKind, Array<number>>();
       const own = threadsOf(release);
