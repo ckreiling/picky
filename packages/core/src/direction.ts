@@ -148,7 +148,10 @@ export const wordsToFind = (text: string) => wordsOf(text).filter((word) => !FIL
 const REFUSAL =
   /\b(?:no more|nothing|not so much|less|fewer|without|avoid|skip|except|not|no)\b(?<what>[^.,;!?]*?)(?=$|[.,;!?]|\b(?:but|more|just|only|please)\b)/gi;
 
-const DECADE_NAME = new RegExp(`\\b(?:${Object.keys(DECADES).join("|")})\\b`, "gi");
+const DECADE_NAME = new RegExp(
+  `(?:\\b(?:early|mid|late)[\\s-]+)?(?:the\\s+)?\\b(?:${Object.keys(DECADES).join("|")})\\b`,
+  "gi",
+);
 
 /** Whether some words say more than styles, places and years, so that they may be a name. */
 export const mayBeName = (search: string) =>

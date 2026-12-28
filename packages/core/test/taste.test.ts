@@ -345,7 +345,9 @@ describe("a request for a name", () => {
 
   it("finds a title that is a number, but not a year", () => {
     assert.match(answerTo("21", release(1, { title: "21" })) ?? "", /This one is called 21\./);
-    assert.isUndefined(answerTo("the 70s", release(1, { title: "The 70s", year: 1999 })));
+    for (const title of ["The 70s", "Late Seventies", "The Early Seventies", "Late 70's", "1975"]) {
+      assert.isUndefined(answerTo(title, release(1, { title, year: 1999 })), title);
+    }
   });
 
   it("finds a title with a style in it, before what is only in that style", () => {
@@ -469,6 +471,12 @@ describe("what an older version stored", () => {
     // What it was found for is told as it was, whether or not that is still asked for.
     const asked = { ...sleeve(liked, { lane: "asked", direction: "dub" }), voteId: VoteId.make(1) };
     assert.match(correctNotes([asked], listener({ votes }))[0]?.note ?? "", /^You asked for “dub”\./);
+    // The version before this one wrote that only in the evidence.
+    const evidence = ["Your direction: dub", "Matches: Dub"];
+    const before = { ...sleeve(liked, { lane: "asked" }), evidence, voteId: VoteId.make(1) };
+    assert.match(correctNotes([before], listener({ votes }))[0]?.note ?? "", /^You asked for “dub”\./);
+    const followed = { ...before, evidence: ["You follow: Dub"] };
+    assert.match(correctNotes([followed], listener({ votes }))[0]?.note ?? "", /^You follow Dub\./);
     const [note] = correctNotes([old], listener({ votes }));
     assert.match(note?.note ?? "", /^You liked Seed\. This one shares Dub/);
     assert.notMatch([note?.note, ...(note?.evidence ?? [])].join(" "), /none/);

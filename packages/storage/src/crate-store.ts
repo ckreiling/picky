@@ -184,11 +184,11 @@ const makeCrateStore = Effect.gen(function* () {
 
   const rewrite = Effect.fnUntraced(function* ({ albumKey, evidence, found, lane, note }: Rewritten) {
     const facts = yield* Schema.encodeEffect(SleeveRow.fields.evidence)(evidence);
-    // A record from before origins were kept gets one, so its first note is not lost.
+    // What an older version did not keep, or kept only in the note that goes now, is kept from here on.
     const origin = yield* Schema.encodeEffect(Schema.fromJsonString(Origin))({ ...found, score: 0 });
     yield* sql`
       UPDATE sleeves SET note = ${note}, evidence = ${facts}, lane = ${lane},
-        origin = coalesce(origin, ${origin})
+        origin = json_set(${origin}, '$.score', coalesce(json_extract(origin, '$.score'), 0))
       WHERE album_key = ${albumKey}
     `;
   });

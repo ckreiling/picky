@@ -12,7 +12,15 @@ import {
   ownedAlbums,
   type Waiting,
 } from "./taste.ts";
-import { isOn, isSameArtist, isSameLabel, isVarious, makeLeaderKeys, peopleOf } from "./threads.ts";
+import {
+  isOn,
+  isSameArtist,
+  isSameLabel,
+  isVarious,
+  makeLeaderKeys,
+  peopleOf,
+  threadsOf,
+} from "./threads.ts";
 
 /** Waiting records past this many are let go. A later dig can find them again. */
 const MOST_WAITING = 24;
@@ -37,6 +45,25 @@ const withoutNoLabel = (query: string) =>
     })
     .join(", ");
 
+const factAfter = (evidence: ReadonlyArray<string>, start: string) =>
+  evidence.find((fact) => fact.startsWith(start))?.slice(start.length);
+
+/** What a record was found for. The version before this one wrote that only in the evidence. */
+const askedFor = (
+  { direction, lane, own, thread }: Found,
+  evidence: ReadonlyArray<string>,
+  release: Release,
+): Pick<Found, "direction" | "thread"> => {
+  if (direction !== null || thread !== null || own !== null || (lane !== "asked" && lane !== "side-step")) {
+    return { direction, thread };
+  }
+  const name = factAfter(evidence, lane === "asked" ? "You follow: " : "You asked to explore: ");
+  return {
+    direction: lane === "asked" ? (factAfter(evidence, "Your direction: ") ?? null) : null,
+    thread: threadsOf(release).find((known) => known.name === name) ?? null,
+  };
+};
+
 /** What is known about how a waiting record was found, also when an older version stored it. */
 export const foundOf = ({ evidence, lane, note, origin, release }: Waiting): Found => {
   const found = origin ?? {
@@ -48,9 +75,11 @@ export const foundOf = ({ evidence, lane, note, origin, release }: Waiting): Fou
     own: { note, evidence },
     byMeaning: false,
   };
-  const { own, query, thread } = found;
+  const { own, query } = found;
+  const { direction, thread } = askedFor(found, evidence, release);
   return {
     ...found,
+    direction,
     query: withoutNoLabel(query),
     thread: thread?.kind === "label" && isNoLabel(thread.name) ? null : thread,
     // The agent's notes are about a request. The others on invented records come with Picky.
