@@ -61,7 +61,10 @@ const serve = Command.make("serve", serviceFlags, (flags) =>
   Command.withDescription("Run the service: web app, RPC, JSON API and agent. Stop it with Ctrl+C"),
   Command.withExamples([
     { command: "picky serve", description: "Invented records, offline, on port 8080" },
-    { command: "picky serve --mode live", description: "Real connectors, with paid inference off" },
+    {
+      command: "picky serve --mode live --no-allow-paid-inference",
+      description: "Real connectors, with paid inference off whatever the config file says",
+    },
   ]),
 );
 

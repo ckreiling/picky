@@ -10,6 +10,17 @@ export class DataDirectoryInUse extends Schema.TaggedError<
   }
 }
 
+export class DataDirectoryUnusable extends Schema.TaggedError<
+  DataDirectoryUnusable,
+  { readonly brand: unique symbol }
+>()("DataDirectoryUnusable", { directory: Schema.String, cause: Schema.Defect() }) {
+  override get message() {
+    return `Picky cannot write to ${this.directory}. Check its permissions and free space, or choose another --data-dir.`;
+  }
+}
+
+const isBusy = (cause: unknown) => cause instanceof Error && "code" in cause && cause.code === "SQLITE_BUSY";
+
 /**
  * Holds the data directory for this process until the scope closes.
  *
@@ -31,7 +42,10 @@ export const holdDataDirectory = (directory: string) =>
           throw cause;
         }
       },
-      catch: () => new DataDirectoryInUse({ directory }),
+      catch: (cause) =>
+        isBusy(cause)
+          ? new DataDirectoryInUse({ directory })
+          : new DataDirectoryUnusable({ directory, cause }),
     }),
     (database) => Effect.sync(() => database.close()),
   );

@@ -131,6 +131,28 @@ describe("PickyAgent", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   );
 
+  it.live("keeps a run going when someone who repeated its request, or an earlier one, leaves", () =>
+    Effect.gen(function* () {
+      const filename = yield* temporaryFile;
+      const talking = yield* start(filename, makeTalkingModel());
+      yield* talking.agent.ask("Are you there?", "request-0001");
+      yield* talking.stop;
+
+      const model = makeSilentModel();
+      const { agent, stop } = yield* start(filename, model);
+      const asking = yield* Effect.forkChild(agent.ask("And now?", "request-0002"));
+      yield* until(() => model.requests() === 1);
+      for (const repeated of ["request-0002", "request-0001"]) {
+        const other = yield* Effect.forkChild(Effect.flip(agent.ask("And now?", repeated)));
+        yield* Effect.sleep("20 millis");
+        yield* Fiber.interrupt(other);
+      }
+      assert.isUndefined(asking.pollUnsafe());
+      yield* Fiber.interrupt(asking);
+      yield* stop;
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
+
   it.live("drops an unfinished run on the next start instead of resuming it", () =>
     Effect.gen(function* () {
       const filename = yield* temporaryFile;

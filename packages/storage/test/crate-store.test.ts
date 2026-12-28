@@ -6,7 +6,12 @@ import { CrateStore, fixtureSleeves } from "@picky/core";
 import { Effect, Exit, FileSystem } from "effect";
 import { SqlClient } from "effect/sql";
 
-import { DataDirectoryInUse, holdDataDirectory, layerCrateDatabase } from "../src/index.ts";
+import {
+  DataDirectoryInUse,
+  DataDirectoryUnusable,
+  holdDataDirectory,
+  layerCrateDatabase,
+} from "../src/index.ts";
 
 const temporaryDirectory = Effect.gen(function* () {
   const files = yield* FileSystem.FileSystem;
@@ -131,6 +136,13 @@ describe("CrateStore", () => {
 });
 
 describe("holdDataDirectory", () => {
+  it.effect("does not blame another service for a folder it cannot write to", () =>
+    Effect.gen(function* () {
+      const failure = yield* Effect.flip(Effect.scoped(holdDataDirectory("/does/not/exist")));
+      assert.instanceOf(failure, DataDirectoryUnusable);
+    }),
+  );
+
   it.effect("admits one holder at a time and frees the directory afterwards", () =>
     Effect.gen(function* () {
       const directory = yield* temporaryDirectory;

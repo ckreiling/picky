@@ -17,7 +17,7 @@ import {
   type ReleaseCatalog,
   type ServiceInfo,
 } from "@picky/core";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Effect, Layer, Option, Schema, Semaphore } from "effect";
 
 import type { AgentModel } from "./model.ts";
 import { logModelError } from "./model-error.ts";
@@ -182,16 +182,23 @@ const make = Effect.fnUntraced(function* (
       }),
     );
 
-  const ask = Effect.fn("PickyAgent.ask")(
+  const answer = Effect.fnUntraced(
     function* (message: string, requestId: string) {
       yield* ready;
       const before = yield* spent;
       const settled = yield* runToEnd(message, requestId);
-      const answer = yield* answerOf(settled);
-      return { answer, estimatedCostUsd: (yield* spent) - before };
+      return { answer: yield* answerOf(settled), estimatedCostUsd: (yield* spent) - before };
     },
     Effect.catchTag("AgentStorageUnavailable", ({ cause }) => storageFailed(cause)),
   );
+
+  // Leaving stops whatever the conversation is doing, so only one asker may be
+  // here at a time. The library alone would let a repeated request in beside it.
+  const turn = yield* Semaphore.make(1);
+  const ask = Effect.fn("PickyAgent.ask")(function* (message: string, requestId: string) {
+    const answered = yield* turn.withPermitsIfAvailable(1)(answer(message, requestId));
+    return Option.isSome(answered) ? answered.value : yield* new AgentBusy();
+  });
 
   return PickyAgent.of({ model: model.id, inference, ask });
 });
