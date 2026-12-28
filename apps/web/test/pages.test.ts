@@ -13,7 +13,7 @@ import { LikesPage } from "../src/views/likes-page.ts";
 import { VideoPanel, VideoPanelEvents } from "../src/views/listen.ts";
 import { TastePage, TastePageNoDeps } from "../src/views/taste-page.ts";
 import { Api } from "../src/services/api.ts";
-import { FakeService, sleeveOf } from "./fixtures.ts";
+import { FakeService, sleeveOf, noReading } from "./fixtures.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 
@@ -201,9 +201,14 @@ describe("readReport", () => {
 
 describe("readingText", () => {
   it("shows the words themselves when it recognised nothing in them", () => {
-    const nothing = { search: "", styles: [], countries: [], years: null, avoid: [], deep: false };
-    assert.strictEqual(readingText(nothing), "Nothing to look for in these words");
-    assert.strictEqual(readingText({ ...nothing, search: "moss" }), "Searching the catalog for “moss”");
+    assert.strictEqual(readingText(noReading), "Nothing to look for in these words");
+    assert.strictEqual(readingText({ ...noReading, search: "moss" }), "Searching the catalog for “moss”");
+  });
+
+  it("says which part is a guess", () => {
+    const reading = { ...noReading, search: "warm dub", styles: ["Dub"], moods: ["warm"] };
+    assert.strictEqual(readingText(reading), "Looking for Dub. Guessing at the mood: warm");
+    assert.strictEqual(readingText({ ...reading, search: "warm", styles: [] }), "Guessing at the mood: warm");
   });
 });
 

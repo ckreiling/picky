@@ -1,6 +1,7 @@
 import { type AlbumKey, labelOf, type Lane, type Release, type ThreadRef } from "@picky/contracts";
 
-import { mayBeName } from "./direction.ts";
+import { leftToFind } from "./direction.ts";
+import { describeMoods, stylesFor } from "./mood.ts";
 import type { Judged, Judgement, Listener } from "./taste.ts";
 import {
   decadeOf,
@@ -22,8 +23,11 @@ interface Years {
 export interface CatalogQuery {
   /** Plain words, for a search by meaning. */
   readonly text: string;
-  /** Any of these styles. */
+  /** What to look for instead where only the very words can be found. */
+  readonly plain?: string;
+  /** Any of these styles, or any of these genres. A search takes one kind or the other. */
   readonly styles?: ReadonlyArray<string>;
+  readonly genres?: ReadonlyArray<string>;
   readonly country?: string;
   readonly years?: Years;
   readonly label?: string;
@@ -51,6 +55,8 @@ export interface SearchPath {
   readonly isDirection?: boolean;
   /** It takes the direction for the name of something, so only a record with that name counts. */
   readonly isName?: boolean;
+  /** It looks for a mood. Only the closest finds count, because everything is a little like everything. */
+  readonly isMood?: boolean;
 }
 
 /** Where a pick came from. Kept with it, so a pick can be explained and taken back later. */
@@ -68,6 +74,8 @@ export interface Origin {
   readonly own: { readonly note: string; readonly evidence: ReadonlyArray<string> } | null;
   /** Whether a search by meaning found it, not one by facts. */
   readonly byMeaning: boolean;
+  /** The direction for whose mood a search by meaning came close to it, whatever found it first. */
+  readonly meantFor: string | null;
 }
 
 const SCENES: ReadonlyArray<{ readonly style: string; readonly country?: string; readonly years: Years }> = [
@@ -101,6 +109,10 @@ const ELSEWHERE = ["Japan", "Brazil", "France", "Italy", "UK", "US", "Germany"];
 
 /** How many entries to look at on each path. Several are usually pressings of one album. */
 const WIDTH = 24;
+/** The same for a direction. A longer page costs no more, and leaves more to choose from. */
+const WIDE = 50;
+/** By meaning, singles and pressings of one album crowd the top. */
+const WIDEST = 100;
 const COLD_PATHS = 6;
 /** How many followed threads one dig searches for. */
 const MOST_FOLLOWED = 3;
@@ -243,47 +255,72 @@ const kindredPath = (seed: Judged, digs: number): SearchPath => {
   };
 };
 
+const describeSought = (moods: ReadonlyArray<string>, words: string) =>
+  [describeMoods(moods), words].filter((part) => part !== "").join(", ");
+
 const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath> => {
   if (direction === null) return [];
-  const { countries, deep, search, styles, years } = direction.reading;
+  const { countries, deep, genres, moods, search, styles, years } = direction.reading;
   if (search === "") return [];
-  const base = { text: search, ...(years !== null && { years }), limit: WIDTH } as const;
-  const known = styles.length > 0 || countries.length > 0 || years !== null;
-  const places = countries.length === 0 ? [undefined] : countries;
+  const asked = { lane: "asked", isDirection: true } as const;
+  const when = years === null ? {} : { years };
+  const hasFacts = [...styles, ...genres, ...countries].length > 0 || years !== null;
+  const places = (countries.length === 0 ? [undefined] : countries).slice(0, 2);
+  /** What is neither a fact nor a mood, such as "piano". Only a search for the words can answer it. */
+  const words = leftToFind(search).join(" ");
+  // With only a mood to go by, the search starts from the styles that lean towards it.
+  const leaning = hasFacts || moods.length === 0 || words !== "" ? [] : rotate(stylesFor(moods), digs);
+  const isInWords = !hasFacts && moods.length > 0 && words !== "";
+  // The wide search starts with one of what was asked for, and the others with the next, so that
+  // one dig looks for more than one half of "dub, jazz". Discogs takes one style or genre at a time.
+  const turn = rotate(
+    [...[...styles, ...leaning].map((style) => ({ style })), ...genres.map((genre) => ({ genre }))],
+    digs,
+  );
+  const wide: Pick<CatalogQuery, "genres" | "styles"> =
+    turn[0] === undefined
+      ? {}
+      : "genre" in turn[0]
+        ? { genres: turn.flatMap((sort) => ("genre" in sort ? [sort.genre] : [])) }
+        : { styles: turn.flatMap((sort) => ("style" in sort ? [sort.style] : [])) };
+  const sorts = turn.map((sort): Pick<CatalogQuery, "genres" | "styles"> =>
+    "genre" in sort ? { genres: [sort.genre] } : { styles: [sort.style] },
+  );
+  const byFacts = (country: string | undefined, index: number): SearchPath => ({
+    ...asked,
+    query: {
+      text: isInWords ? words : search,
+      ...when,
+      ...rotate(sorts, index + 1)[0],
+      ...inCountry(country),
+      depth: deep ? "deep" : "wanted",
+      page: digs % 2,
+      limit: WIDE,
+    },
+  });
   return [
     // As a name. "Copper Kettle Theme" has a style in it, but it is a title.
-    ...(mayBeName(search)
-      ? [
-          {
-            lane: "asked",
-            isDirection: true,
-            isName: true,
-            query: { text: search, depth: "wanted", limit: WIDTH },
-          } as const,
-        ]
+    ...(words !== ""
+      ? [{ ...asked, isName: true, query: { text: search, depth: "wanted", limit: WIDTH } } as const]
       : []),
-    // By meaning, held to the facts it named.
-    ...places.slice(0, 2).map((country): SearchPath => ({
-      lane: "asked",
-      isDirection: true,
-      query: { ...base, ...(styles.length > 0 && { styles }), ...inCountry(country), depth: "deep" },
+    // By meaning, held to the facts it named. The facts take care of themselves, so the words are for the mood.
+    ...places.map((country): SearchPath => ({
+      ...asked,
+      ...(moods.length > 0 && { isMood: true }),
+      query: {
+        text: moods.length > 0 ? describeSought(moods, words) : search,
+        ...(words !== "" && moods.length > 0 && { plain: words }),
+        ...when,
+        ...wide,
+        ...inCountry(country),
+        depth: "deep",
+        limit: WIDEST,
+      },
     })),
     // By the same facts, starting from what collectors want.
-    ...(known && !deep
-      ? places.slice(0, 2).map((country, index): SearchPath => {
-          const [style] = rotate(styles, digs + index);
-          return {
-            lane: "asked",
-            isDirection: true,
-            query: {
-              ...base,
-              ...(style !== undefined && { styles: [style] }),
-              ...inCountry(country),
-              depth: "wanted",
-              page: digs % 2,
-            },
-          };
-        })
+    // Looking deeper is what the search above does already, unless there is another kind to look for.
+    ...((deep ? hasFacts && turn.length > 1 : hasFacts || leaning.length > 0 || isInWords)
+      ? places.map(byFacts)
       : []),
   ];
 };
@@ -291,17 +328,26 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
 /**
  * Chooses several places to look, not one blend of everything. In order: what
  * the listener asked for, what is close to their likes, one step aside, and one
- * that nothing points at.
+ * that nothing points at. `owed` are the threads that were followed since the
+ * last dig. Each of them gets its place, however many there are.
  */
-export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyArray<SearchPath> => {
+export const planDig = (
+  listener: Listener,
+  { stanceOf }: Judgement,
+  owed: ReadonlySet<string> = new Set(),
+): ReadonlyArray<SearchPath> => {
   const { digs, direction, stances } = listener;
   // "Deeper cuts" can stand alone. Then it changes how every path looks, not where.
   const deep = direction?.reading.deep === true;
   const asked = directionPaths(listener);
   // The newest is always searched for. The others take turns, so none is followed in name only.
-  const [newest, ...older] = stances.filter(({ stance }) => stance === "more");
-  const followed = (newest === undefined ? [] : [newest, ...rotate(older, digs * (MOST_FOLLOWED - 1))])
-    .slice(0, MOST_FOLLOWED)
+  const [newest, ...others] = stances.filter(({ stance }) => stance === "more");
+  const fresh = others.filter(({ thread }) => owed.has(thread.id));
+  const older = others.filter(({ thread }) => !owed.has(thread.id));
+  const followed = (
+    newest === undefined ? [] : [newest, ...fresh, ...rotate(older, digs * (MOST_FOLLOWED - 1))]
+  )
+    .slice(0, Math.max(MOST_FOLLOWED, fresh.length + 1))
     .map(({ thread }) => followPath(thread, listener));
   const explored = rotate(
     stances.filter(({ stance, thread }) => stance === "explore" && thread.kind === "style"),
@@ -396,13 +442,13 @@ export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyAr
   const heard = new Set(
     listener.votes.flatMap(({ release, verdict }) => (verdict === "like" ? stylesOf(release) : [])),
   );
-  const fresh = SCENES.filter(({ style }) => {
+  const unheard = SCENES.filter(({ style }) => {
     const stance = stanceOf({ id: `style:${style.toLowerCase()}`, kind: "style", name: style });
     return !heard.has(style) && stance !== "less" && stance !== "pause";
   });
   const known = asked.length + followed.length + explored.length + close.length > 0;
   const page = Math.floor(digs / Math.max(1, SCENES.length));
-  const scenes = rotate(fresh, known ? digs : digs * COLD_PATHS)
+  const scenes = rotate(unheard, known ? digs : digs * COLD_PATHS)
     .slice(0, known ? 1 : COLD_PATHS)
     .map((scene) => scenePath(scene, known ? "wildcard" : "start", deep ? "deep" : "wanted", page));
 
@@ -420,12 +466,24 @@ export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyAr
 };
 
 /** The words Picky shows for a search. */
-export const describeQuery = ({ artist, country, credit, label, styles, text, years }: CatalogQuery) => {
+export const describeQuery = ({
+  artist,
+  country,
+  credit,
+  genres = [],
+  label,
+  plain,
+  styles = [],
+  text,
+  years,
+}: CatalogQuery) => {
   const facts = [
     credit && `credit: ${credit.name}`,
     artist && `artist: ${artist}`,
     label && `label: ${label}`,
-    styles?.join(" or "),
+    // Discogs takes only one of each.
+    styles[0],
+    genres[0],
     country,
     years &&
       (years.from === years.to
@@ -434,5 +492,5 @@ export const describeQuery = ({ artist, country, credit, label, styles, text, ye
           ? `${years.from}s`
           : `${years.from}–${years.to}`),
   ].filter((fact) => fact !== undefined && fact !== "");
-  return facts.length === 0 ? text : facts.join(", ");
+  return facts.length === 0 ? (plain ?? text) : facts.join(", ");
 };

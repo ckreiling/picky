@@ -24,6 +24,16 @@ export class SleeveNotCurrent extends Schema.TaggedError<
   }
 }
 
+export class SleeveGone extends Schema.TaggedError<SleeveGone, { readonly brand: unique symbol }>()(
+  "SleeveGone",
+  { albumKey: AlbumKey },
+  { httpApiStatus: 409 },
+) {
+  override get message() {
+    return "That record is no longer waiting. Choose another one.";
+  }
+}
+
 export class VoteNotLatest extends Schema.TaggedError<VoteNotLatest, { readonly brand: unique symbol }>()(
   "VoteNotLatest",
   { voteId: VoteId },

@@ -4,6 +4,7 @@ import {
   type Like,
   Release,
   Sleeve,
+  SleeveGone,
   SleeveNotCurrent,
   ThreadRef,
   Verdict,
@@ -40,6 +41,7 @@ export const Origin = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
   byMeaning: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
+  meantFor: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
 });
 
 const LikeRow = Schema.Struct({
@@ -270,9 +272,20 @@ const makeCrateStore = Effect.gen(function* () {
   );
 
   const setAside = Effect.fn("CrateStore.setAside")(
-    function* (albumKey: AlbumKey) {
+    function* (albumKey: AlbumKey, next?: AlbumKey) {
       const sleeve = yield* front;
       if (sleeve?.albumKey !== albumKey) return yield* new SleeveNotCurrent({ albumKey });
+      if (next !== undefined && next !== albumKey) {
+        // It takes the place of the front record. Without it nothing moves: the listener chose that one.
+        const [chosen] = yield* sql`
+          UPDATE sleeves SET aside_at = NULL, rank = (SELECT rank FROM sleeves WHERE album_key = ${albumKey})
+          WHERE album_key = ${next} AND removed_at IS NULL AND NOT EXISTS (
+            SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key AND retracted_at IS NULL
+          )
+          RETURNING album_key AS "albumKey"
+        `.pipe(Effect.flatMap(decodeRows(Schema.Struct({ albumKey: AlbumKey }))));
+        if (chosen === undefined) return yield* new SleeveGone({ albumKey: next });
+      }
       yield* sql`
         UPDATE sleeves SET aside_at = ${DateTime.formatIso(yield* DateTime.now)},
           rank = (SELECT max(rank) + 1 FROM sleeves)

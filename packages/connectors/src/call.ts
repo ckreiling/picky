@@ -1,9 +1,9 @@
 import type { UnavailableReason } from "@picky/contracts";
-import { Cause, Effect, Schedule, type Schema } from "effect";
+import { Cause, Clock, Effect, Schedule, type Schema } from "effect";
 import {
   FetchHttpClient,
   HttpClient,
-  type HttpClientError,
+  HttpClientError,
   HttpClientRequest,
   HttpClientResponse,
 } from "effect/http";
@@ -34,26 +34,51 @@ const failureOf = ({ reason }: HttpClientError.HttpClientError): CallFailure => 
   }
 };
 
-/** Makes a request wait for its turn. */
-export type InTurn = <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+/** Refused for sending too much, without a word on how long that lasts. */
+const isOpenEnded = (outcome: unknown) =>
+  HttpClientError.isHttpClientError(outcome) &&
+  outcome.reason._tag === "StatusCodeError" &&
+  outcome.reason.response.status === 429 &&
+  outcome.reason.response.headers["retry-after"] === undefined;
 
-const atOnce: InTurn = (self) => self;
+/** Who may send a request, and when. */
+export interface Turns {
+  /** Makes a request wait for its turn. */
+  readonly inTurn: <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /** Takes how many requests the upstream had counted lately when it got one of this time, whoever sent them. */
+  readonly learn: (used: number, sentAt: number) => Effect.Effect<void>;
+}
+
+const atOnce: Turns = { inTurn: (self) => self, learn: () => Effect.void };
+
+/** Discogs says with every answer how many requests it counted in the last minute. */
+const USED = "x-discogs-ratelimit-used";
 
 /**
  * Sends one read to a connector and decodes the answer.
  *
  * Every connector shares its limits: ten seconds an attempt, twenty-five in
- * all, two retries. Only call it with requests that are safe to repeat. Every
- * attempt takes a turn. The wait for the first one is not part of the limits.
+ * all, two retries. A rate limit is only waited out when the upstream says that
+ * it is short, because every refused request counts as well. Only call it with
+ * requests that are safe to repeat. Every attempt takes a turn. The wait for
+ * the first one is not part of the limits.
  */
 export const call = <S extends Schema.Constraint & { readonly DecodingServices: never }>(
   http: HttpClient.HttpClient,
   request: HttpClientRequest.HttpClientRequest,
   answer: S,
-  inTurn: InTurn = atOnce,
+  { inTurn, learn }: Turns = atOnce,
 ): Effect.Effect<S["Type"], CallFailure> => {
   let attempts = 0;
   const client = http.pipe(
+    HttpClient.transform((attempt) =>
+      Effect.flatMap(Clock.currentTimeMillis, (sentAt) =>
+        Effect.tap(attempt, ({ headers }) => {
+          const used = Number.parseInt(headers[USED] ?? "", 10);
+          return Number.isNaN(used) ? Effect.void : learn(used, sentAt);
+        }),
+      ),
+    ),
     HttpClient.filterStatusOk,
     HttpClient.timeout("10 seconds"),
     HttpClient.transform((attempt) =>
@@ -67,6 +92,7 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
       schedule: Schedule.exponential("200 millis").pipe(
         Schedule.jittered,
         Schedule.while(HttpClient.retryAfterAtMost("5 seconds")),
+        Schedule.while(({ input }) => !isOpenEnded(input)),
       ),
     }),
   );

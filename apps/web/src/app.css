@@ -370,6 +370,18 @@ label.outlined:has([aria-disabled="true"]) {
   background: #d94a1e;
 }
 
+/* A guess is hollow, a followed thread lies between those and the rest. */
+.meter .guess {
+  height: 7px;
+  border: 1.5px solid #d94a1e;
+  background: #ffe9dd;
+}
+
+.meter .followed {
+  height: 5px;
+  background: #c08a6e;
+}
+
 /* Set aside: lower than the rest. */
 .meter .later {
   height: 2px;
@@ -458,10 +470,6 @@ label.outlined:has([aria-disabled="true"]) {
   -webkit-line-clamp: 2;
 }
 
-.request-reading {
-  -webkit-line-clamp: 1;
-}
-
 .rest summary {
   width: fit-content;
   margin-top: 6px;
@@ -478,6 +486,32 @@ label.outlined:has([aria-disabled="true"]) {
   align-items: center;
   font-weight: 600;
   color: var(--dim);
+}
+
+.mood {
+  color: var(--dim);
+}
+
+/* One line for each answer, which a finger can hit. */
+.answers li {
+  display: grid;
+  gap: 1px;
+  padding: 7px 0;
+  border-top: 1px solid #f3cdbb;
+}
+
+.answers li .link {
+  justify-self: start;
+  padding: 3px 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.answers li span,
+.answers p {
+  font-size: 13px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
 }
 
 .answer .icon {

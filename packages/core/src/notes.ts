@@ -3,11 +3,13 @@ import {
   CRATE_VOTES,
   labelOf,
   type Lane,
+  type Match,
   type Release,
   shortName,
   type ThreadRef,
 } from "@picky/contracts";
 
+import { leftToFind } from "./direction.ts";
 import type { Origin } from "./plan.ts";
 import type { Judged, Judgement, Listener } from "./taste.ts";
 import {
@@ -47,6 +49,9 @@ export interface Note {
   readonly weight: number;
 }
 
+/** What the note of a record is about that was found for a request the listener no longer makes. */
+export const STALE = "earlier";
+
 /** What is known about how a record was found. */
 export type Found = Omit<Origin, "score">;
 
@@ -80,9 +85,11 @@ const edition = ({ country, year }: Release) => {
   return year === null ? from : `${year} ${from}`;
 };
 
+const capital = (text: string) => `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
+
 const sentence = (...parts: ReadonlyArray<string>) => {
   const text = parts.filter((part) => part !== "").join(", ");
-  return text === "" ? "" : `${text.slice(0, 1).toUpperCase()}${text.slice(1)}.`;
+  return text === "" ? "" : `${capital(text)}.`;
 };
 
 const join = (...sentences: ReadonlyArray<string>) => sentences.filter((text) => text !== "").join(" ");
@@ -378,6 +385,13 @@ const onLabel = (release: Release) => {
   return label === null ? "" : ` on ${label}`;
 };
 
+/** What there is to say about a mood. It is never a fact, and the note says so. */
+const moodText = ({ guesses, unheard }: Match) =>
+  join(
+    guesses.length === 0 ? "" : `The mood is a guess: ${guesses.join(", ")}.`,
+    unheard.length === 0 ? "" : `Nothing in the catalog says ${list(unheard)}.`,
+  );
+
 /**
  * Why a record answers the direction, in the facts that match it. The first
  * one repeats what was asked. After that the listener knows, so what is
@@ -386,24 +400,27 @@ const onLabel = (release: Release) => {
 const answersDirection = (
   release: Release,
   { direction }: Listener,
+  match: Match,
   followed: Body | undefined,
   tie: Tie | undefined,
 ): Body => {
-  const { countries = [], styles = [], years = null } = direction?.reading ?? {};
+  const { countries = [], genres = [], styles = [], years = null } = direction?.reading ?? {};
   const text = direction?.text ?? "";
-  const matched = stylesOf(release).filter((style) => styles.includes(style));
+  const wanted = stylesOf(release).filter((style) => styles.includes(style));
+  const matched = wanted.length > 0 ? wanted : release.genres.filter((genre) => genres.includes(genre));
+  const { facts, guesses } = match;
+  const mood = moodText(match);
   const others = stylesOf(release)
     .filter((style) => !matched.includes(style))
     .slice(0, 2);
   const [what, also] = matched.length > 0 ? [matched, others] : [others, []];
   const where = release.country === null ? "" : ` ${releasedIn(release.country)}`;
   const when = release.year === null ? "" : ` in ${release.year}`;
-  const facts = [
-    ...matched,
-    ...(release.country !== null && countries.includes(release.country) ? [release.country] : []),
-    ...(years !== null && release.year !== null ? [`${release.year}`] : []),
+  const evidence = [
+    `Your direction: ${text}`,
+    `Matches: ${facts.join(", ")}`,
+    ...guesses.map((guess) => `A guess at the mood: ${guess}`),
   ];
-  const evidence = [`Your direction: ${text}`, `Matches: ${facts.join(", ")}`];
   // One vote may have gone to a record that was on top before the listener asked.
   if ((direction?.votesLeft ?? 0) >= CRATE_VOTES - 1) {
     const full = join(
@@ -413,6 +430,7 @@ const answersDirection = (
         where + when + onLabel(release) === "" ? "" : `released${where}${when}${onLabel(release)}`,
         also.length === 0 ? "" : `also filed under ${list(also)}`,
       ),
+      mood,
     );
     return enrich(plain("direction", full, evidence), release, tie);
   }
@@ -432,11 +450,15 @@ const answersDirection = (
   if (special !== undefined) {
     return {
       ...special,
-      note: join(special.note, `It is ${answer}, as you asked.`, followed === undefined ? details : ""),
+      note: join(special.note, `It is ${answer}, as you asked.`, mood, followed === undefined ? details : ""),
       evidence: [...special.evidence, ...evidence],
     };
   }
-  return plain("direction", join(sentence(answer, "as you asked"), details, whoPlays(release)), evidence);
+  return plain(
+    "direction",
+    join(sentence(answer, "as you asked"), mood, details, whoPlays(release)),
+    evidence,
+  );
 };
 
 /** Where on a record the name is that was asked for: a sentence about it, and the fact behind it. */
@@ -569,10 +591,26 @@ export const writeNote = (
   const followed = leader === undefined ? undefined : onFollowed(release, leader, listener);
   const named = judgement.named(release);
   if (named !== undefined) return say("asked", answersName(release, listener, named, tie));
-  if (judgement.isAsked(release)) return say("asked", answersDirection(release, listener, followed, tie));
+  const match = judgement.matchOf(release, found);
+  if (match !== undefined && judgement.isAsked(release)) {
+    return say("asked", answersDirection(release, listener, match, followed, tie));
+  }
+  if (match !== undefined && judgement.isMoodAlone) {
+    // Nothing but a mood was asked for, so all there is to say about it is a guess.
+    const evidence = [
+      `Your direction: ${listener.direction?.text}`,
+      ...match.guesses.map((guess) => `A guess at the mood: ${guess}`),
+    ];
+    const text = join(moodText(match), sentence(edition(release), filedUnder(release)));
+    return say("asked", enrich(plain("direction", text, evidence), release, tie));
+  }
   if (followed !== undefined) return say("asked", followed);
-  if (direction !== null && judgement.isFoundFor(release, direction)) {
-    const text = quote(direction);
+  if (match !== undefined && listener.direction !== null) {
+    // A mood was not part of what the catalog looked for, unless by meaning.
+    const asked = listener.direction.text;
+    const { moods, search } = listener.direction.reading;
+    const isCompared = match.byMeaning && (moods.length === 0 || found.meantFor === asked);
+    const text = quote(isCompared ? search : leftToFind(search).join(" ") || search);
     const catalog = release.source._tag === "Fixture" ? "The invented catalog" : "Discogs";
     return say(
       "asked",
@@ -580,12 +618,17 @@ export const writeNote = (
         plain(
           "direction",
           join(
-            byMeaning
+            match.byMeaning
               ? `The catalog puts this near ${text}, though its tags do not say so outright.`
               : `${catalog} lists this for ${text}, though its tags do not say so outright.`,
+            match.unheard.length === 0 ? "" : `Nothing in the catalog says ${list(match.unheard)}.`,
             sentence(edition(release), filedUnder(release)),
           ),
-          [`Your direction: ${direction}`],
+          [
+            `Your direction: ${asked}`,
+            ...(match.found === null ? [] : [`What speaks for it: ${match.found}`]),
+            ...match.guesses.map((guess) => `A guess at the mood: ${guess}`),
+          ],
         ),
         release,
         tie,
@@ -619,17 +662,17 @@ export const writeNote = (
     return say(
       "asked",
       plain(
-        "earlier",
+        STALE,
         join(
           isStillAsked
-            ? `Found for ${what}, but it is from another time or place.`
+            ? `Found for ${what}, but the catalog does not say that it matches.`
             : `Found earlier, when you asked for ${what === "" ? "something else" : what}.`,
           sentence(edition(release), filedUnder(release)),
           whoPlays(release),
         ),
         [
           isStillAsked
-            ? `Your direction: ${direction}. This does not match it`
+            ? `Your direction: ${direction}. Nothing shows that this matches it`
             : "You no longer ask for this, and none of your likes leads here",
         ],
       ),

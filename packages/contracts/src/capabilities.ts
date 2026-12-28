@@ -7,6 +7,7 @@ import {
   CollectionUnreadable,
   InferenceDisabled,
   ReleaseNotFound,
+  SleeveGone,
   SleeveNotCurrent,
   StorageFailed,
   UpstreamUnavailable,
@@ -101,12 +102,17 @@ export const undoVote = defineContract("undoVote", {
 });
 
 export const setAside = defineContract("setAside", {
-  description: "Put the current record at the back of the crate without judging it.",
+  description:
+    "Put the current record at the back of the crate without judging it, and go to the next one or to a given one.",
   readOnly: false,
   surfaces: ["rpc"],
-  input: Schema.Struct({ albumKey: AlbumKey }),
+  input: Schema.Struct({
+    albumKey: AlbumKey,
+    /** The waiting record to bring up. When it no longer waits, nothing changes. */
+    next: Schema.optionalKey(AlbumKey),
+  }),
   output: Schema.Struct({ albumKey: AlbumKey }),
-  failure: Schema.Union([SleeveNotCurrent, StorageFailed]),
+  failure: Schema.Union([SleeveGone, SleeveNotCurrent, StorageFailed]),
 });
 
 export const voteHistory = defineContract("voteHistory", {
