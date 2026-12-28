@@ -14,9 +14,14 @@ import { FakeService, sleeveOf } from "./fixtures.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 
-const panel = (broken: ReadonlyArray<string>) =>
+const panel = (broken: ReadonlyArray<string>, ids?: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const s = yield* HtmlScene.make(VideoPanel, { release: sleeveOf(1, "First").release, broken });
+    const { release } = sleeveOf(1, "First");
+    const videos = ids?.map((youtubeId) => ({ youtubeId, title: youtubeId, seconds: null }));
+    const s = yield* HtmlScene.make(VideoPanel, {
+      release: videos === undefined ? release : { ...release, videos },
+      broken,
+    });
     s.resolve(HtmlCommand.Focus, { found: true });
     return s;
   });
@@ -92,6 +97,18 @@ describe("VideoPanel, after a video was heard", () => {
       s.expect(HtmlLocator.role("status")).toHaveText(
         "This video does not play here. YouTube itself may still have it.",
       );
+    }),
+  );
+
+  it.effect("nor to one that was held back, however it came around", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([], ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"]);
+      const picker = HtmlLocator.role("combobox");
+      s.expectMount(WatchPlayer({ youtubeId: "aaaaaaaaaaa" })).change(picker, "1");
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "ended" }).expect(picker).toHaveValue("2");
+      s.mounted(WatchPlayer, { youtubeId: "ccccccccccc", state: "gated" }).expect(picker).toHaveValue("0");
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "ended" }).expect(picker).toHaveValue("0");
+      s.expect(HtmlLocator.role("status")).toHaveText("That was the last one.");
     }),
   );
 });

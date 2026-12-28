@@ -77,7 +77,7 @@ A dig is a plan, some searches, some lookups and a sort. It uses no model. `pack
 These rules hold:
 
 - **The front record stays.** Votes, digs and changes of taste sort only the records behind it. The listener can put it at the back without a vote; such a record stays last whatever is asked next, and does not count when Picky decides whether the crate runs low.
-- **A note says what is true now.** Sorting the crate writes the notes of the waiting records again, so a record from the first dig that fits a new direction says so, and stops saying so once the direction is cleared. The front record's note changes only when it answers a request, or did. `origin` keeps how each record was found. Notes that the agent wrote are kept as they are.
+- **A note says what is true now.** Sorting the crate writes the notes of the waiting records again, so a record from the first dig that fits a new direction says so, and stops saying so once the direction is cleared. The front record's note changes only when it is about something the listener asked for, or should be. `origin` keeps how each record was found. Notes that the agent wrote are kept as they are.
 - **Variety comes before more of the same.** A shared musician or label counts for more than a shared style. A record by a leader the listener already has counts for less, one dig adds at most one of those, and a search for a musician skips that leader's own records in any spelling.
 - **What was asked comes first.** A dig searches for the direction and the followed threads before anything else, and puts each find in the crate at once.
 - **Every pick keeps its origin.** Undoing a like takes out the waiting picks whose note relies on it, in the same transaction. A record that ever had a vote is hidden instead of deleted.
@@ -123,7 +123,7 @@ Videos play in a frame from `youtube-nocookie.com`, which loads only after you p
 
 `ui/player.ts` speaks the message protocol of YouTube's player without loading its script. It tells a dead video, a sign-in that YouTube wants first, and a player that does not answer apart. YouTube reports the second with the same error number as the first, and only the `auth` code in the next message tells them apart.
 
-The fonts are in the bundle, so no title depends on the fonts of a machine. `fonts.css` lists one family for each script. They come in pieces by character, and the browser loads only the pieces it needs. A name that Discogs has in several languages is shown in full, one line for each; `spellingsOf` in contracts splits it.
+The fonts are in the bundle, so titles do not depend on the fonts of a machine. `fonts.css` lists one family for each script; a script that is not listed there falls back to the machine. They come in pieces by character, and the browser loads only the pieces it needs. A name that Discogs has in several languages is shown in full, one line for each; `spellingsOf` in contracts splits it.
 
 ## Where the next parts go
 

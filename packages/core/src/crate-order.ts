@@ -42,8 +42,8 @@ const isSame = (sleeve: Waiting, { evidence, lane, note }: Note) =>
 /**
  * Sorts what waits behind the current record, best first and varied, and says
  * again why each one is there. The current record stays where it is, and so
- * does its note, unless it answers a request or did: the listener just changed
- * that, so the note has to say so. After a vote, nobody has read the current
+ * does its note, unless that is about something the listener asked for, or
+ * should be: they may just have changed it, so the note has to say so. After a vote, nobody has read the current
  * one yet, so then it gets a new note too.
  */
 export const arrangeCrate = (
@@ -127,10 +127,9 @@ export const arrangeCrate = (
   const told = new Map<string, number>();
   const notes = (current === undefined ? [] : [current, ...kept]).flatMap(
     (sleeve): ReadonlyArray<Rewritten> => {
-      if (sleeve === current && front === "read" && sleeve.lane !== "asked" && !judgement.fits(sleeve)) {
-        return [];
-      }
       const found = foundOf(sleeve);
+      const isAboutRequest = sleeve.lane === "asked" || found.thread !== null || judgement.fits(sleeve);
+      if (sleeve === current && front === "read" && !isAboutRequest) return [];
       const note = writeNote(sleeve.release, found, listener, judgement, told);
       told.set(note.about, (told.get(note.about) ?? 0) + 1);
       const { evidence, lane, note: text } = note;

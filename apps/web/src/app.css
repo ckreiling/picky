@@ -19,7 +19,11 @@
     "Noto Sans Variable", "Noto Sans JP Variable", "Noto Sans KR Variable", "Noto Sans SC Variable",
     "Noto Sans Arabic Variable", "Noto Sans Hebrew Variable", "Noto Sans Thai Variable",
     "Noto Sans Georgian Variable", "Noto Sans Armenian Variable", "Noto Sans Ethiopic Variable",
-    "Noto Sans Devanagari Variable", "Noto Sans Bengali Variable", "Noto Sans Tamil Variable", sans-serif;
+    "Noto Sans Devanagari Variable", "Noto Sans Bengali Variable", "Noto Sans Tamil Variable",
+    "Noto Sans Gurmukhi Variable", "Noto Sans Gujarati Variable", "Noto Sans Oriya Variable",
+    "Noto Sans Telugu Variable", "Noto Sans Kannada Variable", "Noto Sans Malayalam Variable",
+    "Noto Sans Sinhala Variable", "Noto Sans Khmer Variable", "Noto Sans Lao Variable",
+    "Noto Sans Myanmar Variable", "Noto Sans Thaana Variable", sans-serif;
   --bold: "Archivo Black", var(--scripts);
   --sans: "DM Sans Variable", var(--scripts);
   --mono: "Courier Prime", var(--scripts);

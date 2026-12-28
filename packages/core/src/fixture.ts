@@ -246,6 +246,10 @@ const fits = (release: Release, query: CatalogQuery) =>
     (release.year !== null && release.year >= query.years.from && release.year <= query.years.to)) &&
   (query.credit === undefined || release.credits.some(({ artistId }) => artistId === query.credit?.artistId));
 
+/** Whether a query names facts. Discogs then goes by those, and by the words only without them. */
+const hasFacts = ({ artist, country, credit, label, styles, years }: CatalogQuery) =>
+  [artist, country, credit, label, styles, years].some((fact) => fact !== undefined);
+
 /** The releases with the most words of the text, best first. Deterministic and offline. */
 const rank = (releases: ReadonlyArray<Release>, text: string) => {
   const wanted = words(text);
@@ -284,7 +288,10 @@ export const FixtureCatalog = Layer.succeed(
           rank(
             catalog.filter((release) => fits(release, query)),
             query.text,
-          ).slice(0, query.limit),
+          )
+            // A record without the words is no answer to them.
+            .filter(({ score }) => hasFacts(query) || score === words(query.text).length)
+            .slice(0, query.limit),
         ),
       ),
     lookUp: (releaseId) =>

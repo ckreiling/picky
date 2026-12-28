@@ -483,7 +483,8 @@ export const writeNote = (
   // Nothing ruled out is ever added, so this one was here first, on top or set aside.
   if (judgement.isUnwanted(release)) {
     return say(
-      lane,
+      // About a request, so it is written again once the request is gone.
+      "asked",
       plain(
         "ruled-out",
         join(
@@ -503,6 +504,7 @@ export const writeNote = (
   if (followed !== undefined) return say("asked", followed);
   if (listener.direction !== null && direction === listener.direction.text) {
     const text = quote(direction);
+    const catalog = release.source._tag === "Fixture" ? "The invented catalog" : "Discogs";
     return say(
       "asked",
       enrich(
@@ -511,7 +513,7 @@ export const writeNote = (
           join(
             byMeaning
               ? `The catalog puts this near ${text}, though its tags do not say so outright.`
-              : `Discogs lists this for ${text}, though its tags do not say so outright.`,
+              : `${catalog} lists this for ${text}, though its tags do not say so outright.`,
             sentence(pressing(release), filedUnder(release)),
           ),
           [`Your direction: ${direction}`],

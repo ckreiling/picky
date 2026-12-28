@@ -11,7 +11,7 @@ import type {
   Verdict,
   VoteId,
 } from "@picky/contracts";
-import { albumKeyOf } from "@picky/contracts";
+import { albumKeyOf, labelOf } from "@picky/contracts";
 
 import type { Origin } from "./plan.ts";
 import {
@@ -75,12 +75,15 @@ interface Tally {
   readonly ownedAlbums: Array<string>;
 }
 
-const ownedThreads = ({ artist, label }: OwnedRecord): ReadonlyArray<ThreadRef> => [
-  ...(isVarious({ artist })
-    ? []
-    : [{ id: threadId("artist", artist), kind: "artist" as const, name: artist }]),
-  ...(label === null ? [] : [{ id: threadId("label", label), kind: "label" as const, name: label }]),
-];
+const ownedThreads = ({ artist, label: written }: OwnedRecord): ReadonlyArray<ThreadRef> => {
+  const label = labelOf({ label: written });
+  return [
+    ...(isVarious({ artist })
+      ? []
+      : [{ id: threadId("artist", artist), kind: "artist" as const, name: artist }]),
+    ...(label === null ? [] : [{ id: threadId("label", label), kind: "label" as const, name: label }]),
+  ];
+};
 
 /** Counts, for each thread, the distinct albums that were liked, passed or are owned. */
 const tally = ({ owned, votes }: Listener): ReadonlyMap<string, Tally> => {

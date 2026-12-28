@@ -46,11 +46,22 @@
         "@fontsource-variable/noto-sans-devanagari": "6.0.0",
         "@fontsource-variable/noto-sans-ethiopic": "6.0.0",
         "@fontsource-variable/noto-sans-georgian": "6.0.1",
+        "@fontsource-variable/noto-sans-gujarati": "6.0.0",
+        "@fontsource-variable/noto-sans-gurmukhi": "6.0.0",
         "@fontsource-variable/noto-sans-hebrew": "6.0.1",
         "@fontsource-variable/noto-sans-jp": "6.0.0",
+        "@fontsource-variable/noto-sans-kannada": "6.0.0",
+        "@fontsource-variable/noto-sans-khmer": "6.0.0",
         "@fontsource-variable/noto-sans-kr": "6.0.0",
+        "@fontsource-variable/noto-sans-lao": "6.0.0",
+        "@fontsource-variable/noto-sans-malayalam": "6.0.0",
+        "@fontsource-variable/noto-sans-myanmar": "6.0.0",
+        "@fontsource-variable/noto-sans-oriya": "6.0.0",
         "@fontsource-variable/noto-sans-sc": "6.0.0",
+        "@fontsource-variable/noto-sans-sinhala": "6.0.0",
         "@fontsource-variable/noto-sans-tamil": "6.0.0",
+        "@fontsource-variable/noto-sans-telugu": "6.0.0",
+        "@fontsource-variable/noto-sans-thaana": "6.0.0",
         "@fontsource-variable/noto-sans-thai": "6.0.0",
         "@fontsource/archivo-black": "6.0.0",
         "@fontsource/courier-prime": "6.0.0",
@@ -214,15 +225,37 @@
 
     "@fontsource-variable/noto-sans-georgian": ["@fontsource-variable/noto-sans-georgian@6.0.1", "", {}, "sha512-u5XBP+sInpDFEVuy0awZP6xmWaL/R+7Wq9OCNGdqXvtCO1m3MFed3UxBYgGMRpPS7NjSKSgjeKy0pE5rcXtVOA=="],
 
+    "@fontsource-variable/noto-sans-gujarati": ["@fontsource-variable/noto-sans-gujarati@6.0.0", "", {}, "sha512-pxgpUz35t1RC9g3ujvrlHrqmi6+o8gPb1iIOPP6FmaBnoJ+iutqP8l5dcrtZAJysiyjW0PDZslmtqOT8gmFUvg=="],
+
+    "@fontsource-variable/noto-sans-gurmukhi": ["@fontsource-variable/noto-sans-gurmukhi@6.0.0", "", {}, "sha512-G6Wz3pOxz99ALIMKctJ/XheBtlmfhBMAlxmugRjg/nRxzOXMHpdljt9/Fl9qIXMz6NNDeGkIr9/X1NPYmK6SBw=="],
+
     "@fontsource-variable/noto-sans-hebrew": ["@fontsource-variable/noto-sans-hebrew@6.0.1", "", {}, "sha512-0q1pldeRAAUaXjLRO6GGg4XwLbA1DNaGe4A7viSY2vTuKYGSqhU1XQxAZrB+5SqUiUz3xFbm2lZQMX5s7CpuYw=="],
 
     "@fontsource-variable/noto-sans-jp": ["@fontsource-variable/noto-sans-jp@6.0.0", "", {}, "sha512-REF7DsBPeqQQQTVAngz/1Bg16+aPirMq9KcZogW1hdYk3tRHJXpSPl3h+xOQmtN7LDmV9hRVfZA1yUQBfwbiuw=="],
 
+    "@fontsource-variable/noto-sans-kannada": ["@fontsource-variable/noto-sans-kannada@6.0.0", "", {}, "sha512-ogO6GqilHA1g05TXcIhKZwL6c7lQ+RkLXiytPrlEBKvVLp38S7V6ibl9xyT04sBIw9Xma2NGkCJcyPSwoHQ/eg=="],
+
+    "@fontsource-variable/noto-sans-khmer": ["@fontsource-variable/noto-sans-khmer@6.0.0", "", {}, "sha512-tBxMP/8peRFtjZqazUsP8G/NK0eVaqELndz+LJKSytGjZfHpVDUSLRHvY4QURZrprGYGKlTsPFXfiZvkXmoS1Q=="],
+
     "@fontsource-variable/noto-sans-kr": ["@fontsource-variable/noto-sans-kr@6.0.0", "", {}, "sha512-VSIR5HusAQnnUwDJNTP1ZwSo4D5Imot8/m5mp1hxnThLCuhVPgACty6VXLI6iaAPh+io2YZE7h6ayfE3aB4Nmg=="],
+
+    "@fontsource-variable/noto-sans-lao": ["@fontsource-variable/noto-sans-lao@6.0.0", "", {}, "sha512-YxAPW0MwrcohqIzAdRnrbL9NcG48xCDvBUKjW0gLfuf//lqIh0J+gKHBc29DI8F5u8O6sqoLOgJKnbYy5X5k1A=="],
+
+    "@fontsource-variable/noto-sans-malayalam": ["@fontsource-variable/noto-sans-malayalam@6.0.0", "", {}, "sha512-yLGWuxE7zXsw9YMRfYxVnfdddVRt3SfWaAyTMm8F+CPmNFeCmZpCsUkLohcJywfq5U6aZPjee8cH31GOPueZUA=="],
+
+    "@fontsource-variable/noto-sans-myanmar": ["@fontsource-variable/noto-sans-myanmar@6.0.0", "", {}, "sha512-FctfyHDxgSvzn0JMIKvxgGgg5hTDi8kGxylSwNNI5Fa+B8Qcnk8c/BWZzc/mWLP5LmLMjuP8VPIHsVtC4BvEWQ=="],
+
+    "@fontsource-variable/noto-sans-oriya": ["@fontsource-variable/noto-sans-oriya@6.0.0", "", {}, "sha512-aRtwZ6pfnwTsqZ976iXP3imphDU6vGA9ncj7khLufMRz08jF5wzo3PLC8Sv6pZXu+u0xTRE3OnhcA7KO0e1LUA=="],
 
     "@fontsource-variable/noto-sans-sc": ["@fontsource-variable/noto-sans-sc@6.0.0", "", {}, "sha512-7ukq47X81+lp2uwxGYx6dETci1sVB0NifOSPudREu93I00wl4BWDehfxy9s3PKLniLbu/xQefFqWTbbMC8mZrg=="],
 
+    "@fontsource-variable/noto-sans-sinhala": ["@fontsource-variable/noto-sans-sinhala@6.0.0", "", {}, "sha512-L+0HO3iBBYOriFfYTlqGK4g4e07DCRQpvBcvoqoR0UXnxwTqlzsDWshXIMCdB3g7i4p+KkLVMDvvK2ntu0iJwQ=="],
+
     "@fontsource-variable/noto-sans-tamil": ["@fontsource-variable/noto-sans-tamil@6.0.0", "", {}, "sha512-Kh+BHEHlcTjwae6GJ9NB1v9J2VDk6igrnpxAlXVVOig/bUlsjrOawqT9+Z9nn8iwfPYt6XEjc+H5lsAniv6E6g=="],
+
+    "@fontsource-variable/noto-sans-telugu": ["@fontsource-variable/noto-sans-telugu@6.0.0", "", {}, "sha512-EWS+U98+dG58TjiYkeFk2vyLxdlEV6Nz1sZfMDAi7aFyUdezsWmEOXvVrOGtxBvz2OJIy/1qGsG7KEubEN+Huw=="],
+
+    "@fontsource-variable/noto-sans-thaana": ["@fontsource-variable/noto-sans-thaana@6.0.0", "", {}, "sha512-GzqtZQuVvC8XhTzDDrcyaRaTDxtIT23h9wWVYY3JY8SV3mWvK4146Njy9fk8qEbu7zYEZpegewSJS/Tpr9ykEA=="],
 
     "@fontsource-variable/noto-sans-thai": ["@fontsource-variable/noto-sans-thai@6.0.0", "", {}, "sha512-vLLGlQiM5XrOwks2ZmIEFqKtJr+vkhJzzjw+DgDT0PHNR8+7a+0K09i+FXkXW76fZLAsXe1pAD00K0XVwcNwIw=="],
 

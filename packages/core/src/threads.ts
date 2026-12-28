@@ -38,7 +38,27 @@ export interface Person {
   readonly credit: Credit | null;
 }
 
-const isNamedIn = (artist: string, name: string) => artist.toLowerCase().includes(name.toLowerCase());
+const JOINS = /\s*(?:[,&/=+]|\b(?:and|feat|featuring|with|vs)\b\.?)\s*/i;
+
+const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+
+/**
+ * Whether a credited name is also on the cover. Ids decide who the leaders
+ * are, so someone else with the same name is not one. A full name inside a
+ * longer one is a band called after them, such as "Ada Example Trio". A first
+ * name inside a longer one is a coincidence.
+ */
+const isNamedOn = ({ artist, leaders }: Release, name: string) => {
+  const wanted = name.toLowerCase().trim();
+  const names = (leaders.length > 0 ? leaders.map((leader) => leader.name) : artist.split(JOINS)).map((one) =>
+    one.toLowerCase().trim(),
+  );
+  if (names.includes(wanted)) return leaders.length === 0;
+  return (
+    /\s/.test(wanted) &&
+    names.some((one) => new RegExp(`(?<![\\p{L}\\p{N}])${escaped(wanted)}(?![\\p{L}\\p{N}])`, "u").test(one))
+  );
+};
 
 /** Everyone who plays on a record, each once. */
 export const peopleOf = (release: Release): ReadonlyArray<Person> => {
@@ -54,7 +74,7 @@ export const peopleOf = (release: Release): ReadonlyArray<Person> => {
     people.set(artistId, {
       artistId,
       name: known?.name ?? name,
-      leads: known !== undefined || isNamedIn(release.artist, name),
+      leads: known !== undefined || isNamedOn(release, name),
       credit,
     });
   }

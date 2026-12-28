@@ -106,8 +106,10 @@ export const VideoPanel = Html.component({
     state: PlayerState,
     /** How many dead videos were passed over to get here. */
     skipped: Schema.Int,
-    /** Videos YouTube wanted a sign-in for. One may be private. Two in a row are about the connection. */
+    /** Videos YouTube wanted a sign-in for. Nothing goes back to them by itself either. */
     held: Schema.Array(Schema.String),
+    /** Whether the last one was held back. One may be private. Two in a row are about the connection. */
+    wasHeld: Schema.Boolean,
     /** Videos that played to their end. Nothing goes back to them by itself. */
     heard: Schema.Array(Schema.String),
     /** Counts the tries, so that a new one loads the player again. */
@@ -124,6 +126,7 @@ export const VideoPanel = Html.component({
       state: first === undefined ? "failed" : "starting",
       skipped: 0,
       held: [],
+      wasHeld: false,
       heard: [],
       attempt: 0,
     }).run(HtmlCommand.focus(VideoSelect, () => Component.noop));
@@ -131,30 +134,39 @@ export const VideoPanel = Html.component({
   update: ($, message) => {
     const { broken, release } = $.props;
     const { videos } = release;
-    const { attempt, heard, held, index, skipped } = $.model;
+    const { attempt, heard, held, index, skipped, wasHeld } = $.model;
     return VideoPanelMessage.match(message, {
       PickedVideo: ({ index: picked }) =>
-        $.set({ index: picked, state: "starting", skipped: 0, held: [], heard: [], attempt: attempt + 1 }),
+        $.set({
+          index: picked,
+          state: "starting",
+          skipped: 0,
+          held: [],
+          wasHeld: false,
+          heard: [],
+          attempt: attempt + 1,
+        }),
       ChangedState: ({ state, youtubeId }) => {
         // A late report about a video the listener already left changes nothing.
         if (videos[index]?.youtubeId !== youtubeId) return $.model;
+        const done = [...broken, ...heard, ...held, youtubeId];
         if (state === "ended") {
-          const next = index + 1 < videos.length ? nextOf(videos.slice(index + 1), 0, broken) : undefined;
+          const next = nextOf(videos.slice(index + 1), 0, done);
           return next === undefined
             ? $.evolve({ state })
             : $.evolve({
                 index: index + 1 + next,
                 state: "starting",
                 skipped: 0,
-                held: [],
+                wasHeld: false,
                 heard: [...heard, youtubeId],
               });
         }
-        const next = nextOf(videos, index, [...broken, ...heard, ...held, youtubeId]);
+        const next = nextOf(videos, index, done);
         if (state === "gated") {
-          return next === undefined || held.length > 0
+          return next === undefined || wasHeld
             ? $.evolve({ state })
-            : $.evolve({ index: next, state: "starting", held: [youtubeId] });
+            : $.evolve({ index: next, state: "starting", held: [...held, youtubeId], wasHeld: true });
         }
         if (state !== "failed") return $.evolve({ state });
         return $.evolve(
@@ -162,9 +174,15 @@ export const VideoPanel = Html.component({
         ).emit(VideoPanelEvents.Failed({ youtubeId }));
       },
       RequestedRetry: () =>
-        $.set({ index, state: "starting", skipped: 0, held: [], heard: [], attempt: attempt + 1 }).emit(
-          VideoPanelEvents.Forgot(),
-        ),
+        $.set({
+          index,
+          state: "starting",
+          skipped: 0,
+          held: [],
+          wasHeld: false,
+          heard: [],
+          attempt: attempt + 1,
+        }).emit(VideoPanelEvents.Forgot()),
       ClickedClose: () => $.emit(VideoPanelEvents.Closed()),
     });
   },

@@ -17,6 +17,7 @@ import { readDirection } from "../src/direction.ts";
 import { type Found, writeNote } from "../src/notes.ts";
 import { planDig, type SearchPath } from "../src/plan.ts";
 import { judgementOf, knownAlbums, type Listener, threadsFor, trailsOf, type Waiting } from "../src/taste.ts";
+import { peopleOf } from "../src/threads.ts";
 
 const player = (artistId: number, name: string, role = "Drums"): Credit => ({
   artistId,
@@ -246,6 +247,35 @@ describe("a request that rules out what is already there", () => {
     assert.deepStrictEqual(order, [albumKeyOf(both.source)]);
     assert.strictEqual(remove.length, 1);
   });
+
+  it("says something else again once the request is gone, also on the record being read", () => {
+    const asked = listener({ direction: direct("Japanese fusion, no disco") });
+    const ruledOut = writeNote(both, foundBy(), asked, judgementOf(asked));
+    const cleared = listener({ waiting: [{ ...sleeve(both), ...ruledOut }] });
+    const [rewritten] = arrangeCrate(cleared, judgementOf(cleared)).notes;
+    assert.isDefined(rewritten);
+    assert.notInclude(rewritten?.note ?? "", "before you asked");
+  });
+});
+
+const leads = (changes: Partial<Release>, name: string) =>
+  peopleOf(release(1, { credits: [player(7, name)], ...changes })).find(({ artistId }) => artistId === 7)
+    ?.leads;
+
+describe("whose name is on the cover", () => {
+  it("is not someone whose name is only part of another", () => {
+    assert.isFalse(leads({ artist: "Joanna", leaders: [{ artistId: 8, name: "Joanna" }] }, "Ann"));
+    assert.isFalse(leads({ artist: "Ann Example", leaders: [] }, "Ann"));
+    // Two people can have one name. The ids tell them apart.
+    assert.isFalse(leads({ artist: "Ann", leaders: [{ artistId: 8, name: "Ann" }] }, "Ann"));
+  });
+
+  it("is the leader, one of several, or someone a band is called after", () => {
+    assert.isTrue(leads({ artist: "Ann", leaders: [{ artistId: 7, name: "Ann" }] }, "Ann"));
+    assert.isTrue(leads({ artist: "Joanna & Ann", leaders: [] }, "Ann"));
+    const trio = { artistId: 8, name: "Ada Example Trio" };
+    assert.isTrue(leads({ artist: trio.name, leaders: [trio] }, "Ada Example"));
+  });
 });
 
 const credited = (role: string) => release(2, { credits: [player(7, "Ada Example", role)] });
@@ -450,6 +480,16 @@ describe("threads", () => {
       threadsFor(listener({ votes: votes.slice(0, count) })).find(({ thread }) => thread.id === "player:7");
     assert.isUndefined(ada(1));
     assert.deepInclude(ada(2), { liked: 2, stance: "auto", albums: ["Album 1", "Album 2"] });
+  });
+
+  it("do not take the catalog's words for no label as a label, in a collection either", () => {
+    const owned = ["none", "None", "Not On Label"].map((label, id) => ({
+      releaseId: id,
+      artist: `Artist ${id}`,
+      title: `Title ${id}`,
+      label,
+    }));
+    assert.deepStrictEqual(threadsFor(listener({ owned })), []);
   });
 });
 

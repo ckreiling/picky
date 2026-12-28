@@ -19,7 +19,7 @@ export const answerText = ({ dig, direction, next, sleeve, steering }: Crate) =>
     return [
       direction?.reading.deep === true ? "Every dig now looks past the records everyone wants." : "",
       (direction?.reading.avoid.length ?? 0) > 0
-        ? "Records like that are left out from the next one on."
+        ? "No more records like that come in. Any you kept for later stay at the back."
         : "",
     ]
       .filter((text) => text !== "")
