@@ -93,7 +93,7 @@ Digging needs only the Discogs connector, and no paid model. To start it for you
 
 1. Connect Discogs to the Sprite that Picky runs on.
 2. Put your settings in `~/.config/picky/config.json`, outside this repository. `{ "mode": "live" }` is enough to begin with. Leave `allowPaidInference` out, and nothing can cost money.
-3. Run `bun run picky doctor --live`. It makes one free, read-only request to each connector, and says what is missing.
+3. Run `bun run picky doctor --live`. It makes a few free, read-only requests and prints a line for each connector. Discovery needs only the Discogs line to say `ok`. OpenCode is for the agent, so without it that line says `FAIL` and the command ends with an error, and digging works all the same. Pinecone is only searched once a catalog is set.
 4. Run `bun start`. With the mode in the config file it needs no flag. `bun start --mode live` does the same without a config file.
 5. Open <http://localhost:8080>. If the Sprite is not the machine in front of you, forward port 8080 to that machine and use the same address, instead of making Picky public. The first records come up within seconds, and the crate fills up behind them.
 
@@ -113,7 +113,7 @@ The agent uses the Go connector when there is one, and the Console connector oth
 Check the connectors before you rely on them:
 
 ```sh
-bun run picky doctor --live   # free, read-only requests to each connector
+bun run picky doctor --live   # free, read-only requests
 bun run picky doctor --paid   # one small paid request to the model
 ```
 

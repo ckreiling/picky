@@ -87,13 +87,13 @@ const CratePageMessage = UiSchema.TaggedEnum({
   PressedEscape: {},
   OpenedTune: {},
   ClosedTune: {},
-  ClearedDirection: {},
+  ClearedDirection: { shown: Schema.String, from: Schema.Literals(["page", "dialog"]) },
   TookBack: {},
   RequestedDig: {},
   LeftScreen: {},
   Saved: { notice: Schema.String, since: Schema.Int, left: Schema.NullOr(AlbumKey) },
   BroughtBack: { title: Schema.String, verdict: Verdict, since: Schema.Int },
-  AskedTune: { text: Schema.NullOr(Schema.String), scope: DirectionScope },
+  AskedTune: { text: Schema.String, scope: DirectionScope },
   Changed,
   Refused,
   StartedDig: {},
@@ -350,13 +350,9 @@ export const CratePageNoDeps = Html.component({
       PressedEscape: () => ($.model.watching === null ? $.model : closeVideo()),
       OpenedTune: () => $.evolve({ changes: openTune($.model.changes) }),
       ClosedTune: () => $.evolve({ changes: closeTune($.model.changes) }),
-      AskedTune: (to) =>
-        change(
-          to.text === null ? clearing(crate?.direction) : { _tag: "Direction", to },
-          turnedText(to.text),
-          "dialog",
-        ),
-      ClearedDirection: () => change(clearing(crate?.direction), turnedText(null)),
+      AskedTune: (to) => change({ _tag: "Direction", to }, turnedText(to.text), "dialog"),
+      // A judged record stays up with the crate it was in, so the newest crate can have another direction.
+      ClearedDirection: ({ from, shown }) => change(clearing(shown), turnedText(null), from),
       TookBack: () => {
         const { before } = $.model.changes;
         return before === null || $.model.behind ? $.model : change(undoOf(before), null);
@@ -599,8 +595,11 @@ export const CratePageNoDeps = Html.component({
                   .attrs({ role: "group", "aria-label": `Your verdict on ${shortName(release.title)}` })
                   .on("pointerdown", CratePageMessage.Pressed({ albumKey: current.albumKey }))
                   .on("pointercancel", CratePageMessage.Pressed({ albumKey: null }))
-                  .on("keydown", ({ repeat }) =>
-                    repeat ? undefined : CratePageMessage.Pressed({ albumKey: current.albumKey }),
+                  // Only these two press a button. The shortcuts act by themselves.
+                  .on("keydown", ({ key, repeat }) =>
+                    !repeat && (key === "Enter" || key === " ")
+                      ? CratePageMessage.Pressed({ albumKey: current.albumKey })
+                      : undefined,
                   )
                   .children(
                     undo,
@@ -741,7 +740,7 @@ export const CratePageNoDeps = Html.component({
       news(crate),
       steeringPanel(h, crate, {
         isBusy,
-        onClear: CratePageMessage.ClearedDirection(),
+        onClear: (shown) => CratePageMessage.ClearedDirection({ shown, from: "page" }),
         onBrowse: CratePageMessage.OpenedMatches(),
         onJump: ({ albumKey }) => CratePageMessage.RequestedJump({ albumKey }),
         onDig: CratePageMessage.RequestedDig(),
@@ -779,6 +778,7 @@ export const CratePageNoDeps = Html.component({
         onEmit: {
           Closed: () => CratePageMessage.ClosedTune(),
           Asked: ({ scope, text }) => CratePageMessage.AskedTune({ text, scope }),
+          Cleared: ({ shown }) => CratePageMessage.ClearedDirection({ shown, from: "dialog" }),
         },
       }),
     ];

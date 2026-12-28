@@ -169,8 +169,8 @@ export const steerDig = defineContract("steerDig", {
     scope: DirectionScope,
     /** Puts an earlier direction back with the votes it had left. */
     votesLeft: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: CRATE_VOTES }))),
-    /** The direction that the listener saw and wants gone. When it is another one by now, nothing changes. */
-    replaces: Schema.optionalKey(Schema.String),
+    /** The direction that the listener saw and wants gone, or `null` for none. When it is another one by now, that stays. */
+    replaces: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
   output: Schema.Struct({
     direction: Schema.NullOr(Direction),

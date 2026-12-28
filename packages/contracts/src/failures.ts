@@ -39,7 +39,7 @@ export class DirectionReplaced extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("DirectionReplaced", { text: Schema.String }, { httpApiStatus: 409 }) {
   override get message() {
-    return `You asked for “${this.text}” since then, so nothing was cleared.`;
+    return `You asked for “${this.text}” since then, so that stays.`;
   }
 }
 

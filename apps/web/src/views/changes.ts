@@ -8,7 +8,11 @@ import { failureText } from "../services/api.ts";
 
 /** How a request was before the listener changed it, so that one press puts it back. */
 const Before = Schema.Union([
-  Schema.TaggedStruct("Direction", { direction: Schema.NullOr(Direction) }),
+  Schema.TaggedStruct("Direction", {
+    direction: Schema.NullOr(Direction),
+    /** What took its place. Only that is taken back, and not what another page asked for since. */
+    after: Schema.NullOr(Schema.String),
+  }),
   Schema.TaggedStruct("Thread", { thread: ThreadRef, stance: Stance }),
 ]);
 type Before = typeof Before.Type;
@@ -143,7 +147,7 @@ const replacedDirection = ({ before, direction }: typeof steerDig.output.Type): 
   before?.scope === direction?.scope &&
   before?.votesLeft === direction?.votesLeft
     ? undefined
-    : { _tag: "Direction", direction: before };
+    : { _tag: "Direction", direction: before, after: direction?.text ?? null };
 
 /** As long as a call may take. The page then has the new crate, or knows that it could not get it. */
 export const UNTIL_SHOWN = "15 seconds";
@@ -187,25 +191,24 @@ export const callFor = <M, N>(
       );
 };
 
-const everywhere: Change = { _tag: "Direction", to: { text: null, scope: "crate" } };
-
 /** Clears the direction the listener sees. When that is an old one by now, the service leaves the new one alone. */
-export const clearing = (shown: Direction | null | undefined): Change =>
-  shown === null || shown === undefined
-    ? everywhere
-    : { _tag: "Direction", to: { text: null, scope: "crate", replaces: shown.text } };
+export const clearing = (shown: string | null): Change => ({
+  _tag: "Direction",
+  to: { text: null, scope: "crate", replaces: shown },
+});
 
 /** What puts back what was there before, a direction with the votes it had left. */
 export const undoOf = (before: Before): Change => {
   if (before._tag === "Thread") return before;
-  const { direction } = before;
+  const { after, direction } = before;
   return direction === null
-    ? everywhere
+    ? clearing(after)
     : {
         _tag: "Direction",
         to: {
           text: direction.text,
           scope: direction.scope,
+          replaces: after,
           ...(direction.votesLeft !== null && { votesLeft: direction.votesLeft }),
         },
       };

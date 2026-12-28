@@ -296,7 +296,12 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(0)).loaded("history", noVotes);
       s.expect(HtmlLocator.role("status")).toHaveText("Back to a little of everything.");
       s.click(button("Undo that change"));
-      assert.deepStrictEqual(s.pending.at(-1)?.command.args, { text: "no disco", scope: "lasting" });
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+        text: "no disco",
+        scope: "lasting",
+        // Only when nothing else was asked for since.
+        replaces: null,
+      });
       s.resolve(SteerDig, { direction, before: null });
       s.loaded("crate", crateAt(0, { direction })).loaded("history", noVotes);
     }),
@@ -482,6 +487,8 @@ describe("CratePage, without a service", () => {
       assert.isTrue(s.defaultPrevented);
       s.fireDocument("keydown", { key: "Enter", repeat: false }).expectIgnored();
       assert.isFalse(s.defaultPrevented);
+      // A shortcut is no press of a button.
+      s.fire(buttons, "keydown", { key: "ArrowDown" }).expectIgnored();
       // One that began here counts.
       s.fire(buttons, "pointerdown").click(like);
       s.resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
@@ -647,6 +654,35 @@ describe("CratePage, without a service", () => {
       s.loadFailed("history", new StorageFailed({ operation: "read the votes" }));
       s.expect(HtmlLocator.role("alert")).toHaveCount(1);
       s.expect(button("Skip to it: Plain")).toBeDisabled();
+    }),
+  );
+
+  it.effect("clears the direction next to the button, while the crate behind it has another one", () =>
+    Effect.gen(function* () {
+      const s = yield* openedWith({ direction: { ...lateNight, text: "dub" } });
+      const jazz = { ...lateNight, text: "jazz" };
+      s.click(like).resolve(CastVote, earlierVote);
+      s.loaded("crate", crateAt(1, { direction: jazz })).loaded("history", noVotes);
+      // The judged record is still on its way out, with what was asked for when it was up.
+      s.expect(Locator.text("“dub”")).toExist().keepPending(HtmlCommand.WaitForAnimations);
+      s.click(button("Clear"));
+      assert.deepInclude(s.pending.at(-1)?.command.args, { text: null, replaces: "dub" });
+      s.fail(SteerDig, new DirectionReplaced({ text: "jazz" })).loaded("history", noVotes);
+      s.loaded("crate", crateAt(1, { direction: jazz }));
+      s.resolve(HtmlCommand.WaitForAnimations, { found: true });
+      s.expect(heading("Second")).toExist().expect(Locator.text("“jazz”")).toExist();
+      s.expectMount(heldSwipe).mounted(RecordShown, keyAt(1)).subscription("CaughtUp", caughtUp);
+      s.expectMount(swipe);
+    }),
+  );
+
+  it.effect("does not say that nothing fits when what fits was put at the back", () =>
+    Effect.gen(function* () {
+      const { steering } = crateAt(0);
+      const kept = [dubAnswer(8, "Plain", [])];
+      const s = yield* openedWith({ direction: lateNight, steering: { ...steering, kept } });
+      s.expect(Locator.text("This record is not a match · The one that fits waits at the back")).toExist();
+      s.expect(button("See 1 match")).toExist();
     }),
   );
 

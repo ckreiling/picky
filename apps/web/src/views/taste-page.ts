@@ -44,7 +44,7 @@ import { TuneDialog } from "./tune-dialog.ts";
 const TastePageMessage = UiSchema.TaggedEnum({
   ChoseStance: { thread: ThreadRef, stance: Stance },
   ChoseEarlier: { earlier: EarlierDirection },
-  ClearedDirection: {},
+  ClearedDirection: { shown: Schema.String, from: Schema.Literals(["page", "dialog"]) },
   TookBack: {},
   ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   ReadFile: { csv: Schema.String },
@@ -53,7 +53,7 @@ const TastePageMessage = UiSchema.TaggedEnum({
   OpenedTune: {},
   ClosedTune: {},
   CollectionChanged: { notice: Schema.String },
-  AskedTune: { text: Schema.NullOr(Schema.String), scope: DirectionScope },
+  AskedTune: { text: Schema.String, scope: DirectionScope },
   Changed,
   Refused,
   CollectionFailed: { reason: Schema.String },
@@ -155,12 +155,11 @@ export const TastePageNoDeps = Html.component({
         }),
       );
     };
-    const shown = Option.getOrUndefined(AsyncResult.value($.queries.taste))?.direction;
     return TastePageMessage.match(message, {
       ChoseStance: ({ stance, thread }) =>
         change({ _tag: "Thread", thread, stance }, stanceNotice(thread, stance)),
       ChoseEarlier: ({ earlier }) => change({ _tag: "Direction", to: earlier }, turnedText(earlier.text)),
-      ClearedDirection: () => change(clearing(shown), turnedText(null)),
+      ClearedDirection: ({ from, shown }) => change(clearing(shown), turnedText(null), from),
       TookBack: () => {
         const { before } = $.model.changes;
         return before === null ? $.model : change(undoOf(before), null);
@@ -198,8 +197,7 @@ export const TastePageNoDeps = Html.component({
       ToggledAll: () => $.evolve({ all: !$.model.all }),
       OpenedTune: () => $.evolve({ changes: openTune($.model.changes) }),
       ClosedTune: () => $.evolve({ changes: closeTune($.model.changes) }),
-      AskedTune: (to) =>
-        change(to.text === null ? clearing(shown) : { _tag: "Direction", to }, turnedText(to.text), "dialog"),
+      AskedTune: (to) => change({ _tag: "Direction", to }, turnedText(to.text), "dialog"),
       CollectionChanged: ({ notice }) =>
         $.evolve({ collecting: false, collected: { text: notice, isProblem: false } }),
       Changed: (done) => $.evolve({ changes: answer($.model.changes, done) }),
@@ -246,7 +244,7 @@ export const TastePageNoDeps = Html.component({
             h.p(askedText(taste.direction, chosen)),
             taste.direction !== null &&
               h.div
-                .key("direction")
+                .key(`direction-${taste.direction.text}`)
                 .class("thread")
                 .children(
                   h.div(
@@ -258,7 +256,10 @@ export const TastePageNoDeps = Html.component({
                   h.button
                     .class("outlined")
                     .attr("type", "button")
-                    .on("click", TastePageMessage.ClearedDirection())
+                    .on(
+                      "click",
+                      TastePageMessage.ClearedDirection({ shown: taste.direction.text, from: "page" }),
+                    )
                     .children("Clear it"),
                 ),
             chosen.length > 0 && h.ul.key("chosen").class("threads").children(chosen.map(row)),
@@ -373,6 +374,7 @@ export const TastePageNoDeps = Html.component({
           onEmit: {
             Closed: () => TastePageMessage.ClosedTune(),
             Asked: ({ scope, text }) => TastePageMessage.AskedTune({ text, scope }),
+            Cleared: ({ shown }) => TastePageMessage.ClearedDirection({ shown, from: "dialog" }),
           },
         }),
       ];

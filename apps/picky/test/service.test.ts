@@ -264,6 +264,9 @@ describe("digging in live mode", () => {
       );
       assert(refused._tag === "DirectionReplaced");
       assert.include(refused.message, "Italian soundtracks");
+      // Nor does an Undo of what was cleared bring that back over it.
+      const late = client.steerDig({ text: "dub from Jamaica", scope: "crate", replaces: null });
+      assert((yield* Effect.flip(late))._tag === "DirectionReplaced");
       // Each change says what it replaced, however quickly it follows the last.
       const steered = yield* client.steerDig({ text: "Italian soundtracks", scope: "crate" });
       assert.deepInclude(steered.before, { votesLeft: 11 });

@@ -30,7 +30,7 @@ export const moodAnswer = (match: Match) => {
 };
 
 /** Why nothing that fits is here yet. */
-const missingText = ({ dig }: Crate) => {
+const missingText = ({ dig, steering: { kept } }: Crate) => {
   const { digging, last, nextTryAt, progress } = dig;
   // After what was asked for it only fills up the crate, so there is nothing to wait for here.
   if (digging && progress?.isAnswering !== false) {
@@ -38,7 +38,14 @@ const missingText = ({ dig }: Crate) => {
       ? "Digging for some…"
       : `Digging for some… ${progress.looked} looked at`;
   }
-  if (last === null || last.problem === null) return "Nothing in the crate fits yet";
+  if (last === null || last.problem === null) {
+    // The listener put those there, so the page only leads to them from the list.
+    if (kept.length > 0)
+      return kept.length === 1
+        ? "The one that fits waits at the back"
+        : `${kept.length} that fit wait at the back`;
+    return "Nothing in the crate fits yet";
+  }
   return nextTryAt === null
     ? "The last dig failed"
     : `The last dig failed. Next try at ${DateTime.formatLocal(nextTryAt, { timeStyle: "medium" })}`;
@@ -98,7 +105,7 @@ export const steeringPanel = <M>(
   options: {
     /** Whether a record is on its way or the page waits for what was just asked. Nothing leads anywhere then. */
     readonly isBusy: boolean;
-    readonly onClear: M;
+    readonly onClear: (shown: string) => M;
     readonly onBrowse: M;
     /** Brings up one of the waiting records. The one on top waits at the back. */
     readonly onJump: (record: { readonly albumKey: AlbumKey }) => M;
@@ -211,11 +218,12 @@ export const steeringPanel = <M>(
           .children(
             h.div.class("request-line").children(
               h.strong.attr("dir", "auto").children(`“${direction.text}”`),
+              // Another direction gets another button, so a press that began on one never clears the other.
               h.button
+                .key(`clear-${direction.text}`)
                 .class("link")
                 .attr("type", "button")
-
-                .on("click", options.onClear)
+                .on("click", options.onClear(direction.text))
                 .children("Clear"),
             ),
             h.p.class("request-reading").children(briefText(direction)),

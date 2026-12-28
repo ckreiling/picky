@@ -205,7 +205,7 @@ export const steerDig = implement(
         : { text, scope, reading: readDirection(text), ...(votesLeft !== undefined && { votesLeft }) };
     const digger = yield* Digger;
     const directionNow = Effect.map(listeners.listener, (listener) => listener.direction);
-    /** What a page shows can be older than the last change, and clearing that must not clear this. */
+    /** What a page shows can be older than the last change. Clearing or undoing that must not touch this. */
     const check = (now: Contracts.Direction | null) =>
       replaces === undefined || now === null || now.text === replaces
         ? Effect.void
