@@ -96,7 +96,7 @@ Votes and the agent's conversation are SQLite files in `~/.local/share/picky`, w
 ## What is not built yet
 
 - **The live crate is empty.** Nothing fills it yet, so live mode offers search, lookup and the agent. Fixture mode has six invented records.
-- **A successful answer from the paid model has not been seen yet.** Requests reach the provider, which refused the test because the account had no balance.
+- **The live agent has had one short test.** The model answered a greeting through OpenCode Go. Its use of Picky's tools is tested only offline.
 - **There are no scheduled digs and no sandboxed tools.** [The architecture](docs/architecture.md#where-the-next-parts-go) says where they fit.
 - **There is no music playback**, and Picky never reads your Discogs collection.
 

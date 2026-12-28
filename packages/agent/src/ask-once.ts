@@ -1,6 +1,7 @@
 import { createModels } from "@earendil-works/pi-ai/models";
 import { AgentFailed } from "@picky/contracts";
 import { Clock, Effect } from "effect";
+import { SecureRandom } from "effect/crypto";
 
 import type { AgentModel } from "./model.ts";
 import { logModelError } from "./model-error.ts";
@@ -14,6 +15,8 @@ export const askOnce = Effect.fn("askOnce")(function* (
   const models = createModels();
   models.setProvider(provider);
   const timestamp = yield* Clock.currentTimeMillis;
+  const random = yield* SecureRandom.SecureRandom;
+  const sessionId = yield* random.uuidV4();
   const answer = yield* Effect.tryPromise({
     try: (signal) =>
       models.completeSimple(
@@ -21,6 +24,7 @@ export const askOnce = Effect.fn("askOnce")(function* (
         { messages: [{ role: "user", content: prompt, timestamp }] },
         {
           signal,
+          sessionId,
           reasoning: "low",
           maxTokens: 256,
           maxRetries: 0,

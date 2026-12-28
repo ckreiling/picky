@@ -57,7 +57,7 @@ export const makeConsoleModel = (options: ConsoleModelOptions): AgentModel => {
   const bounded = (given: SimpleStreamOptions | undefined): SimpleStreamOptions => ({
     ...given,
     maxTokens: Math.min(given?.maxTokens ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS),
-    // OpenCode routes a conversation by this random id, which keeps its cache warm.
+    // OpenCode Go refuses a request without this random id. It routes a conversation by it.
     headers: { ...given?.headers, ...(given?.sessionId && { "x-opencode-session": given.sessionId }) },
     fetch: gatewayFetch(options.fetch),
     onProviderStreamEvent: (event) => {

@@ -3,9 +3,10 @@ import { assert, describe, it } from "@effect/vitest";
 import { UpstreamUnavailable } from "@picky/contracts";
 import { CrateStore, FixtureCatalog, PickyAgent, ServiceInfo } from "@picky/core";
 import { DateTime, Effect, FileSystem, Layer, Logger, Redacted } from "effect";
+import { SecureRandom } from "effect/crypto";
 
 import { gatewayFetch } from "../src/gateway-fetch.ts";
-import { CONSOLE_MODEL, layerAgent, makeConsoleModel } from "../src/index.ts";
+import { askOnce, CONSOLE_MODEL, layerAgent, makeConsoleModel } from "../src/index.ts";
 import { logModelError } from "../src/model-error.ts";
 
 const BASE_URL = "http://sprite.internal/v1/gateway/synthetic/inference/openai/v1";
@@ -135,6 +136,25 @@ describe("the Console model", () => {
         }),
       Effect.fail(new UpstreamUnavailable({ upstream: "OpenCode Console", reason: "connector-missing" })),
     ),
+  );
+});
+
+describe("askOnce", () => {
+  it.effect("names a session, which OpenCode Go requires", () =>
+    Effect.gen(function* () {
+      const sessions: Array<string | null> = [];
+      const model = makeConsoleModel({
+        baseUrl: Effect.succeed(Redacted.make(BASE_URL)),
+        fetch: (_url, init) => {
+          sessions.push(new Headers(init.headers).get("x-opencode-session"));
+          return Promise.resolve(
+            events(chunk({ role: "assistant", content: "Hi" }), chunk({}, "stop"), usage),
+          );
+        },
+      });
+      assert.strictEqual((yield* askOnce(model, "Say hi")).text, "Hi");
+      assert.match(sessions[0] ?? "", /^[0-9a-f-]{36}$/);
+    }).pipe(Effect.provide(SecureRandom.layerWebCrypto)),
   );
 });
 
