@@ -50,6 +50,8 @@ export const Release = Schema.Struct({
   /** Where this pressing was released, not where the artist is from. */
   country: Schema.NullOr(Schema.String),
   label: Schema.NullOr(Schema.String),
+  /** Tells apart two labels of one name. Search results and older records do not have it. */
+  labelId: Schema.optionalKey(PositiveInt),
   catalogNumber: Schema.NullOr(Schema.String),
   pressing: Schema.NullOr(Schema.String),
   genres: Schema.Array(Schema.String),

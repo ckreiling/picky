@@ -69,6 +69,7 @@ describe("the fixture catalog", () => {
       // A direction whose words are on no record gets no answer, instead of a made-up one.
       const find = (text: string) => catalog.find({ text, depth: "wanted", limit: 9 });
       assert.deepStrictEqual((yield* find("celestial marimbas")).releases, []);
+      assert.deepStrictEqual((yield* find("🎷")).releases, []);
       assert.strictEqual((yield* find("night ferry")).releases[0]?.title, "Night Ferry Dub");
       assert.strictEqual((yield* Effect.flip(catalog.lookUp(ReleaseId.make(999))))._tag, "ReleaseNotFound");
     }).pipe(Effect.provide(FixtureCatalog)),

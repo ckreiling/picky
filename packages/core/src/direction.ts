@@ -1,5 +1,7 @@
 import type { Reading } from "@picky/contracts";
 
+import { wordsOf } from "./threads.ts";
+
 // Turns a listener's words into search terms without a model. It knows the
 // Discogs names for styles and countries, decades, and how people say no. The
 // page shows what it understood, so a miss is visible instead of silent.
@@ -137,7 +139,11 @@ const DEEP =
   /\b(?:(?:less|lesser)[ -](?:familiar|obvious|known|famous)|obscure|deep(?:er)? cuts?|rare(?! groove)|unknown|no big names|off the beaten (?:track|path))\b/gi;
 /** Words that point at nothing by themselves. A direction with only these has nothing to search for. */
 const FILLER =
-  /^(?:a|an|and|any|albums?|artists?|by|from|in|music|names?|of|ones?|or|picks?|please|records?|some|something|stuff|the|things?|tunes?|with)$/i;
+  /^(?:a|an|and|any|albums?|artists?|by|featuring|from|in|music|names?|of|on|ones?|or|picks?|please|records?|some|something|stuff|the|things?|tunes?|with)$/i;
+
+/** The words that can point at something, compared without case or accents. */
+export const wordsToFind = (text: string) => wordsOf(text).filter((word) => !FILLER.test(word));
+
 const REFUSAL =
   /\b(?:no more|nothing|not so much|less|fewer|without|avoid|skip|except|not|no)\b(?<what>[^.,;!?]*?)(?=$|[.,;!?]|\b(?:but|more|just|only|please)\b)/gi;
 
@@ -154,7 +160,7 @@ export const readDirection = (text: string): Reading => {
     )
     .replace(/[\s.,;!?]+/g, " ")
     .trim();
-  const search = words.split(" ").every((word) => FILLER.test(word)) ? "" : words;
+  const search = wordsToFind(words).length === 0 ? "" : words;
   const { countries, styles } = recognise(search);
   const no = recognise(refused);
   return {

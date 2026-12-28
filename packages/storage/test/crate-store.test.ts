@@ -294,6 +294,11 @@ describe("ListenerStore", () => {
         yield* listeners.setStance(thread, "auto");
         assert.deepStrictEqual((yield* listeners.listener).stances, []);
 
+        // An older version knew artists by name only. Letting go of one lets go of that too.
+        yield* listeners.setStance({ id: "artist:joanna", kind: "artist", name: "Joanna" }, "more");
+        yield* listeners.setStance({ id: "artist#7", kind: "artist", name: "Joanna" }, "auto");
+        assert.deepStrictEqual((yield* listeners.listener).stances, []);
+
         yield* listeners.replaceOwned([owned(1), owned(2)]);
         assert.strictEqual(yield* listeners.replaceOwned([owned(3)]), 2);
         assert.deepStrictEqual((yield* listeners.listener).owned, [owned(3)]);

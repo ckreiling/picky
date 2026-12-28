@@ -7,6 +7,6 @@ export * from "./fixture.ts";
 export * from "./implement.ts";
 export * from "./ports.ts";
 export type { CatalogQuery, Origin } from "./plan.ts";
-export { judgementOf, threadsFor } from "./taste.ts";
+export { judgementOf, settleStances, threadsFor } from "./taste.ts";
 export type { Listener, OwnedRecord, Waiting } from "./taste.ts";
-export { nameKeyOf, threadsOf } from "./threads.ts";
+export { nameIdOf, nameKeyOf, threadsOf } from "./threads.ts";

@@ -1,9 +1,9 @@
-import { type AlbumKey, type Lane, labelOf, type Release } from "@picky/contracts";
+import { type AlbumKey, type Lane, type Release } from "@picky/contracts";
 
 import { type Found, type Note, writeNote } from "./notes.ts";
 import type { SearchPath } from "./plan.ts";
 import { type Judgement, knownAlbums, type Listener, ownedAlbums, type Waiting } from "./taste.ts";
-import { isOn, isSameArtist, isVarious, makeLeaderKeys, peopleOf } from "./threads.ts";
+import { isOn, isSameArtist, isSameLabel, isVarious, makeLeaderKeys, peopleOf } from "./threads.ts";
 
 /** Waiting records past this many are let go. A later dig can find them again. */
 const MOST_WAITING = 24;
@@ -25,6 +25,10 @@ export const foundOf = ({ evidence, lane, note, origin }: Waiting): Found =>
     own: { note, evidence },
     byMeaning: false,
   };
+
+/** Whether the listener asked for this very artist. Then one more by them is the point, not a repetition. */
+const isAskedArtist = (release: Release, judgement: Judgement) =>
+  judgement.named(release)?.at === "artist" || judgement.followed(release)?.kind === "artist";
 
 /** A note that is no longer the best thing to say about a waiting record. */
 export interface Rewritten extends Pick<Note, "evidence" | "lane" | "note"> {
@@ -92,12 +96,12 @@ export const arrangeCrate = (
         const isNear = back === 0;
         return (
           sum +
-          (sleeve.release.artist === release.artist ? (isNear ? 20 : 1.5) : 0) +
-          (labelOf(release) !== null && labelOf(sleeve.release) === labelOf(release)
+          (sleeve.release.artist === release.artist && !isAskedArtist(release, judgement)
             ? isNear
-              ? 0.8
-              : 0.4
+              ? 20
+              : 1.5
             : 0) +
+          (isSameLabel(release, sleeve.release) ? (isNear ? 0.8 : 0.4) : 0) +
           (before === about ? (isNear ? 0.8 : 0.4) : 0)
         );
       }, 0);
@@ -215,7 +219,7 @@ export const chooseCandidates = (
     for (let candidate = line.shift(); candidate !== undefined; candidate = line.shift()) {
       const { path, release } = candidate;
       const artist = leaderOf(release.artist);
-      const most = path.query.artist === undefined ? 1 : 3;
+      const most = path.query.artist === undefined && !isAskedArtist(release, judgement) ? 1 : 3;
       if (known.has(release) || (artists.get(artist) ?? 0) >= most) continue;
       if (path.lane !== "asked" && isMoreOfTheSame(release)) {
         if (familiar >= MOST_FAMILIAR) continue;

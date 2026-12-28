@@ -170,7 +170,9 @@ export const VideoPanel = Html.component({
         }
         if (state !== "failed") return $.evolve({ state });
         return $.evolve(
-          next === undefined ? { state } : { index: next, state: "starting", skipped: skipped + 1 },
+          next === undefined
+            ? { state }
+            : { index: next, state: "starting", skipped: skipped + 1, wasHeld: false },
         ).emit(VideoPanelEvents.Failed({ youtubeId }));
       },
       RequestedRetry: () =>

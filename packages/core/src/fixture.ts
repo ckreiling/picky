@@ -73,7 +73,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Jazz"],
       styles: ["Fusion", "Jazz-Funk"],
     },
-    "A place to start: a small group, an electric piano and a rhythm section that is in no hurry.",
+    "A small group, an electric piano and a rhythm section that is in no hurry.",
     ["Style: Fusion", "Style: Jazz-Funk"],
   ),
   record(
@@ -89,7 +89,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Electronic", "Reggae"],
       styles: ["Dub", "Ambient"],
     },
-    "Shares nothing with the last sleeve except the hour of the night. Filed under dub and ambient.",
+    "For the last hour of the night. Filed under dub and ambient.",
     ["Style: Dub", "Style: Ambient"],
   ),
   record(
@@ -121,7 +121,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Electronic"],
       styles: ["Minimal", "New Wave"],
     },
-    "The odd one out in this crate, on purpose. Minimal synth from the same years as Night Ferry Dub.",
+    "A telephone, a drum machine and a lot of empty space. Filed under minimal and new wave.",
     ["Style: Minimal", "Year: 1983"],
   ),
   record(
@@ -137,7 +137,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Blues", "Rock"],
       styles: ["Blues Rock", "Psychedelic Rock"],
     },
-    "The oldest record here, and the only mono pressing.",
+    "A mono pressing from 1969. Filed under blues rock and psychedelic rock.",
     ["Year: 1969", "Pressing: LP, Mono"],
   ),
   record(
@@ -153,7 +153,7 @@ const records: ReadonlyArray<FixtureRecord> = [
       genres: ["Jazz", "Latin"],
       styles: ["Bossa Nova", "MPB"],
     },
-    "A bright last sleeve, two years before the Lantern Quartet and an ocean away.",
+    "For the middle of the day. Filed under bossa nova and MPB.",
     ["Style: Bossa Nova", "Year: 1976"],
   ),
 ];
@@ -290,7 +290,7 @@ export const FixtureCatalog = Layer.succeed(
             query.text,
           )
             // A record without the words is no answer to them.
-            .filter(({ score }) => hasFacts(query) || score === words(query.text).length)
+            .filter(({ score }) => hasFacts(query) || (score > 0 && score === words(query.text).length))
             .slice(0, query.limit),
         ),
       ),

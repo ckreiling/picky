@@ -111,6 +111,18 @@ describe("VideoPanel, after a video was heard", () => {
       s.expect(HtmlLocator.role("status")).toHaveText("That was the last one.");
     }),
   );
+
+  it.effect("tries the rest when a dead one came between two that were held back", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([], ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]);
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "gated" });
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "failed" });
+      s.emitted(VideoPanelEvents.Failed({ youtubeId: "bbbbbbbbbbb" }));
+      s.mounted(WatchPlayer, { youtubeId: "ccccccccccc", state: "gated" });
+      s.expect(HtmlLocator.role("combobox")).toHaveValue("3");
+      s.expectMount(WatchPlayer({ youtubeId: "ddddddddddd" }));
+    }),
+  );
 });
 
 describe("readReport", () => {
@@ -132,7 +144,8 @@ describe("readReport", () => {
 
 describe("readingText", () => {
   it("shows the words themselves when it recognised nothing in them", () => {
-    const nothing = { styles: [], countries: [], years: null, avoid: [], deep: false };
+    const nothing = { search: "", styles: [], countries: [], years: null, avoid: [], deep: false };
+    assert.strictEqual(readingText(nothing), "Nothing to look for in these words");
     assert.strictEqual(readingText({ ...nothing, search: "moss" }), "Searching the catalog for “moss”");
   });
 });

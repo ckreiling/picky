@@ -31,7 +31,13 @@ const DiscogsRelease = Schema.Struct({
   country: Schema.optionalKey(Schema.NullOr(Schema.String)),
   master_id: Schema.optionalKey(Schema.NullOr(Schema.Int)),
   labels: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ name: Schema.String, catno: Schema.optionalKey(Schema.String) })),
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+        name: Schema.String,
+        catno: Schema.optionalKey(Schema.String),
+      }),
+    ),
   ),
   formats: Schema.optionalKey(
     Schema.Array(
@@ -103,6 +109,7 @@ const toRelease = (found: typeof DiscogsRelease.Type) => {
     year: numberOrNull(found.year),
     country: textOrNull(found.country),
     label: label === undefined ? null : plainName(label.name),
+    ...(typeof label?.id === "number" && label.id > 0 && { labelId: label.id }),
     catalogNumber: textOrNull(label?.catno),
     pressing: format === undefined ? null : [format.name, ...(format.descriptions ?? [])].join(", "),
     genres: found.genres ?? [],

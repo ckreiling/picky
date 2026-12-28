@@ -14,7 +14,7 @@ import {
   Verdict,
   VoteId,
 } from "@picky/contracts";
-import { ListenerStore, type OwnedRecord } from "@picky/core";
+import { ListenerStore, nameIdOf, type OwnedRecord, settleStances } from "@picky/core";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
@@ -119,7 +119,10 @@ const makeListenerStore = Effect.gen(function* () {
         isAside: asideAt !== null,
       })),
       grounded: count(grounded),
-      stances: stances.map(({ stance, ...thread }) => ({ thread, stance })),
+      stances: settleStances(
+        stances.map(({ stance, ...thread }) => ({ thread, stance })),
+        votes,
+      ),
       direction: direction === undefined ? null : toDirection(direction),
       owned,
       digs: count(digs),
@@ -131,18 +134,24 @@ const makeListenerStore = Effect.gen(function* () {
     Effect.withSpan("ListenerStore.listener"),
   );
 
-  const setStance = Effect.fn("ListenerStore.setStance")(function* (thread: ThreadRef, stance: Stance) {
-    if (stance === "auto") {
-      yield* sql`DELETE FROM stances WHERE thread_id = ${thread.id}`;
-      return;
-    }
-    const setAt = DateTime.formatIso(yield* DateTime.now);
-    yield* sql`
+  const setStance = Effect.fn("ListenerStore.setStance")(
+    function* (thread: ThreadRef, stance: Stance) {
+      // Older versions kept what was said about an artist or a label under its name.
+      yield* sql`DELETE FROM stances WHERE thread_id = ${nameIdOf(thread)}`;
+      if (stance === "auto") {
+        yield* sql`DELETE FROM stances WHERE thread_id = ${thread.id}`;
+        return;
+      }
+      const setAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
       INSERT INTO stances (thread_id, kind, name, stance, set_at)
       VALUES (${thread.id}, ${thread.kind}, ${thread.name}, ${stance}, ${setAt})
       ON CONFLICT (thread_id) DO UPDATE SET stance = excluded.stance, set_at = excluded.set_at
     `;
-  }, storageFailed("save that choice"));
+    },
+    sql.withTransaction,
+    storageFailed("save that choice"),
+  );
 
   const steer = Effect.fn("ListenerStore.steer")(
     function* (

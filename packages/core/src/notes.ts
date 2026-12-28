@@ -14,8 +14,10 @@ import {
   instrumentOf,
   isMajorLabel,
   isSameArtist,
+  isSameLabel,
   isVarious,
   peopleOf,
+  type Named,
   type Person,
   playerIdOf,
   playersOf,
@@ -141,12 +143,15 @@ const several = (likes: ReadonlyArray<Judged>) => {
   return `${likes.length} records you liked, ${list(titles)}${likes.length > 2 ? " among them" : ""}`;
 };
 
+/** One more by a liked artist is true, but it is the least of discoveries. */
+const SAME_ARTIST = 2.4;
+
 /** People who are on this record and on a liked one by someone else. */
 const tiesByPeople = (release: Release, likes: ReadonlyArray<Judged>): ReadonlyArray<Tie> => {
   const links = peopleOf(release).flatMap((here) => {
     const there = likes.flatMap((liked) => {
       const person = peopleOf(liked.release).find(({ artistId }) => artistId === here.artistId);
-      return person === undefined || (person.leads && here.leads) ? [] : [{ liked, person }];
+      return person === undefined ? [] : [{ liked, person }];
     });
     const [latest] = there;
     return latest === undefined ? [] : [{ here, there, latest }];
@@ -161,6 +166,8 @@ const tiesByPeople = (release: Release, likes: ReadonlyArray<Judged>): ReadonlyA
         (other) => other.latest.liked === latest.liked && !other.here.leads && !other.latest.person.leads,
       )
       .toSorted((a, b) => weight(b) - weight(a));
+    // Someone's own record and one by a band called after them.
+    const isOwn = here.leads && latest.person.leads;
     const isGroup = company.length > 1 && there.length === 1 && company[0] === link;
     const seedTitle = titleOf(latest.liked.release);
     const intro =
@@ -172,13 +179,14 @@ const tiesByPeople = (release: Release, likes: ReadonlyArray<Judged>): ReadonlyA
     const names = company.slice(0, 3).map((other) => withInstrument(other.here));
     const shown = isGroup ? company.slice(0, 4) : [link];
     return {
-      kind: "people",
+      kind: isOwn ? "artist" : "people",
       about: `person:${here.artistId}`,
-      strength:
-        // A string section is on hundreds of records, so it says little.
-        (weight(link) < 1 ? 2.5 : 6 + weight(link) * 0.3) +
-        Math.min(there.length - 1, 3) * 1.5 +
-        (isGroup ? Math.min(company.length - 1, 3) * 0.5 : 0),
+      strength: isOwn
+        ? SAME_ARTIST
+        : // A string section is on hundreds of records, so it says little.
+          (weight(link) < 1 ? 2.5 : 6 + weight(link) * 0.3) +
+          Math.min(there.length - 1, 3) * 1.5 +
+          (isGroup ? Math.min(company.length - 1, 3) * 0.5 : 0),
       text: isGroup
         ? `${NUMBERS[company.length] ?? company.length} players from ${seedTitle}, which you liked, are here too: ${list(names)}${
             company.length > 3 ? " among them" : ""
@@ -200,7 +208,7 @@ const tiesByPeople = (release: Release, likes: ReadonlyArray<Judged>): ReadonlyA
 const tieByLabel = (release: Release, likes: ReadonlyArray<Judged>): ReadonlyArray<Tie> => {
   const label = labelOf(release);
   if (label === null) return [];
-  const same = likes.filter((liked) => labelOf(liked.release)?.toLowerCase() === label.toLowerCase());
+  const same = likes.filter((liked) => isSameLabel(liked.release, release));
   const [latest] = same;
   if (latest === undefined) return [];
   const text =
@@ -233,7 +241,7 @@ const tieByArtist = (release: Release, liked: Judged): Tie => {
   return {
     kind: "artist",
     about: `artist:${artistOf(release).toLowerCase()}`,
-    strength: 2.4,
+    strength: SAME_ARTIST,
     text: `You liked ${titleOf(liked.release)}. This is another one by ${artistOf(release)}${
       gap === "" ? "" : `, pressed ${gap}`
     }.`,
@@ -408,6 +416,44 @@ const answersDirection = (
   return plain("direction", join(sentence(answer, "as you asked"), details, whoPlays(release)), evidence);
 };
 
+/** Where on a record the name is that was asked for: a sentence about it, and the fact behind it. */
+const nameHere = (release: Release, named: Named): readonly [text: string, fact: string] => {
+  const { artist, label, title } = release;
+  switch (named.at) {
+    case "artist":
+      return [`This one is by ${artistOf(release)}.`, `the artist, ${artist}`];
+    case "title":
+      return [`This one is called ${titleOf(release)}.`, `the title, ${title}`];
+    case "label":
+      return [`This one is on ${label}.`, `the label, ${label}`];
+    case "album":
+      return [
+        `This is ${titleOf(release)} by ${artistOf(release)}.`,
+        `artist and title, ${artist}, ${title}`,
+      ];
+    case "player": {
+      const { player } = named;
+      const person = { artistId: player.artistId, name: player.name, leads: false, credit: player };
+      return [roleHere(person, release), `the credits, ${creditFact(person)}`];
+    }
+  }
+};
+
+/** Why a record answers a direction that is a name. */
+const answersName = (release: Release, { direction }: Listener, named: Named, tie: Tie | undefined): Body => {
+  const asked = direction?.text ?? "";
+  const [text, fact] = nameHere(release, named);
+  return enrich(
+    plain(
+      "direction",
+      join(`You asked for ${quote(asked)}.`, text, sentence(pressing(release), filedUnder(release))),
+      [`Your direction: ${asked}`, `Matches: ${fact}`],
+    ),
+    release,
+    tie,
+  );
+};
+
 /** Why a record is on a thread the listener follows. */
 const onFollowed = (release: Release, thread: ThreadRef, { votes }: Listener): Body => {
   const { kind, name } = thread;
@@ -500,6 +546,8 @@ export const writeNote = (
   const tie = bestTie(release, listener, told);
   const leader = judgement.followed(release);
   const followed = leader === undefined ? undefined : onFollowed(release, leader, listener);
+  const named = judgement.named(release);
+  if (named !== undefined) return say("asked", answersName(release, listener, named, tie));
   if (judgement.isAsked(release)) return say("asked", answersDirection(release, listener, followed, tie));
   if (followed !== undefined) return say("asked", followed);
   if (listener.direction !== null && direction === listener.direction.text) {

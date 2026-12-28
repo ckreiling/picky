@@ -102,6 +102,21 @@ export const decadeOf = (year: number) => Math.floor(year / 10) * 10;
 export const threadId = (kind: ThreadKind, name: string) =>
   `${kind}:${name.toLowerCase().normalize("NFC")}`.slice(0, 200);
 
+/**
+ * Two artists or two labels can have one name, so their threads go by id when
+ * it is known. Search results, older records and collections only have names.
+ */
+const identified = (kind: "artist" | "label", ids: ReadonlyArray<number>, name: string) =>
+  thread(kind, name, ids.length === 0 ? undefined : `${kind}#${ids.toSorted((a, b) => a - b).join("+")}`);
+
+const IDS = /^(?:artist|label)#(?<ids>[\d+]+)$/;
+
+const idsOf = ({ id }: ThreadRef) => IDS.exec(id)?.groups?.["ids"]?.split("+").map(Number);
+
+/** The id a thread has where only its name is known. */
+export const nameIdOf = ({ id, kind, name }: ThreadRef) =>
+  kind === "artist" || kind === "label" ? threadId(kind, name) : id;
+
 const thread = (kind: ThreadKind, name: string, id = threadId(kind, name)): ThreadRef => ({
   id,
   kind,
@@ -121,13 +136,22 @@ export const playerIdOf = ({ id }: ThreadRef) => {
 
 const labelThreads = (release: Release) => {
   const label = labelOf(release);
-  return label === null ? [] : [thread("label", label)];
+  const { labelId } = release;
+  return label === null ? [] : [identified("label", labelId === undefined ? [] : [labelId], label)];
 };
 
 /** Every thread a record belongs to: what a listener could want more or less of. */
 export const threadsOf = (release: Release): ReadonlyArray<ThreadRef> => [
   ...stylesOf(release).map((style) => thread("style", style)),
-  ...(isVarious(release) ? [] : [thread("artist", release.artist)]),
+  ...(isVarious(release)
+    ? []
+    : [
+        identified(
+          "artist",
+          release.leaders.map(({ artistId }) => artistId),
+          release.artist,
+        ),
+      ]),
   ...labelThreads(release),
   ...(release.country === null || release.year === null
     ? []
@@ -149,12 +173,56 @@ export const isOn = (release: Release, thread: ThreadRef): boolean => {
     const wanted = playerIdOf(thread);
     return peopleOf(release).some(({ artistId }) => artistId === wanted);
   }
+  const ids = idsOf(thread);
   if (thread.kind === "artist") {
+    if (ids !== undefined && release.leaders.length > 0) {
+      return ids.every((id) => release.leaders.some(({ artistId }) => artistId === id));
+    }
     return [release.artist, ...release.artist.split(", ")].some(
-      (artist) => threadId("artist", artist) === thread.id,
+      (artist) => threadId("artist", artist) === nameIdOf(thread),
     );
   }
+  if (thread.kind === "label") {
+    if (ids !== undefined && release.labelId !== undefined) return ids.includes(release.labelId);
+    return labelThreads(release).some((label) => nameIdOf(label) === nameIdOf(thread));
+  }
   return threadsOf(release).some(({ id }) => id === thread.id);
+};
+
+/** Whether two records are on the same label. Ids decide when both have them. */
+export const isSameLabel = (a: Release, b: Release) => {
+  const [one, other] = [labelOf(a), labelOf(b)];
+  if (one === null || other === null) return false;
+  if (a.labelId !== undefined && b.labelId !== undefined) return a.labelId === b.labelId;
+  return one.toLowerCase() === other.toLowerCase();
+};
+
+/** The words of a text, compared without case or accents. */
+export const wordsOf = (text: string): ReadonlyArray<string> =>
+  text
+    .normalize("NFKD")
+    .replace(/\p{Mn}/gu, "")
+    .toLowerCase()
+    .match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+
+/** Where on a record some words are. */
+export type Named =
+  | { readonly at: "album" | "artist" | "label" | "title" }
+  | { readonly at: "player"; readonly player: Credit };
+
+/** Finds the one name on a record that has all the words, so that asking for it finds it. */
+export const whereNamed = (release: Release, words: ReadonlyArray<string>): Named | undefined => {
+  if (words.length === 0) return undefined;
+  const has = (...names: ReadonlyArray<string | null>) => {
+    const known = new Set(names.flatMap((name) => wordsOf(name ?? "")));
+    return words.every((word) => known.has(word));
+  };
+  if (!isVarious(release) && has(release.artist)) return { at: "artist" };
+  if (has(release.title)) return { at: "title" };
+  if (has(labelOf(release))) return { at: "label" };
+  const player = playersOf(release).find(({ name }) => has(name));
+  if (player !== undefined) return { at: "player", player };
+  return has(release.artist, release.title) ? { at: "album" } : undefined;
 };
 
 const bare = (text: string) =>
