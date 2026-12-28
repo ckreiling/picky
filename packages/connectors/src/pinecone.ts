@@ -84,18 +84,13 @@ const toFilter = ({ country, styles, years }: CatalogFacts) => ({
 
 /** Searches the read-only catalog. Pinecone embeds the query; nothing is written. */
 export const searchDocuments =
-  (
-    http: HttpClient.HttpClient,
-    gateway: ConnectorGateway["Service"],
-    location: CatalogLocation | undefined,
-  ) =>
+  (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"], location: CatalogLocation) =>
   (
     query: string,
     limit: number,
     facts: CatalogFacts = {},
   ): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable> =>
     Effect.gen(function* () {
-      if (location === undefined) return yield* unavailable("not-configured");
       const base = Redacted.value(yield* gateway.baseUrl("Pinecone"));
       const index = encodeURIComponent(location.index);
       const namespace = encodeURIComponent(location.namespace);

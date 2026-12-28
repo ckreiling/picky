@@ -1,4 +1,11 @@
-import type { Credit, Release, ThreadKind, ThreadRef } from "@picky/contracts";
+import {
+  type Credit,
+  labelOf,
+  type Release,
+  spellingsOf,
+  type ThreadKind,
+  type ThreadRef,
+} from "@picky/contracts";
 
 const PLAYS =
   /\b(?:accordion|bandoneon|banjo|bass|berimbau|bongos?|cello|clarinet|clavinet|congas?|contrabass|cuica|drums?|featuring|flute|fl[uü]gelhorn|guitars?|harmonica|harp|horn|kalimba|keyboards?|koto|mandolin|marimba|oboe|organ|percussion|performer|piano|sax(?:ophone)?|shakuhachi|sitar|soloist|synthesi[sz]er|synth|tabla|timbales|trombone|trumpet|tuba|vibraphone|viola|violin|vocals?|voice|whistle)\b/i;
@@ -22,17 +29,50 @@ const VARIOUS = /^(?:various|unknown artist|no artist)$/i;
 
 export const isVarious = ({ artist }: Pick<Release, "artist">) => VARIOUS.test(artist);
 
-/** The players on a record, without the artist whose name is on the cover. */
-export const playersOf = (release: Release): ReadonlyArray<Credit> => {
-  const leaders = release.artist.toLowerCase();
-  const seen = new Set<number>();
-  return release.credits.filter((credit) => {
-    if (seen.has(credit.artistId) || !isPlayer(credit)) return false;
-    if (leaders.includes(credit.name.toLowerCase())) return false;
-    seen.add(credit.artistId);
-    return true;
-  });
+/** Someone on a record: a player in the credits, or an artist whose name is on the cover. */
+export interface Person {
+  readonly artistId: number;
+  readonly name: string;
+  readonly leads: boolean;
+  /** What they are credited with, or `null` for a leader without a credit of their own. */
+  readonly credit: Credit | null;
+}
+
+const isNamedIn = (artist: string, name: string) => artist.toLowerCase().includes(name.toLowerCase());
+
+/** Everyone who plays on a record, each once. */
+export const peopleOf = (release: Release): ReadonlyArray<Person> => {
+  const people = new Map<number, Person>();
+  for (const { artistId, name } of isVarious(release) ? [] : release.leaders) {
+    people.set(artistId, { artistId, name, leads: true, credit: null });
+  }
+  for (const credit of release.credits) {
+    if (!isPlayer(credit)) continue;
+    const { artistId, name } = credit;
+    const known = people.get(artistId);
+    if (known?.credit) continue;
+    people.set(artistId, {
+      artistId,
+      name: known?.name ?? name,
+      leads: known !== undefined || isNamedIn(release.artist, name),
+      credit,
+    });
+  }
+  return [...people.values()];
 };
+
+/** The players on a record, without the artist whose name is on the cover. */
+export const playersOf = (release: Release): ReadonlyArray<Credit> =>
+  peopleOf(release).flatMap(({ credit, leads }) => (credit === null || leads ? [] : [credit]));
+
+const RHYTHM = /\b(?:bass|drums?|percussion|congas?)\b/i;
+const LEAD =
+  /\b(?:guitars?|piano|keyboards?|organ|sax(?:ophone)?|trumpet|synth(?:esi[sz]er)?|flute|vibraphone)\b/i;
+const SECTION = /\b(?:backing|chorus|choir|strings?|viola|violin|cello|contrabass)\b/i;
+
+/** How much a player shapes a record, as far as a role can tell. A string section says little. */
+export const weightOf = ({ role, tracks }: Credit) =>
+  (SECTION.test(role) ? 0 : RHYTHM.test(role) ? 3 : LEAD.test(role) ? 2 : 1) + (tracks === null ? 0.5 : 0);
 
 /** Genres stand in when nobody filled in a style. */
 export const stylesOf = ({ genres, styles }: Release) => (styles.length > 0 ? styles : genres);
@@ -59,11 +99,16 @@ export const playerIdOf = ({ id }: ThreadRef) => {
   return found === undefined ? undefined : Number(found);
 };
 
+const labelThreads = (release: Release) => {
+  const label = labelOf(release);
+  return label === null ? [] : [thread("label", label)];
+};
+
 /** Every thread a record belongs to: what a listener could want more or less of. */
 export const threadsOf = (release: Release): ReadonlyArray<ThreadRef> => [
   ...stylesOf(release).map((style) => thread("style", style)),
   ...(isVarious(release) ? [] : [thread("artist", release.artist)]),
-  ...(release.label === null ? [] : [thread("label", release.label)]),
+  ...labelThreads(release),
   ...(release.country === null || release.year === null
     ? []
     : [thread("place", `${release.country}, ${decadeOf(release.year)}s`)]),
@@ -78,6 +123,20 @@ export const placeOf = ({ name }: ThreadRef) => {
   return country === undefined ? undefined : { country, years: { from: decade, to: decade + 9 } };
 };
 
+/** Whether a record is on a thread. A player counts on their own records too. */
+export const isOn = (release: Release, thread: ThreadRef): boolean => {
+  if (thread.kind === "player") {
+    const wanted = playerIdOf(thread);
+    return peopleOf(release).some(({ artistId }) => artistId === wanted);
+  }
+  if (thread.kind === "artist") {
+    return [release.artist, ...release.artist.split(", ")].some(
+      (artist) => threadId("artist", artist) === thread.id,
+    );
+  }
+  return threadsOf(release).some(({ id }) => id === thread.id);
+};
+
 const bare = (text: string) =>
   text
     .normalize("NFKD")
@@ -89,3 +148,43 @@ const bare = (text: string) =>
 /** Matches the same album under another release id. Used with care: see `isSameAlbum`. */
 export const nameKeyOf = ({ artist, title }: { readonly artist: string; readonly title: string }) =>
   `${bare(artist)}|${bare(title)}`;
+
+/** Every spelling of an artist, reduced to what can be compared. */
+const spelledAs = (artist: string) =>
+  spellingsOf(artist)
+    .map(bare)
+    .filter((name) => name !== "");
+
+/**
+ * Tells which names are one artist. A search has no ids, and it writes one
+ * artist in several ways: "Takanaka = 高中正義", "Masayoshi Takanaka = 高中正義".
+ * Names that share a spelling, also through a third one, get the same key.
+ */
+export const makeLeaderKeys = (artists: Iterable<string>) => {
+  const leads = new Map<string, string>();
+  const find = (name: string): string => {
+    const next = leads.get(name);
+    return next === undefined || next === name ? name : find(next);
+  };
+  for (const artist of artists) {
+    const [first, ...others] = spelledAs(artist);
+    if (first !== undefined) for (const other of others) leads.set(find(other), find(first));
+  }
+  return (artist: string) => find(spelledAs(artist)[0] ?? "");
+};
+
+/** Whether two records are by the same leader. Ids decide when both have them. */
+export const isSameArtist = (a: Release, b: Release) => {
+  if (isVarious(a) || isVarious(b)) return false;
+  if (a.leaders.length > 0 && b.leaders.length > 0) {
+    return a.leaders.some(({ artistId }) => b.leaders.some((other) => other.artistId === artistId));
+  }
+  const names = new Set(spelledAs(a.artist));
+  return spelledAs(b.artist).some((name) => names.has(name));
+};
+
+/** Labels so large that sharing one says little about two records. */
+const MAJOR =
+  /^(?:A&M|Arista|Atlantic|Capitol|CBS|Columbia|Decca|EMI|Elektra|Epic|Fontana|Island|London|MCA|Mercury|MGM|Odeon|Parlophone|Philips|Polydor|RCA|Reprise|Toshiba|United Artists|Universal|Vertigo|Victor|Virgin|Warner)\b/i;
+
+export const isMajorLabel = (label: string) => MAJOR.test(label);

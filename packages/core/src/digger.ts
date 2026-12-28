@@ -12,6 +12,7 @@ import {
   Cause,
   Clock,
   DateTime,
+  Deferred,
   Duration,
   Effect,
   Layer,
@@ -26,12 +27,13 @@ import {
   type Candidate,
   chooseCandidates,
   isAsSearched,
+  isBackAtTheLeader,
   isComplete,
   isVinylAlbum,
 } from "./crate-order.ts";
 import { writeNote } from "./notes.ts";
 import { describeQuery, planDig, type SearchPath } from "./plan.ts";
-import { CrateStore, Digger, ListenerStore, type Pick, ReleaseCatalog } from "./ports.ts";
+import { CrateStore, Digger, type Finds, ListenerStore, type Pick, ReleaseCatalog } from "./ports.ts";
 import { judgementOf, knownAlbums, type Listener } from "./taste.ts";
 
 /** Picky aims for this many records nobody has judged. */
@@ -42,7 +44,9 @@ const LOW = 6;
 const FRESH = 6;
 /** Release lookups in one dig. Discogs allows 60 requests a minute. */
 const MOST_LOOKUPS = 22;
-const AT_ONCE = 3;
+const AT_ONCE = 4;
+/** The part of a dig's goal and lookups that what the listener asked for may take. */
+const ASKED_SHARE = 0.7;
 /** Records without a video that one dig may add. They have a Discogs link instead. */
 const MOST_SILENT = 1;
 /** How long to wait after a dig that failed, and after one that found nothing new. Doubles each time. */
@@ -60,6 +64,24 @@ interface Pause {
   /** The last dig failed. Otherwise it worked and added nothing, which a change of taste can fix. */
   readonly failed: boolean;
 }
+
+/** What one attempt found out so far. It outlives an attempt that is cut short. */
+interface Tally {
+  readonly placed: Array<AlbumKey>;
+  readonly byMeaning: Set<AlbumKey>;
+  looked: number;
+  lookedByMeaning: number;
+  lookups: number;
+  /** A search or lookup that failed. */
+  problem: UpstreamUnavailable | null;
+  /** The catalog stopped answering, so there is no use in going on. */
+  hasStopped: boolean;
+  /** Why the search by meaning could not be used. */
+  trouble: UpstreamUnavailable | null;
+}
+
+/** The records that wait for a verdict. Those set aside do not keep the crate full. */
+const countFresh = ({ waiting }: Listener) => waiting.filter(({ isAside }) => !isAside).length;
 
 /** The newest like, when nothing that waits follows from a like. */
 const unansweredLike = ({ grounded, votes }: Listener) =>
@@ -82,6 +104,8 @@ const make = Effect.gen(function* () {
   const change = yield* Semaphore.make(1);
   /** Goes up with each change of taste. A dig that was planned under an earlier one adds nothing. */
   const taste = yield* Ref.make(0);
+  /** Completed by the next change of taste, so a dig under way does not finish work that is of no use. */
+  const overtaken = yield* Ref.make(yield* Deferred.make<void>());
   /** A dig is due however full the crate is. It stays due until one has added something. */
   const owed = yield* Ref.make(false);
   /** The listener asked for a dig now, so a pause does not hold it back. */
@@ -94,11 +118,11 @@ const make = Effect.gen(function* () {
   /** The newest like that a dig has looked at. Each one gets a dig, but only one. */
   const answered = yield* Ref.make<VoteId | undefined>(undefined);
 
-  /** Sorts the crate. The caller holds `change`. */
-  const arrange = Effect.gen(function* () {
+  /** Sorts the crate and brings its notes up to date. The caller holds `change`. */
+  const arrange = Effect.fnUntraced(function* (front: "read" | "unread" = "read") {
     const listener = yield* listeners.listener;
-    const { order, remove } = arrangeCrate(listener, judgementOf(listener));
-    yield* crate.arrange(order, remove);
+    const { notes, order, remove } = arrangeCrate(listener, judgementOf(listener), front);
+    yield* crate.arrange(order, remove, notes);
   });
 
   /** The records that are in the crate, or were until the listener judged them. */
@@ -111,53 +135,98 @@ const make = Effect.gen(function* () {
     return like !== undefined && like !== (yield* Ref.get(answered));
   });
 
-  /** Adds records and returns the new ones. None, when the taste they were chosen for has changed. */
+  /**
+   * Adds records and returns the new ones. None, when the taste they were chosen
+   * for has changed. They are sorted in at once, so a good find is next in seconds.
+   */
   const stock = (picks: ReadonlyArray<Pick>, planned: number) =>
     change.withPermit(
       Effect.gen(function* () {
-        return (yield* Ref.get(taste)) === planned ? yield* crate.stock(picks) : [];
-      }),
+        if (picks.length === 0 || (yield* Ref.get(taste)) !== planned) return [];
+        const added = yield* crate.stock(picks);
+        yield* arrange();
+        return added;
+      }).pipe(Effect.uninterruptible),
     );
 
-  const search = (paths: ReadonlyArray<SearchPath>) =>
-    Effect.forEach(
+  interface Found {
+    readonly path: SearchPath;
+    readonly finds: Finds;
+  }
+
+  const search = Effect.fnUntraced(function* (paths: ReadonlyArray<SearchPath>, tally: Tally) {
+    const found = yield* Effect.forEach(
       paths,
       (path) =>
         catalog.find(path.query).pipe(
-          Effect.result,
-          Effect.map((result) => ({ path, result })),
+          Effect.map((finds): Found => ({ path, finds })),
+          Effect.tapError((failure) => Effect.sync(() => void (tally.problem ??= failure))),
+          Effect.option,
         ),
       { concurrency: AT_ONCE },
     );
+    return Array.getSomes(found).map((entry) => {
+      const { byMeaning, releases, trouble } = entry.finds;
+      tally.looked += releases.length;
+      if (byMeaning) tally.lookedByMeaning += releases.length;
+      tally.trouble ??= trouble;
+      return entry;
+    });
+  });
 
   /** Looks up finalists a few at a time and puts the good ones in the crate as they come. */
   const enrich = Effect.fnUntraced(function* (
-    candidates: ReadonlyArray<Candidate>,
-    listener: Listener,
-    goal: number,
-    planned: number,
+    options: {
+      readonly candidates: ReadonlyArray<Candidate>;
+      /** The paths that were answered by the search by meaning. */
+      readonly byMeaning: ReadonlySet<SearchPath>;
+      readonly listener: Listener;
+      readonly goal: number;
+      readonly planned: number;
+    },
+    tally: Tally,
   ) {
+    const { byMeaning, candidates, goal, listener, planned } = options;
     const judgement = judgementOf(listener);
     const known = knownAlbums(listener);
     const silent: Array<Pick> = [];
-    const placed: Array<AlbumKey> = [];
-    let problem: string | null = null;
+    const { placed } = tally;
 
     const toPick = (release: Release, { path }: Candidate): Pick => {
-      const { evidence, note, seeds } = writeNote(release, path, listener, judgement);
+      const isByMeaning = byMeaning.has(path);
+      const found = {
+        lane: path.lane,
+        query: isByMeaning ? path.query.text : describeQuery(path.query),
+        direction: path.isDirection === true ? (listener.direction?.text ?? null) : null,
+        thread: path.thread ?? null,
+        own: null,
+        byMeaning: isByMeaning,
+        seeds: path.seed === undefined ? [] : [path.seed.albumKey],
+      };
+      const { evidence, lane, note, seeds } = writeNote(release, found, listener, judgement);
       return {
-        sleeve: { albumKey: albumKeyOf(release.source), release, note, evidence, lane: path.lane },
+        sleeve: { albumKey: albumKeyOf(release.source), release, note, evidence, lane },
         origin: {
-          lane: path.lane,
-          query: describeQuery(path.query),
-          seeds,
+          ...found,
+          // Without these likes nobody would have looked here, or there is nothing left to say.
+          seeds: [...new Set([...found.seeds, ...seeds])],
           score: judgement.score(release),
         },
       };
     };
 
+    const put = Effect.fnUntraced(function* (picks: ReadonlyArray<Pick>) {
+      const added = new Set(yield* stock(picks, planned));
+      for (const { origin, sleeve } of picks) {
+        if (!added.has(sleeve.albumKey)) continue;
+        placed.push(sleeve.albumKey);
+        if (origin.byMeaning) tally.byMeaning.add(sleeve.albumKey);
+      }
+    });
+
     for (const group of Array.chunksOf(candidates, AT_ONCE)) {
-      if (placed.length >= goal || problem !== null || (yield* Ref.get(taste)) !== planned) break;
+      if (placed.length >= goal || tally.hasStopped || (yield* Ref.get(taste)) !== planned) break;
+      tally.lookups += group.length;
       const found = yield* Effect.forEach(
         group,
         (candidate) =>
@@ -171,23 +240,26 @@ const make = Effect.gen(function* () {
       for (const { candidate, result } of found) {
         if (Result.isFailure(result)) {
           // A release that is gone is skipped. A catalog that is down ends the dig.
-          if (result.failure._tag === "UpstreamUnavailable") problem = sentence(result.failure);
+          if (result.failure._tag === "UpstreamUnavailable") {
+            tally.problem = result.failure;
+            tally.hasStopped = true;
+          }
           continue;
         }
         const release = result.success;
         // The full record can name a master that the search result did not have.
         if (known.has(release) || judgement.isUnwanted(release)) continue;
         if (!isVinylAlbum(release) || !isAsSearched(release, candidate.path)) continue;
+        if (isBackAtTheLeader(release, candidate.path, listener)) continue;
         known.add(release);
         const pick = toPick(release, candidate);
         if (isComplete(release)) ready.push(pick);
         else if (release.coverUrl !== null) silent.push(pick);
       }
-      placed.push(...(yield* stock(ready.slice(0, goal - placed.length), planned)));
+      yield* put(ready.slice(0, goal - placed.length));
     }
     const room = Math.min(MOST_SILENT, goal - placed.length);
-    if (room > 0) placed.push(...(yield* stock(silent.slice(0, room), planned)));
-    return { placed, problem };
+    if (room > 0) yield* put(silent.slice(0, room));
   });
 
   /** Puts off the next dig. The listener is told when it comes, so one that was due stays due. */
@@ -210,7 +282,7 @@ const make = Effect.gen(function* () {
    * changed on the way. `wanted` digs even when the crate is full enough.
    */
   const attempt = Effect.fnUntraced(function* (wanted: boolean) {
-    const { force, listener, planned } = yield* change.withPermit(
+    const { force, listener, overtakenBy, planned } = yield* change.withPermit(
       Effect.gen(function* () {
         // This looks at everything up to now, so it answers every wake-up up to now.
         yield* Queue.clear(wakeUps);
@@ -221,43 +293,94 @@ const make = Effect.gen(function* () {
         const force = wanted || isAsked || (yield* Ref.get(owed)) || (yield* isLikeUnanswered(listener));
         // Kept until a dig has ended, so one that is cut short is not forgotten.
         if (force) yield* Ref.set(owed, true);
-        return { force, listener, planned: yield* Ref.get(taste) };
+        return {
+          force,
+          listener,
+          overtakenBy: yield* Ref.get(overtaken),
+          planned: yield* Ref.get(taste),
+        };
       }),
     );
-    const waiting = listener.waiting.length;
+    const waiting = countFresh(listener);
     if (!force && waiting >= LOW) {
       yield* Ref.set(pause, null);
       return null;
     }
-    const judgement = judgementOf(listener);
-    const finds = yield* search(planDig(listener, judgement));
-    const releases = finds.flatMap(({ path, result }) =>
-      Result.isSuccess(result) ? [{ path, releases: result.success }] : [],
-    );
-    const [failure] = finds.flatMap(({ result }) => (Result.isFailure(result) ? [result.failure] : []));
     const goal = Math.max(FULL - waiting, force ? FRESH : 0);
-    const candidates = chooseCandidates(releases, listener, judgement, MOST_LOOKUPS);
-    const { placed, problem: stopped } = yield* enrich(candidates, listener, goal, planned);
-    const problem = stopped ?? (failure === undefined ? null : sentence(failure));
+    const tally: Tally = {
+      placed: [],
+      byMeaning: new Set(),
+      looked: 0,
+      lookedByMeaning: 0,
+      lookups: 0,
+      problem: null,
+      hasStopped: false,
+      trouble: null,
+    };
+
+    /** Searches some paths, then looks up the best finds until there is enough. */
+    const follow = Effect.fnUntraced(function* (
+      paths: ReadonlyArray<SearchPath>,
+      enough: number,
+      lookups: number,
+    ) {
+      if (paths.length === 0 || tally.hasStopped || tally.placed.length >= enough) return;
+      const found = yield* search(paths, tally);
+      const current = yield* listeners.listener;
+      const byMeaning = new Set(found.filter(({ finds }) => finds.byMeaning).map(({ path }) => path));
+      // What the first part of this dig added is no news to the second.
+      const now = { ...listener, waiting: current.waiting };
+      const candidates = chooseCandidates(
+        found.map(({ finds: { releases }, path }) => ({ path, releases })),
+        now,
+        judgementOf(listener),
+        lookups - tally.lookups,
+      );
+      yield* enrich({ candidates, byMeaning, listener: now, goal: enough, planned }, tally);
+    });
+    const paths = planDig(listener, judgementOf(listener));
+    const work = Effect.gen(function* () {
+      // What the listener asked for comes first, so it is there before the rest is even searched.
+      yield* follow(
+        paths.filter(({ lane }) => lane === "asked"),
+        Math.ceil(goal * ASKED_SHARE),
+        Math.ceil(MOST_LOOKUPS * ASKED_SHARE),
+      );
+      yield* follow(
+        paths.filter(({ lane }) => lane !== "asked"),
+        goal,
+        MOST_LOOKUPS,
+      );
+    });
+    yield* Effect.raceFirst(work, Deferred.await(overtakenBy));
+    const { byMeaning, placed } = tally;
+    const problem = tally.problem === null ? null : sentence(tally.problem);
     // One step, so a change of taste comes either before all of this or after it.
     return yield* change.withPermit(
       Effect.gen(function* () {
         const isOutdated = (yield* Ref.get(taste)) !== planned;
         // A failing catalog is not asked again at once, whatever changed.
         if (isOutdated && problem === null) return "outdated" as const;
-        yield* arrange;
+        yield* arrange();
         // Sorting lets go of what does not fit, so count what stayed.
         const kept = yield* present;
         const report: DigReport = {
           finishedAt: yield* DateTime.now,
-          looked: releases.reduce((sum, { releases: { length } }) => sum + length, 0),
+          looked: tally.looked,
           added: placed.filter((albumKey) => kept.has(albumKey)).length,
           problem,
+          meaning: catalog.hasMeaning
+            ? {
+                looked: tally.lookedByMeaning,
+                added: [...byMeaning].filter((albumKey) => kept.has(albumKey)).length,
+                problem: tally.trouble === null ? null : sentence(tally.trouble),
+              }
+            : null,
         };
         yield* listeners.logDig(report);
         const like = unansweredLike(listener);
         if (like !== undefined) yield* Ref.set(answered, like);
-        const failed = stopped !== null || (report.added === 0 && problem !== null);
+        const failed = tally.hasStopped || (report.added === 0 && problem !== null);
         if (failed || report.added === 0) yield* rest(failed);
         else {
           yield* Ref.set(streak, { failed: false, length: 0 });
@@ -328,6 +451,10 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  // The notes may be from an earlier version, or from just before a crash. Nobody is reading one yet.
+  yield* change
+    .withPermit(arrange("unread"))
+    .pipe(Effect.catch((failure) => Effect.logWarning("The crate was not sorted at the start", failure)));
   yield* wake;
   yield* Effect.forkScoped(Effect.forever(work));
 
@@ -349,7 +476,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const result = yield* vote;
           // The vote is saved by now. A crate that could not be sorted is no reason to call it lost.
-          yield* arrange.pipe(
+          yield* arrange("unread").pipe(
             Effect.catch((failure) => Effect.logWarning("The crate was not sorted after a vote", failure)),
             Effect.ensuring(wake),
           );
@@ -361,6 +488,7 @@ const make = Effect.gen(function* () {
       change.withPermit(
         Effect.gen(function* () {
           yield* Ref.update(taste, (version) => version + 1);
+          yield* Deferred.succeed(yield* Ref.getAndSet(overtaken, yield* Deferred.make<void>()), undefined);
           const result = yield* work;
           if (dig === "always") {
             yield* Ref.set(owed, true);
@@ -368,7 +496,7 @@ const make = Effect.gen(function* () {
             yield* Ref.update(pause, (current) => (current?.failed === true ? current : null));
             yield* Ref.update(streak, (last) => (last.failed ? last : { failed: false, length: 0 }));
           }
-          yield* arrange.pipe(Effect.ensuring(wake));
+          yield* arrange().pipe(Effect.ensuring(wake));
           return result;
         }).pipe(Effect.uninterruptible),
       ),
@@ -380,19 +508,23 @@ const make = Effect.gen(function* () {
           const listener = yield* listeners.listener;
           const isRefused = !isVinylAlbum(release) || judgementOf(listener).isUnwanted(release);
           if (isRefused || knownAlbums(listener).has(release)) return false;
+          const evidence = ["Picked by the agent, in a conversation"];
           yield* crate.stock([
             {
-              sleeve: {
-                albumKey: albumKeyOf(release.source),
-                release,
-                note,
-                evidence: ["Picked by the agent, in a conversation"],
+              sleeve: { albumKey: albumKeyOf(release.source), release, note, evidence, lane: "asked" },
+              origin: {
                 lane: "asked",
+                query: "",
+                seeds: [],
+                score: 0,
+                direction: null,
+                thread: null,
+                own: { note, evidence },
+                byMeaning: false,
               },
-              origin: null,
             },
           ]);
-          yield* arrange;
+          yield* arrange();
           return (yield* present).has(albumKeyOf(release.source));
         }),
       );

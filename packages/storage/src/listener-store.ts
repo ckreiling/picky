@@ -1,5 +1,6 @@
 import {
   AlbumKey,
+  CRATE_VOTES,
   DigReport,
   type Direction,
   DirectionScope,
@@ -17,17 +18,25 @@ import { ListenerStore, type OwnedRecord } from "@picky/core";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
-import { SleeveRow } from "./crate-store.ts";
+import { Origin, SleeveRow } from "./crate-store.ts";
 import { decodeRows, storageFailed } from "./failure.ts";
-
-/** How many votes a direction for "this crate" lasts. About one full crate. */
-const CRATE_VOTES = 12;
 
 const JudgedRow = Schema.Struct({
   voteId: VoteId,
   albumKey: AlbumKey,
   verdict: Verdict,
   release: Schema.fromJsonString(Release),
+});
+
+const WaitingRow = Schema.Struct({
+  ...SleeveRow.fields,
+  origin: Schema.NullOr(Schema.fromJsonString(Origin)),
+  asideAt: Schema.NullOr(Schema.String),
+});
+
+const DigRow = Schema.Struct({
+  ...DigReport.fields,
+  meaning: Schema.NullOr(Schema.fromJsonString(DigReport.fields.meaning)),
 });
 
 const StanceRow = Schema.Struct({
@@ -71,12 +80,13 @@ const makeListenerStore = Effect.gen(function* () {
       WHERE retracted_at IS NULL ORDER BY vote_id DESC
     `.pipe(Effect.flatMap(decodeRows(JudgedRow)));
     const waiting = yield* sql`
-      SELECT album_key AS "albumKey", release, note, evidence, lane FROM sleeves
+      SELECT album_key AS "albumKey", release, note, evidence, lane, origin, aside_at AS "asideAt"
+      FROM sleeves
       WHERE removed_at IS NULL AND NOT EXISTS (
         SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key AND retracted_at IS NULL
       )
       ORDER BY rank, position
-    `.pipe(Effect.flatMap(decodeRows(SleeveRow)));
+    `.pipe(Effect.flatMap(decodeRows(WaitingRow)));
     const [grounded] = yield* sql`
       SELECT count(*) AS count FROM sleeves
       WHERE removed_at IS NULL AND json_array_length(origin, '$.seeds') > 0 AND NOT EXISTS (
@@ -88,7 +98,7 @@ const makeListenerStore = Effect.gen(function* () {
     `.pipe(Effect.flatMap(decodeRows(StanceRow)));
     // Votes taken back do not use up a direction.
     const [direction] = yield* sql`
-      SELECT text, scope, reading, (
+      SELECT text, scope, reading, votes_used + (
         SELECT count(*) FROM votes WHERE vote_id > after_vote_id AND retracted_at IS NULL
       ) AS "votesSince"
       FROM directions WHERE cleared_at IS NULL ORDER BY direction_id DESC LIMIT 1
@@ -99,7 +109,15 @@ const makeListenerStore = Effect.gen(function* () {
     const [digs] = yield* sql`SELECT count(*) AS count FROM digs`.pipe(Effect.flatMap(decodeRows(CountRow)));
     return {
       votes,
-      waiting,
+      waiting: waiting.map(({ albumKey, asideAt, evidence, lane, note, origin, release }) => ({
+        albumKey,
+        release,
+        note,
+        evidence,
+        lane,
+        origin,
+        isAside: asideAt !== null,
+      })),
       grounded: count(grounded),
       stances: stances.map(({ stance, ...thread }) => ({ thread, stance })),
       direction: direction === undefined ? null : toDirection(direction),
@@ -128,17 +146,23 @@ const makeListenerStore = Effect.gen(function* () {
 
   const steer = Effect.fn("ListenerStore.steer")(
     function* (
-      direction: { readonly text: string; readonly scope: DirectionScope; readonly reading: Reading } | null,
+      direction: {
+        readonly text: string;
+        readonly scope: DirectionScope;
+        readonly reading: Reading;
+        readonly votesLeft?: number;
+      } | null,
     ) {
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* sql`UPDATE directions SET cleared_at = ${now} WHERE cleared_at IS NULL`;
       if (direction === null) return;
       const reading = yield* Schema.encodeEffect(Schema.fromJsonString(Reading))(direction.reading);
       yield* sql`
-        INSERT INTO directions (text, scope, reading, after_vote_id, set_at)
+        INSERT INTO directions (text, scope, reading, after_vote_id, set_at, votes_used)
         VALUES (
           ${direction.text}, ${direction.scope}, ${reading},
-          (SELECT coalesce(max(vote_id), 0) FROM votes), ${now}
+          (SELECT coalesce(max(vote_id), 0) FROM votes), ${now},
+          ${direction.votesLeft === undefined ? 0 : CRATE_VOTES - direction.votesLeft}
         )
       `;
     },
@@ -166,17 +190,18 @@ const makeListenerStore = Effect.gen(function* () {
   );
 
   const logDig = Effect.fn("ListenerStore.logDig")(function* (report: DigReport) {
-    const row = yield* Schema.encodeEffect(DigReport)(report);
+    const row = yield* Schema.encodeEffect(DigRow)(report);
     yield* sql`
-      INSERT INTO digs (finished_at, looked, added, problem)
-      VALUES (${row.finishedAt}, ${row.looked}, ${row.added}, ${row.problem})
+      INSERT INTO digs (finished_at, looked, added, problem, meaning)
+      VALUES (${row.finishedAt}, ${row.looked}, ${row.added}, ${row.problem}, ${row.meaning})
     `;
   }, storageFailed("log the dig"));
 
   const lastDig = sql`
-    SELECT finished_at AS "finishedAt", looked, added, problem FROM digs ORDER BY dig_id DESC LIMIT 1
+    SELECT finished_at AS "finishedAt", looked, added, problem, meaning
+    FROM digs ORDER BY dig_id DESC LIMIT 1
   `.pipe(
-    Effect.flatMap(decodeRows(DigReport)),
+    Effect.flatMap(decodeRows(DigRow)),
     Effect.map(([report]) => report ?? null),
     storageFailed("read the last dig"),
   );

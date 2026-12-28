@@ -1,12 +1,13 @@
 import { Release, type ReleaseId, ReleaseNotFound, UpstreamUnavailable } from "@picky/contracts";
 import type { CatalogQuery } from "@picky/core";
-import { Array, Effect, Redacted, Schema } from "effect";
+import { Array, Cache, type Duration, Effect, Exit, Redacted, Schema } from "effect";
 import { type HttpClient, HttpClientRequest } from "effect/http";
 
 import { call } from "./call.ts";
 import type { ConnectorGateway } from "./gateway.ts";
+import { makePace } from "./pace.ts";
 
-const Named = Schema.Struct({ name: Schema.String });
+const Named = Schema.Struct({ name: Schema.String, id: Schema.optionalKey(Schema.NullOr(Schema.Int)) });
 
 const Credited = Schema.Struct({
   id: Schema.Int,
@@ -57,6 +58,9 @@ const textOrNull = (value: string | null | undefined) =>
 const numberOrNull = (value: number | null | undefined) =>
   value === undefined || value === null || value <= 0 ? null : value;
 
+/** Discogs uses one id for every compilation. It stands for nobody. */
+const VARIOUS_ID = 194;
+
 /** A page shows a choice of videos and the agent reads them, so there is an end to both. */
 const MOST_VIDEOS = 20;
 const MOST_CREDITS = 60;
@@ -105,6 +109,11 @@ const toRelease = (found: typeof DiscogsRelease.Type) => {
     styles: found.styles ?? [],
     coverUrl: cover?.uri ?? null,
     videos: toVideos(found.videos ?? []),
+    leaders: found.artists.flatMap(({ id, name }) =>
+      id === undefined || id === null || id <= 0 || id === VARIOUS_ID || name === ""
+        ? []
+        : [{ artistId: id, name: plainName(name) }],
+    ),
     credits: (found.extraartists ?? [])
       .filter(({ id, name }) => id > 0 && name !== "")
       .slice(0, MOST_CREDITS)
@@ -124,8 +133,41 @@ const unavailable = (reason: UpstreamUnavailable["reason"]) =>
 // data. The connector can reach the owner's collection, and nothing here can
 // ask for it.
 
+/** A failure is asked again the next time. */
+const keepGoodAnswers =
+  (time: Duration.Input) =>
+  <A, E>(exit: Exit.Exit<A, E>): Duration.Input =>
+    Exit.isSuccess(exit) ? time : 0;
+
+/** Discogs allows 60 requests in any minute. The rest is for someone else on the same account. */
+const REQUESTS_A_MINUTE = 54;
+
+/**
+ * Everything Picky asks of Discogs goes through here: at most so many requests
+ * a minute, and the same question only once in a while. A dig that starts over
+ * because the listener changed their mind then costs next to nothing.
+ */
+export const makeDiscogs = Effect.fnUntraced(function* (
+  http: HttpClient.HttpClient,
+  gateway: ConnectorGateway["Service"],
+) {
+  const inTurn = yield* makePace(REQUESTS_A_MINUTE, "1 minute");
+  const releases = yield* Cache.makeWith(
+    (releaseId: ReleaseId) => readRelease(http, gateway)(releaseId).pipe(inTurn),
+    { capacity: 500, timeToLive: keepGoodAnswers("1 hour") },
+  );
+  const pages = yield* Cache.makeWith(
+    (params: string) => readSearchPage(http, gateway)(params).pipe(inTurn),
+    { capacity: 300, timeToLive: keepGoodAnswers("10 minutes") },
+  );
+  return {
+    readRelease: (releaseId: ReleaseId) => Cache.get(releases, releaseId),
+    searchReleases: searchReleases((params) => Cache.get(pages, params)),
+  };
+});
+
 /** Reads one public release. */
-export const readRelease =
+const readRelease =
   (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"]) =>
   (releaseId: ReleaseId): Effect.Effect<Release, ReleaseNotFound | UpstreamUnavailable> =>
     Effect.gen(function* () {
@@ -193,12 +235,34 @@ const decodeRelease = Schema.decodeUnknownOption(Release);
 
 const PAST_FAVOURITES = 2;
 
-/** Searches the public database for albums on vinyl, the ones collectors want most first. */
-export const searchReleases =
+/** Reads one page of search results, by the search part of its address. */
+const readSearchPage =
   (http: HttpClient.HttpClient, gateway: ConnectorGateway["Service"]) =>
-  (query: CatalogQuery): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable> =>
+  (params: string): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable> =>
     Effect.gen(function* () {
       const base = Redacted.value(yield* gateway.baseUrl("Discogs"));
+      const { results } = yield* call(
+        http,
+        HttpClientRequest.get(`${base}/database/search`).pipe(
+          HttpClientRequest.setUrlParams(new URLSearchParams(params)),
+        ),
+        SearchPage,
+      ).pipe(
+        // Past the last page there is nothing, which is an answer and not a fault.
+        Effect.catchIf(
+          ({ status }) => status === 404,
+          () => Effect.succeed({ results: [] }),
+        ),
+        Effect.mapError(({ reason }) => unavailable(reason)),
+      );
+      return Array.getSomes(results.map((found) => decodeRelease(fromSearch(found))));
+    });
+
+/** Searches the public database for albums on vinyl, the ones collectors want most first. */
+const searchReleases =
+  (readPage: (params: string) => Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable>) =>
+  (query: CatalogQuery): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable> =>
+    Effect.gen(function* () {
       const [style] = query.styles ?? [];
       const facts = {
         ...(style !== undefined && { style }),
@@ -208,33 +272,20 @@ export const searchReleases =
         ...(query.artist !== undefined && { artist: query.artist }),
         ...(query.credit !== undefined && { credit: query.credit.name }),
       };
-      const readPage = (page: number) =>
-        call(
-          http,
-          HttpClientRequest.get(`${base}/database/search`).pipe(
-            HttpClientRequest.setUrlParams({
-              type: "release",
-              format: "LP",
-              ...(Object.keys(facts).length === 0 ? { q: query.text } : facts),
-              sort: "want",
-              sort_order: "desc",
-              per_page: `${query.limit}`,
-              page: `${page + 1}`,
-            }),
-          ),
-          SearchPage,
-        ).pipe(
-          Effect.map(({ results }) => results),
-          // Past the last page there is nothing, which is an answer and not a fault.
-          Effect.catchIf(
-            ({ status }) => status === 404,
-            () => Effect.succeed([]),
-          ),
-          Effect.mapError(({ reason }) => unavailable(reason)),
+      const at = (page: number) =>
+        readPage(
+          new URLSearchParams({
+            type: "release",
+            format: "LP",
+            ...(Object.keys(facts).length === 0 ? { q: query.text } : facts),
+            sort: "want",
+            sort_order: "desc",
+            per_page: `${query.limit}`,
+            page: `${page + 1}`,
+          }).toString(),
         );
       // Discogs has no measure of obscurity. Past the first pages come fewer collectors' favourites.
       const page = (query.page ?? 0) + (query.depth === "deep" ? PAST_FAVOURITES : 0);
-      const asked = yield* readPage(page);
-      const results = asked.length === 0 && page > 0 ? yield* readPage(0) : asked;
-      return Array.getSomes(results.map((found) => decodeRelease(fromSearch(found))));
+      const asked = yield* at(page);
+      return asked.length === 0 && page > 0 ? yield* at(0) : asked;
     });

@@ -5,8 +5,7 @@ import { readCollection } from "./collection.ts";
 import { readDirection } from "./direction.ts";
 import { implement } from "./implement.ts";
 import { CrateStore, Digger, ListenerStore, PickyAgent, ReleaseCatalog, ServiceInfo } from "./ports.ts";
-import { judgementOf, threadsFor } from "./taste.ts";
-import { threadsOf } from "./threads.ts";
+import { judgementOf, threadsFor, trailsOf } from "./taste.ts";
 
 const DEFAULT_SEARCH_LIMIT = 5;
 
@@ -19,14 +18,26 @@ export const openCrate = implement(
     const digger = yield* Digger;
     const listener = yield* listeners.listener;
     const crate = yield* store.current;
-    const { stanceOf } = judgementOf(listener);
+    const judgement = judgementOf(listener);
+    const isCurrent = ({ albumKey }: { readonly albumKey: string }) => albumKey === crate.sleeve?.albumKey;
+    // Read apart from the crate, so find the current record by its key: a vote may have come in between.
+    const current = listener.waiting.find(isCurrent);
+    const behind = listener.waiting.filter((sleeve) => !isCurrent(sleeve));
+    const [next] = behind;
     return {
       mode,
       ...crate,
-      threads:
-        crate.sleeve === null
-          ? []
-          : threadsOf(crate.sleeve.release).map((thread) => ({ thread, stance: stanceOf(thread) })),
+      trails: crate.sleeve === null ? [] : trailsOf(crate.sleeve.release, listener, judgement),
+      next:
+        next === undefined
+          ? null
+          : { artist: next.release.artist, title: next.release.title, coverUrl: next.release.coverUrl },
+      steering: {
+        following: listener.stances.filter(({ stance }) => stance === "more").map(({ thread }) => thread),
+        currentFits: current !== undefined && judgement.fits(current),
+        nextFits: next !== undefined && judgement.fits(next),
+        waiting: behind.filter((sleeve) => judgement.fits(sleeve)).length,
+      },
       direction: listener.direction,
       dig: yield* digger.status,
     };
@@ -38,7 +49,8 @@ export const searchCatalog = implement(
   Effect.fnUntraced(function* ({ limit, query }) {
     const { mode } = yield* ServiceInfo;
     const catalog = yield* ReleaseCatalog;
-    return { mode, releases: yield* catalog.search(query, limit ?? DEFAULT_SEARCH_LIMIT) };
+    const { byMeaning, releases } = yield* catalog.search(query, limit ?? DEFAULT_SEARCH_LIMIT);
+    return { mode, releases, byMeaning };
   }),
 );
 
@@ -66,6 +78,15 @@ export const undoVote = implement(
     const store = yield* CrateStore;
     const digger = yield* Digger;
     return yield* digger.retune(store.undoVote(voteId), "if-low");
+  }),
+);
+
+export const setAside = implement(
+  Contracts.setAside,
+  Effect.fnUntraced(function* ({ albumKey }) {
+    const store = yield* CrateStore;
+    const digger = yield* Digger;
+    return yield* digger.follow(store.setAside(albumKey));
   }),
 );
 
@@ -117,9 +138,12 @@ export const setThread = implement(
 
 export const steerDig = implement(
   Contracts.steerDig,
-  Effect.fnUntraced(function* ({ scope, text }) {
+  Effect.fnUntraced(function* ({ scope, text, votesLeft }) {
     const listeners = yield* ListenerStore;
-    const direction = text === null ? null : { text, scope, reading: readDirection(text) };
+    const direction =
+      text === null
+        ? null
+        : { text, scope, reading: readDirection(text), ...(votesLeft !== undefined && { votesLeft }) };
     const digger = yield* Digger;
     yield* digger.retune(listeners.steer(direction), "always");
     return { direction: (yield* listeners.listener).direction };

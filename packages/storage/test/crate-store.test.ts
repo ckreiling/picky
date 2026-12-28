@@ -170,7 +170,7 @@ describe("CrateStore", () => {
         assert(third !== undefined && fourth !== undefined);
         const vote = yield* store.castVote(first.albumKey, "pass");
         // The caller may be behind: the second record is on screen by now.
-        yield* store.arrange([fourth.albumKey, second.albumKey, third.albumKey], [second.albumKey]);
+        yield* store.arrange([fourth.albumKey, second.albumKey, third.albumKey], [second.albumKey], []);
         assert.strictEqual((yield* store.current).sleeve?.albumKey, second.albumKey);
         yield* store.undoVote(vote.voteId);
         assert.strictEqual((yield* store.current).sleeve?.albumKey, first.albumKey);
@@ -181,17 +181,41 @@ describe("CrateStore", () => {
     ),
   );
 
+  it.effect("puts a record at the back without a vote, and undo still finds the last one", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const store = yield* CrateStore;
+        const listeners = yield* ListenerStore;
+        yield* store.stock(fixturePicks.slice(0, 3));
+        const vote = yield* store.castVote(first.albumKey, "pass");
+        yield* store.setAside(second.albumKey);
+        assert.strictEqual((yield* Effect.flip(store.setAside(second.albumKey)))._tag, "SleeveNotCurrent");
+        const { waiting } = yield* listeners.listener;
+        assert.deepStrictEqual(
+          waiting.map(({ albumKey, isAside }) => [albumKey, isAside]),
+          [
+            [fixtureSleeves[2]?.albumKey, false],
+            [second.albumKey, true],
+          ],
+        );
+        assert.strictEqual((yield* store.history).passed, 1);
+        yield* store.undoVote(vote.voteId);
+        assert.strictEqual((yield* store.current).sleeve?.albumKey, first.albumKey);
+      }),
+    ),
+  );
+
   it.effect("takes back the picks that relied on a like that was undone", () =>
     inMemory(
       Effect.gen(function* () {
         const store = yield* CrateStore;
         const [a, b, c, d] = fixturePicks;
         assert(a !== undefined && b !== undefined && c !== undefined && d !== undefined);
-        const origin = { lane: "close", query: "dub", seeds: [a.sleeve.albumKey], score: 1 } as const;
+        const origin = { ...c.origin, lane: "close", seeds: [a.sleeve.albumKey], own: null } as const;
         yield* store.stock([a, b, { ...c, origin }, d]);
         const vote = yield* store.castVote(a.sleeve.albumKey, "like");
         // A pick that was judged and brought back is history, but it still leaves the crate.
-        yield* store.arrange([c.sleeve.albumKey], []);
+        yield* store.arrange([c.sleeve.albumKey], [], []);
         yield* store.castVote(b.sleeve.albumKey, "pass");
         const judged = yield* store.castVote(c.sleeve.albumKey, "like");
         yield* store.undoVote(judged.voteId);
@@ -240,6 +264,10 @@ describe("ListenerStore", () => {
         assert.strictEqual((yield* direction)?.votesLeft, 11);
         yield* store.undoVote(vote.voteId);
         assert.strictEqual((yield* direction)?.votesLeft, 12);
+        // One that comes back after a detour has the votes it had left, and goes on from there.
+        yield* listeners.steer({ text: "dub", scope: "crate", reading, votesLeft: 3 });
+        yield* store.castVote(first.albumKey, "pass");
+        assert.strictEqual((yield* direction)?.votesLeft, 2);
         yield* listeners.steer({ text: "dub", scope: "lasting", reading });
         assert.deepInclude(yield* direction, { votesLeft: null, scope: "lasting" });
         yield* listeners.steer(null);

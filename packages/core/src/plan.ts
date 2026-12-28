@@ -1,7 +1,16 @@
-import type { AlbumKey, Lane, Release, ThreadRef } from "@picky/contracts";
+import { type AlbumKey, labelOf, type Lane, type Release, type ThreadRef } from "@picky/contracts";
 
 import type { Judged, Judgement, Listener } from "./taste.ts";
-import { decadeOf, placeOf, playerIdOf, playersOf, playerThread, stylesOf } from "./threads.ts";
+import {
+  decadeOf,
+  isMajorLabel,
+  peopleOf,
+  type Person,
+  placeOf,
+  playerIdOf,
+  stylesOf,
+  weightOf,
+} from "./threads.ts";
 
 interface Years {
   readonly from: number;
@@ -22,6 +31,8 @@ export interface CatalogQuery {
   readonly credit?: { readonly artistId: number; readonly name: string };
   /** `wanted` starts with what collectors look for most. `deep` goes past that. */
   readonly depth: "deep" | "wanted";
+  /** A search by meaning may go past the facts, which then only describe what is meant. */
+  readonly loose?: boolean;
   /** Skips this many pages of results, so another dig does not see the same ones. */
   readonly page?: number;
   readonly limit: number;
@@ -35,6 +46,8 @@ export interface SearchPath {
   readonly seed?: Judged;
   /** The thread the listener asked to follow or explore. */
   readonly thread?: ThreadRef;
+  /** It looks for what the listener's direction says. */
+  readonly isDirection?: boolean;
 }
 
 /** Where a pick came from. Kept with it, so a pick can be explained and taken back later. */
@@ -44,6 +57,14 @@ export interface Origin {
   /** The liked albums its note relies on. Without them the pick no longer makes sense. */
   readonly seeds: ReadonlyArray<AlbumKey>;
   readonly score: number;
+  /** The words the listener steered with when it was found. */
+  readonly direction: string | null;
+  /** The thread the listener asked to follow or explore when it was found. */
+  readonly thread: ThreadRef | null;
+  /** A note that Picky's rules did not write, such as the agent's. */
+  readonly own: { readonly note: string; readonly evidence: ReadonlyArray<string> } | null;
+  /** Whether a search by meaning found it, not one by facts. */
+  readonly byMeaning: boolean;
 }
 
 const SCENES: ReadonlyArray<{ readonly style: string; readonly country?: string; readonly years: Years }> = [
@@ -148,32 +169,68 @@ const followPath = (thread: ThreadRef, listener: Listener): SearchPath => {
   }
 };
 
-/** The musician on liked records to look for elsewhere. One who is on two of them comes first. */
-const playerPath = ({ digs, votes }: Listener): SearchPath | undefined => {
-  const likes = votes.filter(({ verdict }) => verdict === "like");
-  const counted = new Map<number, { readonly seed: Judged; readonly thread: ThreadRef; count: number }>();
-  for (const seed of likes) {
-    for (const player of playersOf(seed.release)) {
-      const known = counted.get(player.artistId);
-      if (known === undefined) counted.set(player.artistId, { seed, thread: playerThread(player), count: 1 });
-      else known.count += 1;
+/** How many of the most telling musicians take turns. */
+const TELLING = 12;
+
+/** How much a musician says about what the listener likes. */
+const telling = ({ likes, person: { credit } }: { readonly likes: number; readonly person: Person }) =>
+  likes * 4 + (credit === null ? 2.5 : weightOf(credit));
+
+/**
+ * Musicians on liked records, to look for on someone else's. Those on several
+ * likes come first, then those who shape a record more than a section does.
+ */
+const playerPaths = ({ digs, votes }: Listener, count: number): ReadonlyArray<SearchPath> => {
+  const known = new Map<number, { readonly seed: Judged; readonly person: Person; likes: number }>();
+  for (const seed of votes.filter(({ verdict }) => verdict === "like")) {
+    for (const person of peopleOf(seed.release)) {
+      const entry = known.get(person.artistId);
+      if (entry === undefined) known.set(person.artistId, { seed, person, likes: 1 });
+      else entry.likes += 1;
     }
   }
-  const all = [...counted.values()];
-  const shared = all.filter(({ count }) => count > 1);
-  const [chosen] = rotate(shared.length > 0 ? shared : all, digs);
-  const artistId = chosen && playerIdOf(chosen.thread);
-  if (chosen === undefined || artistId === undefined) return undefined;
-  const styles = stylesOf(chosen.seed.release).slice(0, 2);
+  const all = [...known.values()].toSorted((a, b) => telling(b) - telling(a)).slice(0, TELLING);
+  const queue = rotate(all, digs * count);
+  const [first] = queue;
+  // The second one comes from another like when there is one, so a dig follows two stories.
+  const others = queue
+    .slice(1)
+    .toSorted((a, b) => Number(a.seed === first?.seed) - Number(b.seed === first?.seed));
+  return (first === undefined ? [] : [first, ...others])
+    .slice(0, count)
+    .map(({ person, seed }): SearchPath => {
+      const [style] = stylesOf(seed.release);
+      return {
+        lane: "close",
+        seed,
+        query: {
+          text: describe([person.name, style]),
+          credit: { artistId: person.artistId, name: person.name },
+          // A common name matches many people. The style keeps it to the likely ones.
+          ...(style !== undefined && { styles: [style] }),
+          depth: "wanted",
+          limit: WIDTH,
+        },
+      };
+    });
+};
+
+/** Records whose whole description is like a liked one's, however they are tagged. */
+const kindredPath = (seed: Judged, digs: number): SearchPath => {
+  const { release } = seed;
+  const styles = stylesOf(release).slice(0, 3);
+  const decade = release.year === null ? null : `${decadeOf(release.year)}s`;
   return {
     lane: "close",
-    seed: chosen.seed,
+    seed,
     query: {
-      text: describe([chosen.thread.name, ...styles]),
-      credit: { artistId, name: chosen.thread.name },
-      // A common name matches many people. The style keeps it to the likely ones.
-      ...(styles[0] !== undefined && { styles: [styles[0]] }),
-      depth: "wanted",
+      text: describe([styles.join(", "), release.country, decade, labelOf(release)]),
+      ...(styles.length > 0 && { styles }),
+      ...inCountry(release.country),
+      ...around(release),
+      depth: "deep",
+      loose: true,
+      page: digs % 3,
       limit: WIDTH,
     },
   };
@@ -190,6 +247,7 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
     // By meaning, held to the facts it named.
     ...places.slice(0, 2).map((country): SearchPath => ({
       lane: "asked",
+      isDirection: true,
       query: { ...base, ...(styles.length > 0 && { styles }), ...inCountry(country), depth: "deep" },
     })),
     // By the same facts, starting from what collectors want.
@@ -198,6 +256,7 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
           const [style] = rotate(styles, digs + index);
           return {
             lane: "asked",
+            isDirection: true,
             query: {
               ...base,
               ...(style !== undefined && { styles: [style] }),
@@ -253,7 +312,7 @@ export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyAr
       lane: "close",
       seed,
       query: {
-        text: describe([...styles, release.country, release.label]),
+        text: describe([...styles, release.country, labelOf(release)]),
         ...(styles.length > 0 && { styles: depth === "wanted" ? styles.slice(0, 1) : styles }),
         ...inCountry(release.country),
         ...around(release),
@@ -263,26 +322,31 @@ export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyAr
       },
     };
   });
-  const labelSeed = seeds.find(({ release }) => release.label !== null);
-  const label: ReadonlyArray<SearchPath> =
-    asked.length > 0 || labelSeed?.release.label === undefined || labelSeed.release.label === null
-      ? []
-      : [
-          {
-            lane: "close",
-            seed: labelSeed,
-            query: {
-              text: describe([labelSeed.release.label, ...stylesOf(labelSeed.release).slice(0, 1)]),
-              label: labelSeed.release.label,
-              ...(stylesOf(labelSeed.release)[0] !== undefined && {
-                styles: stylesOf(labelSeed.release).slice(0, 1),
-              }),
-              depth: "wanted",
-              limit: WIDTH,
-            },
-          },
-        ];
-  const player = asked.length > 0 ? undefined : playerPath(listener);
+  const kindred = rotate(seeds, digs)
+    .slice(0, 1)
+    .map((seed) => kindredPath(seed, digs));
+  // A big label has everything, so being on it is no reason to look there.
+  const label = seeds
+    .flatMap((seed) => {
+      const name = labelOf(seed.release);
+      return name === null || isMajorLabel(name) ? [] : [{ name, seed }];
+    })
+    .slice(0, asked.length > 0 ? 0 : 1)
+    .map(({ name, seed }): SearchPath => {
+      const styles = stylesOf(seed.release).slice(0, 1);
+      return {
+        lane: "close",
+        seed,
+        query: {
+          text: describe([name, ...styles]),
+          label: name,
+          ...(styles.length > 0 && { styles }),
+          depth: "wanted",
+          limit: WIDTH,
+        },
+      };
+    });
+  const players = playerPaths(listener, asked.length > 0 ? 1 : 2);
 
   const aside = rotate(seeds, digs)
     .slice(0, 1)
@@ -324,11 +388,11 @@ export const planDig = (listener: Listener, { stanceOf }: Judgement): ReadonlyAr
   return [
     ...asked,
     ...followed,
-    ...(player === undefined ? [] : [player]),
-    ...close.slice(0, 1),
-    ...explored,
+    ...players,
     ...label,
-    ...close.slice(1),
+    ...kindred,
+    ...explored,
+    ...close,
     ...(explored.length > 0 ? [] : aside),
     ...scenes,
   ];

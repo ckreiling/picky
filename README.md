@@ -22,13 +22,15 @@ Use `localhost`, not `127.0.0.1`: YouTube refuses to play some videos on a page 
 
 ## Dig
 
-- **Vote.** Swipe, use the buttons, or press the left and right arrow keys. Undo takes back the latest vote, and any pick that relied on it.
-- **Listen.** "Watch here" plays a video that Discogs lists for the release. Some videos may not play outside YouTube. Picky then tries the next one, and offers a link when none is left.
-- **Follow a thread.** The tags on a record, and the Taste page, let you ask for more or less of a style, an artist, a label, a player, or a place and time. You can also explore around one, or pause it.
-- **Tune the dig.** Say where to look in plain words, such as "Italian soundtracks from the 70s, no disco". Picky shows what it understood.
+- **Vote.** Swipe, use the buttons, or press the left and right arrow keys. Undo (or `U`) takes back the latest vote, and any pick that relied on it.
+- **Not now.** Puts a record at the back of the crate without judging it. `N` does the same.
+- **Listen.** "Watch here" plays a video that Discogs lists for the release, and goes on to the next one when it ends. Picky skips a video that is gone or not allowed outside YouTube. When YouTube holds videos back or does not answer, Picky says so and offers "Try again" and a link.
+- **Go down a rabbit hole.** Under each note are the players and the label worth following, with the records you liked that they are also on. "Follow" digs for more of them.
+- **Follow any thread.** The tags on a record, and the Taste page, let you ask for more or less of a style, an artist, a label, a player, or a place and time. You can also explore around one, or pause it.
+- **Tune the dig.** Say where to look in plain words, such as "Italian soundtracks from the 70s, no disco". Picky shows what it understood, whether the record on top fits, and what comes next. "Undo" puts back what you had before.
 - **Skip what you own.** Give the Taste page your Discogs collection export, a CSV file. The whole file goes from your browser to your Picky service, which keeps only the artist, title, label and release id of each record. Picky does not ask Discogs for your collection.
 
-The record you are looking at never changes under you. Votes and tuning change the ones behind it.
+The record you are looking at never changes under you. Votes and tuning change the ones behind it. If it does not fit what you just asked for, "Skip to it" takes you to one that does and keeps this one for later.
 
 Picky looks for more records by itself after your first like, and whenever fewer than 6 are waiting. It has never heard any of them: its reasons come from the catalog, such as shared players, labels, styles and dates.
 
@@ -82,14 +84,14 @@ This repository is public. Keep your config file outside it. Picky does not read
 
 `bun start --mode live` uses real services through the Sprite's connectors. The Sprite attaches every credential, so Picky never sees one. Picky asks the Sprite which connectors it has each time it needs one.
 
-Digging needs only the Discogs connector, and no paid model. With a Pinecone catalog too, Picky also finds records by meaning and reaches less obvious ones.
+Digging needs only the Discogs connector, and no paid model.
 
-| Connector        | Used for                       | How Picky finds it                                    |
-| ---------------- | ------------------------------ | ----------------------------------------------------- |
-| Discogs          | Release search and lookups     | Any connector whose host is `api.discogs.com`         |
-| Pinecone         | Catalog search                 | The Pinecone connector, plus the two catalog settings |
-| OpenCode Go      | The agent, on a subscription   | A Custom API connector for `https://opencode.ai`      |
-| OpenCode Console | The agent, billed to a balance | The OpenCode Console connector                        |
+| Connector        | Used for                       | How Picky finds it                                |
+| ---------------- | ------------------------------ | ------------------------------------------------- |
+| Discogs          | Release search and lookups     | Any connector whose host is `api.discogs.com`     |
+| Pinecone         | Search by meaning, optional    | The Pinecone connector, plus the catalog settings |
+| OpenCode Go      | The agent, on a subscription   | A Custom API connector for `https://opencode.ai`  |
+| OpenCode Console | The agent, billed to a balance | The OpenCode Console connector                    |
 
 In live mode the agent stays off until you allow paid inference: with `--allow-paid-inference`, with `PICKY_ALLOW_PAID_INFERENCE=true`, or with `"allowPaidInference": true` in the config file. The last two apply every time you start Picky.
 
@@ -101,6 +103,19 @@ Check the connectors before you rely on them:
 bun run picky doctor --live   # free, read-only requests to each connector
 bun run picky doctor --paid   # one small paid request to the model
 ```
+
+### Search by meaning
+
+Discogs finds records by fact: a style, a country, a year, a label, a player. With a Pinecone catalog of releases, Picky also finds records whose description is close to your words or to a record you liked, and reaches less obvious ones.
+
+1. Connect Pinecone to the Sprite.
+2. Set `catalogIndex` in the config file, or `PICKY_CATALOG_INDEX`. Set `catalogNamespace` too if the records are not in the index's default namespace.
+3. Run `bun run picky doctor --live`. It searches the catalog as a dig does, and fails if Discogs had to stand in.
+4. Restart Picky. The log says whether it searches by meaning.
+
+To see it work, tune the dig to something no tag says, such as "warm spiritual jazz, late at night". The line at the bottom of the crate counts the records that were found by meaning, and "Why this record" names them. If Pinecone fails, Discogs stands in and the same line says why.
+
+Each document in the index stands for one Discogs release and has a `description` that Pinecone embeds. [`pinecone.ts`](packages/connectors/src/pinecone.ts) has the other fields.
 
 ## Run it as a Sprite service
 
@@ -119,7 +134,9 @@ Votes and the agent's conversation are SQLite files in `~/.local/share/picky`, w
 - **Picky digs only while the service runs**, and only when the crate runs low, you ask, or you change your taste. There is no nightly dig.
 - **Tuning understands styles, places, years and words to leave out.** It uses a list of words, not a model. It looks for anything else as plain text, and tells you so.
 - **The live agent has had one short test.** The model answered a greeting through OpenCode Go. Its use of Picky's tools is tested only offline.
-- **Artists and labels are told apart by name.** Two with the same name count as one, so a note can take one for the other.
+- **YouTube decides what plays.** From some networks, such as a server's, it asks for a sign-in that an embedded player cannot give. Picky can only tell you and link to the video.
+- **Players and leaders are told apart by their Discogs id, labels by name.** Two labels with the same name count as one.
+- **Discogs allows 60 requests a minute** for the whole account. Picky uses at most 54. If something else uses the rest, a dig ends early and says so.
 - **Release years are pressing years.** Discogs dates the pressing, which can be later than the album.
 - **There are no sandboxed tools yet.** [The architecture](docs/architecture.md#where-the-next-parts-go) says where they fit.
 

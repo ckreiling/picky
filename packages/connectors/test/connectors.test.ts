@@ -1,10 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ReleaseId } from "@picky/contracts";
 import { type CatalogQuery, ReleaseCatalog } from "@picky/core";
-import { Effect, Layer, Redacted } from "effect";
+import { Effect, Fiber, Layer, Redacted } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
 
-import { ConnectorGateway, layerLiveCatalog, OpenCodeConsole } from "../src/index.ts";
+import { type CatalogLocation, ConnectorGateway, layerLiveCatalog, OpenCodeConsole } from "../src/index.ts";
 
 interface Sent {
   readonly method: string;
@@ -31,8 +32,14 @@ const everyConnector = {
   restricted: [],
 };
 
+const LOCATION = { index: "test index", namespace: "test-namespace" };
+
 /** Answers from a script instead of the network, and records what was sent. */
-const scripted = (answer: (sent: Sent, count: number) => Response, list: unknown = everyConnector) => {
+const scripted = (
+  answer: (sent: Sent, count: number) => Response,
+  list: unknown = everyConnector,
+  location: CatalogLocation | null = LOCATION,
+) => {
   const sent: Array<Sent> = [];
   const http = HttpClient.make((request, url) =>
     Effect.sync(() => {
@@ -48,17 +55,17 @@ const scripted = (answer: (sent: Sent, count: number) => Response, list: unknown
       return HttpClientResponse.fromWeb(request, answer(entry, sent.length));
     }),
   );
-  const layer = Layer.merge(
-    layerLiveCatalog({ index: "test index", namespace: "test-namespace" }),
-    OpenCodeConsole.layer,
-  ).pipe(Layer.provide(ConnectorGateway.layer), Layer.provide(Layer.succeed(HttpClient.HttpClient, http)));
+  const layer = Layer.merge(layerLiveCatalog(location ?? undefined), OpenCodeConsole.layer).pipe(
+    Layer.provide(ConnectorGateway.layer),
+    Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+  );
   return { layer, sent };
 };
 
 const release = {
   id: 7,
   title: "Synthetic Tides",
-  artists: [{ name: "The Placeholders (3)" }, { name: "Null Island" }],
+  artists: [{ id: 3, name: "The Placeholders (3)" }, { name: "Null Island" }],
   year: 0,
   country: "",
   master_id: 0,
@@ -90,6 +97,7 @@ describe("Discogs", () => {
         coverUrl: null,
         videos: [],
         credits: [],
+        leaders: [{ artistId: 3, name: "The Placeholders" }],
       });
       assert.deepStrictEqual(
         sent.map(({ method, url }) => `${method} ${new URL(url).pathname}`),
@@ -191,7 +199,9 @@ describe("a dig's search", () => {
   it.effect("asks Discogs for facts, and drops what it says about the connected account", () => {
     const { layer, sent } = scripted(() => json({ results: [found] }));
     return Effect.gen(function* () {
-      const [release] = yield* find({ styles: ["Dub"], country: "France", years: { from: 1975, to: 1985 } });
+      const {
+        releases: [release],
+      } = yield* find({ styles: ["Dub"], country: "France", years: { from: 1975, to: 1985 } });
       assert.deepInclude(release, {
         artist: "The Placeholders",
         title: "Synthetic Tides - Live",
@@ -214,10 +224,14 @@ describe("a dig's search", () => {
     Effect.gen(function* () {
       const match = { _id: "12", artist: "Null Island", title: "Zero" };
       const noDiscogs = scripted((sent) => (isPinecone(sent) ? json({ matches: [match] }) : json({}, 403)));
-      assert.strictEqual((yield* find({}).pipe(Effect.provide(noDiscogs.layer)))[0]?.title, "Zero");
+      const stoodIn = yield* find({}).pipe(Effect.provide(noDiscogs.layer));
+      assert.strictEqual(stoodIn.releases[0]?.title, "Zero");
       const noIndex = scripted((sent) => (isPinecone(sent) ? json({}, 403) : json({ results: [found] })));
       const deep = yield* find({ depth: "deep" }).pipe(Effect.provide(noIndex.layer));
-      assert.strictEqual(deep[0]?.artist, "The Placeholders");
+      assert.strictEqual(deep.releases[0]?.artist, "The Placeholders");
+      // The listener set the index up, so a dig says that it did without it.
+      assert.isFalse(deep.byMeaning);
+      assert.strictEqual(deep.trouble?.upstream, "Pinecone");
       // The index knows no credits. Guessing would put a wrong name in a note.
       const failure = yield* Effect.flip(find({ credit: { artistId: 5, name: "Ada Example" } })).pipe(
         Effect.provide(noDiscogs.layer),
@@ -225,6 +239,30 @@ describe("a dig's search", () => {
       assert.strictEqual(failure.upstream, "Discogs");
     }),
   );
+});
+
+describe("the pace of requests", () => {
+  it.effect("asks the same thing once, and waits instead of going over Discogs' limit", () => {
+    const { layer, sent } = scripted((_, count) => json({ ...release, id: count }));
+    return Effect.gen(function* () {
+      const catalog = yield* ReleaseCatalog;
+      yield* catalog.lookUp(ReleaseId.make(7));
+      yield* catalog.lookUp(ReleaseId.make(7));
+      assert.strictEqual(sent.length, 1);
+      const many = yield* Effect.forkChild(
+        Effect.forEach(
+          Array.from({ length: 99 }, (_, index) => ReleaseId.make(index + 100)),
+          (id) => catalog.lookUp(id),
+          { concurrency: 10 },
+        ),
+      );
+      yield* TestClock.adjust("59 seconds");
+      assert.isAtMost(sent.length, 60);
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.join(many);
+      assert.strictEqual(sent.length, 100);
+    }).pipe(Effect.provide(layer));
+  });
 });
 
 describe("Pinecone", () => {
@@ -245,7 +283,7 @@ describe("Pinecone", () => {
     return Effect.gen(function* () {
       const found = yield* search;
       assert.deepStrictEqual(
-        found.map(({ source, title }) => ({ source, title })),
+        found.releases.map(({ source, title }) => ({ source, title })),
         [{ source: { _tag: "Discogs", releaseId: ReleaseId.make(12), masterId: 34 }, title: "Zero" }],
       );
       const [request] = sent;
@@ -259,22 +297,27 @@ describe("Pinecone", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("says which setting is missing instead of guessing an index", () =>
-    Effect.gen(function* () {
-      const layer = layerLiveCatalog(undefined).pipe(
-        Layer.provide(ConnectorGateway.layer),
-        Layer.provide(
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make(() => Effect.die("no request expected")),
-          ),
-        ),
-      );
-      assert.deepInclude(yield* Effect.flip(search).pipe(Effect.provide(layer)), {
-        reason: "not-configured",
-      });
-    }),
-  );
+  it.effect("is not needed: without an index the same words go to Discogs", () => {
+    const { layer, sent } = scripted(() => json({ results: [found] }), everyConnector, null);
+    return Effect.gen(function* () {
+      const { byMeaning, releases } = yield* search;
+      assert.isFalse(byMeaning);
+      assert.strictEqual(releases[0]?.artist, "The Placeholders");
+      assert.isFalse(sent.some(isPinecone));
+      assert.strictEqual(new URL(sent[0]?.url ?? "").searchParams.get("q"), "quiet piano");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("holds a search to the facts, unless they only describe what is meant", () => {
+    const { layer, sent } = scripted(() => json({ matches: [] }));
+    const facts = { depth: "deep", styles: ["Dub"], country: "France" } as const;
+    return Effect.gen(function* () {
+      yield* find(facts);
+      yield* find({ ...facts, loose: true });
+      assert.deepInclude(sent[0]?.body, { filter: { styles: { $in: ["Dub"] }, country: { $eq: "France" } } });
+      assert.notProperty(sent[1]?.body, "filter");
+    }).pipe(Effect.provide(layer));
+  });
 });
 
 const MODEL = "synthetic-model";

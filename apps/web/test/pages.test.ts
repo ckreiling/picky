@@ -4,28 +4,90 @@ import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
-import { WatchForFailure } from "../src/ui/player.ts";
+import { readReport, WatchPlayer } from "../src/ui/player.ts";
 import { readingText } from "../src/views/direction.ts";
 import { LikesPage } from "../src/views/likes-page.ts";
-import { VideoPanel } from "../src/views/listen.ts";
+import { VideoPanel, VideoPanelEvents } from "../src/views/listen.ts";
 import { TastePage } from "../src/views/taste-page.ts";
 import { Api } from "../src/services/api.ts";
 import { FakeService, sleeveOf } from "./fixtures.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 
+const panel = (broken: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(VideoPanel, { release: sleeveOf(1, "First").release, broken });
+    s.resolve(HtmlCommand.Focus, { found: true });
+    return s;
+  });
+
 describe("VideoPanel", () => {
-  it.effect("moves past a video that does not play, and stops when none does", () =>
+  const choice = HtmlLocator.role("combobox");
+  const status = HtmlLocator.role("status");
+  const [first, second] = ["aaaaaaaaaaa", "bbbbbbbbbbb"] as const;
+
+  it.effect("moves past a dead video, says so, and stops when none is left", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(VideoPanel, { release: sleeveOf(1, "First").release });
-      s.resolve(HtmlCommand.Focus, { found: true });
-      const choice = HtmlLocator.role("combobox");
-      s.mounted(WatchForFailure, { youtubeId: "aaaaaaaaaaa" }).expect(choice).toHaveValue("1");
-      s.mounted(WatchForFailure, { youtubeId: "bbbbbbbbbbb" }).expect(choice).toHaveValue("1");
-      s.expect(Locator.text("None of these play here", { exact: false })).toExist();
-      s.expect(Locator.text("Search YouTube ↗")).toExist();
+      const s = yield* panel([]);
+      s.mounted(WatchPlayer, { youtubeId: first, state: "failed" }).expect(choice).toHaveValue("1");
+      s.emitted(VideoPanelEvents.Failed({ youtubeId: first }));
+      s.expect(status).toHaveText("Skipped a video that does not play here. Starting the player…");
+      s.mounted(WatchPlayer, { youtubeId: second, state: "playing" });
+      s.expect(status).toHaveText("Skipped a video that does not play here.");
+      s.expect(button("Try again")).toBeAbsent();
     }),
   );
+
+  it.effect("starts at a video that is not known to be dead", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([first]);
+      s.expect(choice).toHaveValue("1");
+      s.mounted(WatchPlayer, { youtubeId: second, state: "failed" }).expect(choice).toHaveValue("1");
+      s.emitted(VideoPanelEvents.Failed({ youtubeId: second }));
+      s.expect(Locator.text("None of these play here", { exact: false })).toExist();
+      s.click(button("Try again")).expect(status).toHaveText("Starting the player…");
+      s.emitted(VideoPanelEvents.Forgot()).expectMount(WatchPlayer({ youtubeId: second }));
+    }),
+  );
+
+  it.effect("stops at the second video that YouTube holds back, and offers the ways out", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([]);
+      // One of them may only be private, so the next gets a try.
+      s.mounted(WatchPlayer, { youtubeId: first, state: "gated" }).expect(choice).toHaveValue("1");
+      s.mounted(WatchPlayer, { youtubeId: second, state: "gated" }).expect(choice).toHaveValue("1");
+      s.expect(Locator.text("may want a sign-in", { exact: false })).toExist();
+      s.expect(Locator.text("Open on YouTube ↗")).toExist().expect(button("Try again")).toExist();
+    }),
+  );
+
+  it.effect("plays the next one when a video ends", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([]);
+      s.mounted(WatchPlayer, { youtubeId: first, state: "ended" }).expect(choice).toHaveValue("1");
+      s.mounted(WatchPlayer, { youtubeId: second, state: "ended" }).expect(choice).toHaveValue("1");
+      s.expect(status).toHaveText("That was the last one.");
+    }),
+  );
+});
+
+const read = (message: object) => readReport(JSON.stringify(message));
+
+describe("readReport", () => {
+  it("understands what YouTube's player says, and nothing else", () => {
+    assert.deepStrictEqual(read({ event: "onError", info: 150 }), { state: undefined, refusal: "failed" });
+    assert.deepStrictEqual(read({ event: "infoDelivery", info: { playerState: 1 } }), {
+      state: "playing",
+      refusal: undefined,
+    });
+    assert.deepStrictEqual(
+      read({ event: "infoDelivery", info: { playerState: -1, videoData: { errorCode: "auth" } } }),
+      { state: "waiting", refusal: "gated" },
+    );
+    assert.deepStrictEqual(read({ event: "onStateChange", info: 0 }), { state: "ended", refusal: undefined });
+    assert.isUndefined(readReport("hello"));
+    assert.isUndefined(readReport({ event: "onError" }));
+  });
 });
 
 describe("readingText", () => {

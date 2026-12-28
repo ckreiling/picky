@@ -117,7 +117,7 @@ export const TastePageNoDeps = Html.component({
         .children(
           h.div(
             h.p.class("mono").children(kindText[entry.thread.kind]),
-            h.h3(entry.thread.name),
+            h.h3.attr("dir", "auto").children(entry.thread.name),
             h.p.class("thread-why").children(reasons(entry)),
           ),
           h.div
@@ -226,7 +226,7 @@ export const TastePageNoDeps = Html.component({
         taste === undefined
           ? !AsyncResult.isFailure(h.queries.taste) && h.p.class("loading").children("Reading your votes…")
           : page(taste),
-        notice(h, model.notice),
+        h.div.key("news").class("floating").children(notice(h, model.notice)),
       );
   },
 });

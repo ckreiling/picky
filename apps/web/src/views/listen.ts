@@ -1,15 +1,16 @@
-import { Release, type Video } from "@picky/contracts";
+import { Release, shortName, type Video } from "@picky/contracts";
 import { Schema } from "effect";
 import { Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 
 import { icon } from "../ui/icon.ts";
-import { PLAYER_ORIGIN, WatchForFailure } from "../ui/player.ts";
+import { PlayerState, playerUrl, WatchPlayer } from "../ui/player.ts";
 
 export const WatchButton = Html.ref("WatchButton", "button");
 
+/** One spelling of each name finds more than all of them at once. */
 const youtubeSearch = ({ artist, title }: Release) =>
-  `https://www.youtube.com/results?search_query=${encodeURIComponent(`${artist} ${title}`)}`;
+  `https://www.youtube.com/results?search_query=${encodeURIComponent(`${shortName(artist)} ${shortName(title)}`)}`;
 
 const length = ({ seconds }: Video) =>
   seconds === null ? "" : `${Math.floor(seconds / 60)}:${`${seconds % 60}`.padStart(2, "0")} · `;
@@ -36,7 +37,13 @@ export const listenLinks = <M>(
             title: "Community video from Discogs. The recording may differ from this pressing.",
           })
           .on("click", playing ? onClose : onOpen)
-          .children(icon(h, "watch"), playing ? "Show sleeve" : "Watch here")
+          .children(
+            icon(h, "watch"),
+            playing ? "Show sleeve" : "Watch here",
+            !playing &&
+              release.videos.length > 1 &&
+              h.span.class("listen-count").attr("aria-hidden", "true").children(`${release.videos.length}`),
+          )
       : h.a
           .key("search")
           .attrs({ href: youtubeSearch(release), ...outside })
@@ -50,44 +57,126 @@ export const listenLinks = <M>(
 
 const VideoPanelMessage = UiSchema.TaggedEnum({
   PickedVideo: { index: Schema.Int },
-  FailedVideo: { youtubeId: Schema.String },
+  ChangedState: { youtubeId: Schema.String, state: PlayerState },
+  RequestedRetry: {},
   ClickedClose: {},
 });
 
-export const VideoPanelEvents = UiSchema.TaggedEnum({ Closed: {} });
+export const VideoPanelEvents = UiSchema.TaggedEnum({
+  Closed: {},
+  /** A video that will never play here. Whoever shows the panel remembers it. */
+  Failed: { youtubeId: Schema.String },
+  /** The listener wants to try them all again. */
+  Forgot: {},
+});
 
 const VideoSelect = Html.ref("VideoSelect", "select");
 
+/** The next video that may play, looking forward from one and around the end. */
+const nextOf = (videos: ReadonlyArray<Video>, from: number, broken: ReadonlyArray<string>) => {
+  const order = videos.map((_, step) => (from + step) % videos.length);
+  return order.find((index) => !broken.includes(videos[index]?.youtubeId ?? ""));
+};
+
+/** What to tell the listener about the player. Nothing while it simply plays. */
+const stateText: Record<PlayerState, string> = {
+  starting: "Starting the player…",
+  waiting: "Press play in the video to start it.",
+  playing: "",
+  paused: "",
+  ended: "That was the last one.",
+  failed: "This video does not play here. YouTube itself may still have it.",
+  gated:
+    "YouTube holds this back here. It may want a sign-in first, which it cannot do inside Picky. Open it on YouTube instead.",
+  silent: "The player does not answer. The connection may be slow, or something blocks YouTube here.",
+};
+
+const isStuck = (state: PlayerState) => state === "failed" || state === "gated" || state === "silent";
+
 /**
- * The player, with every video people linked to the record. One that will not
- * play here is skipped, because old links go dead and nobody wants to hunt.
+ * The player, with every video people linked to the record. One that is gone
+ * is skipped, because old links go dead and nobody wants to hunt. When YouTube
+ * holds back two in a row, the rest would be held back too, so it says so.
  */
 export const VideoPanel = Html.component({
   name: "VideoPanel",
-  props: Schema.Struct({ release: Release }),
-  model: Schema.Struct({ index: Schema.Int, failed: Schema.Array(Schema.String) }),
+  props: Schema.Struct({ release: Release, broken: Schema.Array(Schema.String) }),
+  model: Schema.Struct({
+    index: Schema.Int,
+    state: PlayerState,
+    /** How many dead videos were passed over to get here. */
+    skipped: Schema.Int,
+    /** Videos YouTube wanted a sign-in for. One may be private. Two in a row are about the connection. */
+    held: Schema.Array(Schema.String),
+    /** Counts the tries, so that a new one loads the player again. */
+    attempt: Schema.Int,
+  }),
   message: VideoPanelMessage,
   events: VideoPanelEvents,
 }).make({
-  init: ($) => $.set({ index: 0, failed: [] }).run(HtmlCommand.focus(VideoSelect, () => Component.noop)),
-  update: {
-    PickedVideo: ($, { index }) => $.evolve({ index }),
-    FailedVideo: ($, { youtubeId }) => {
-      const failed = [...$.model.failed, youtubeId];
-      const { videos } = $.props.release;
-      const next = videos.findIndex((video) => !failed.includes(video.youtubeId));
-      // A late report about a video the listener already left changes nothing on screen.
-      const isShown = videos[$.model.index]?.youtubeId === youtubeId;
-      return $.evolve({ failed, index: isShown && next !== -1 ? next : $.model.index });
-    },
-    ClickedClose: ($) => $.emit(VideoPanelEvents.Closed()),
+  init: ($) => {
+    const { broken, release } = $.props;
+    const first = nextOf(release.videos, 0, broken);
+    return $.set({
+      index: first ?? 0,
+      state: first === undefined ? "failed" : "starting",
+      skipped: 0,
+      held: [],
+      attempt: 0,
+    }).run(HtmlCommand.focus(VideoSelect, () => Component.noop));
   },
-  view: (h, { failed, index }) => {
-    const { release } = h.props;
+  update: ($, message) => {
+    const { broken, release } = $.props;
+    const { videos } = release;
+    const { attempt, held, index, skipped } = $.model;
+    return VideoPanelMessage.match(message, {
+      PickedVideo: ({ index: picked }) =>
+        $.set({ index: picked, state: "starting", skipped: 0, held: [], attempt: attempt + 1 }),
+      ChangedState: ({ state, youtubeId }) => {
+        // A late report about a video the listener already left changes nothing.
+        if (videos[index]?.youtubeId !== youtubeId) return $.model;
+        if (state === "ended") {
+          const next = index + 1 < videos.length ? nextOf(videos.slice(index + 1), 0, broken) : undefined;
+          return next === undefined
+            ? $.evolve({ state })
+            : $.set({ index: index + 1 + next, state: "starting", skipped: 0, held: [], attempt });
+        }
+        if (state === "gated") {
+          const next = nextOf(videos, index, [...broken, youtubeId]);
+          return next === undefined || held.length > 0
+            ? $.evolve({ state })
+            : $.evolve({ index: next, state: "starting", held: [youtubeId] });
+        }
+        if (state !== "failed") return $.evolve({ state });
+        const next = nextOf(videos, index, [...broken, youtubeId]);
+        return $.set(
+          next === undefined
+            ? { index, state, skipped, held, attempt }
+            : { index: next, state: "starting", skipped: skipped + 1, held, attempt },
+        ).emit(VideoPanelEvents.Failed({ youtubeId }));
+      },
+      RequestedRetry: () =>
+        $.set({ index, state: "starting", skipped: 0, held: [], attempt: attempt + 1 }).emit(
+          VideoPanelEvents.Forgot(),
+        ),
+      ClickedClose: () => $.emit(VideoPanelEvents.Closed()),
+    });
+  },
+  view: (h, { attempt, index, skipped, state }) => {
+    const { broken, release } = h.props;
     const { videos } = release;
     const video = videos[index];
     if (video === undefined) return h.p("There is no video for this record.");
-    const allFailed = videos.every(({ youtubeId }) => failed.includes(youtubeId));
+    const allFailed = state === "failed";
+    const passedOver =
+      skipped === 0 || allFailed
+        ? ""
+        : `Skipped ${skipped === 1 ? "a video" : `${skipped} videos`} that ${skipped === 1 ? "does" : "do"} not play here. `;
+    const said =
+      allFailed && videos.length > 1
+        ? "None of these play here. YouTube itself may still have them."
+        : `${passedOver}${stateText[state]}`.trim();
+    const watchUrl = `https://www.youtube.com/watch?v=${video.youtubeId}`;
     return h.section
       .class("video-panel")
       .attr("aria-label", `Videos for ${release.title}`)
@@ -105,7 +194,7 @@ export const VideoPanel = Html.component({
                   .attr("value", `${position}`)
                   .children(
                     `${position + 1} / ${videos.length} · ${length(choice)}${choice.title}${
-                      failed.includes(choice.youtubeId) ? " (does not play here)" : ""
+                      broken.includes(choice.youtubeId) ? " (does not play here)" : ""
                     }`,
                   ),
               ),
@@ -118,28 +207,36 @@ export const VideoPanel = Html.component({
               .children("Next →"),
         ),
         h.iframe
-          .key(video.youtubeId)
+          .key(`${video.youtubeId}/${attempt}`)
           .attrs({
-            src: `${PLAYER_ORIGIN}/embed/${video.youtubeId}?playsinline=1&autoplay=1&enablejsapi=1`,
+            src: playerUrl(video.youtubeId),
             title: video.title,
             // YouTube refuses to play without knowing which site embeds it.
             referrerpolicy: "strict-origin-when-cross-origin",
             allow: "autoplay; encrypted-media; picture-in-picture; fullscreen",
           })
           .onMount(
-            WatchForFailure({ youtubeId: video.youtubeId }).pipe(
-              Mount.map(({ youtubeId }) => VideoPanelMessage.FailedVideo({ youtubeId })),
+            WatchPlayer({ youtubeId: video.youtubeId }).pipe(
+              Mount.map((report) => VideoPanelMessage.ChangedState(report)),
             ),
           ),
-        failed.length > 0 &&
-          h.p
-            .class("video-note")
-            .attr("role", "status")
-            .children(
-              allFailed
-                ? "None of these play here. YouTube itself may still have them."
-                : "Skipped a video that does not play here.",
+        h.div.class(isStuck(state) ? "video-note stuck" : "video-note").children(
+          h.p.attr("role", "status").children(said),
+          isStuck(state) &&
+            h.div.class("video-ways").children(
+              h.a
+                .key("open")
+                .class("outlined primary")
+                .attrs({ href: watchUrl, ...outside })
+                .children("Open on YouTube ↗"),
+              h.button
+                .key("retry")
+                .class("outlined")
+                .attr("type", "button")
+                .on("click", VideoPanelMessage.RequestedRetry())
+                .children("Try again"),
             ),
+        ),
         h.div
           .class("video-bar")
           .children(
@@ -147,11 +244,8 @@ export const VideoPanel = Html.component({
               .attr("type", "button")
               .on("click", VideoPanelMessage.ClickedClose())
               .children("← Sleeve"),
-            (videos.length === 1 || allFailed) &&
-              h.a.attrs({ href: youtubeSearch(release), ...outside }).children("Search YouTube ↗"),
-            h.a
-              .attrs({ href: `https://www.youtube.com/watch?v=${video.youtubeId}`, ...outside })
-              .children("Open on YouTube ↗"),
+            h.a.attrs({ href: youtubeSearch(release), ...outside }).children("Search YouTube ↗"),
+            !isStuck(state) && h.a.attrs({ href: watchUrl, ...outside }).children("Open on YouTube ↗"),
           ),
       );
   },

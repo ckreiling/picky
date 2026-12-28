@@ -41,6 +41,27 @@ const opened = Effect.gen(function* () {
 });
 
 describe("CratePage, without a service", () => {
+  it.effect("shows every spelling of a name, and no placeholder of the catalog", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CratePageNoDeps, {});
+      const { sleeve } = crateAt(0);
+      assert(sleeve !== null);
+      const release = {
+        ...sleeve.release,
+        title: "Brasilian Skies = ブラジリアン・スカイズ",
+        label: "Not On Label",
+        catalogNumber: "none",
+      };
+      s.loaded("crate", crateAt(0, { sleeve: { ...sleeve, release } }))
+        .loaded("history", noVotes)
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(0));
+      s.expect(Locator.text("Brasilian Skies")).toExist();
+      s.expect(Locator.text("ブラジリアン・スカイズ")).toExist();
+      s.expect(Locator.text("France  ·  1979")).toExist();
+    }),
+  );
+
   it.effect("takes no vote until it knows the record", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CratePageNoDeps, {});
@@ -143,7 +164,13 @@ describe("CratePage, without a service", () => {
         .loaded("crate", crateAt(2, { ...empty, dig }))
         .mounted(RecordShown, { albumKey: null });
       s.expect(heading("Digging…")).toExist();
-      const last = { finishedAt: at, looked: 0, added: 0, problem: "Discogs is unavailable: it broke." };
+      const last = {
+        finishedAt: at,
+        looked: 0,
+        added: 0,
+        problem: "Discogs is unavailable: it broke.",
+        meaning: null,
+      };
       s.loaded("crate", crateAt(2, { ...empty, dig: { digging: false, last, nextTryAt: at } }));
       s.expect(Locator.text("Discogs is unavailable", { exact: false })).toExist();
       s.expect(button("Dig now")).toBeEnabled();
@@ -193,6 +220,39 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         yield* play.expect(understood).toExist();
         yield* play.click(button("Clear"));
         yield* play.expect(understood).toBeAbsent();
+      }),
+    );
+
+    it.effect("explains a held record, skips to the one that fits, and takes a direction back", () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(CratePage, {});
+        yield* play.click(button("Tune the dig"));
+        yield* play.click(button("Dub & roots"));
+        yield* play.expect(Locator.text("Next: Second by Null Island.", { exact: false })).toExist();
+        yield* play.click(button("Undo that change"));
+        yield* play.expect(HtmlLocator.role("status")).toHaveText("Back to how it was.");
+        yield* play.expect(button("Clear")).toBeAbsent();
+
+        yield* play.click(button("Tune the dig"));
+        yield* play.click(button("Dub & roots"));
+        yield* play.click(button("Skip to it"));
+        yield* play.expect(heading("Second")).toExist();
+        yield* play.expect(HtmlLocator.role("status")).toHaveText("First waits at the back of the crate.");
+        yield* play.expect(Locator.text("This record fits.")).toExist();
+
+        // Clearing by mistake is taken back too, with the votes the direction had left.
+        yield* play.click(button("Clear"));
+        yield* play.click(button("Undo that change"));
+        yield* play.expect(Locator.text("For 12 more records", { exact: false })).toExist();
+      }),
+    );
+
+    it.effect("offers the drummer as a rabbit hole, with the likes they lead back to", () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(CratePage, {});
+        const drummer = button("Follow Ada Null");
+        yield* play.expect(drummer).toHaveAttribute("aria-pressed", "false");
+        yield* play.expect(Locator.text("drums · also on Zeroth and 1 more, which you liked")).toExist();
       }),
     );
 

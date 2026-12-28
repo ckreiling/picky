@@ -28,6 +28,12 @@ const playedOn: Readonly<Record<number, ReadonlyArray<keyof typeof players>>> = 
   16: ["carrow"], 18: ["oduya", "carrow"], 21: ["tamaki", "brandt"],
 }; // prettier-ignore
 
+/** Ids of the invented artists. A leader who also plays for others keeps the player's id. */
+const leaderOf = (id: number, artist: string) => {
+  const known = Object.values(players).find(({ name }) => artist.startsWith(name));
+  return { artistId: known?.artistId ?? 1000 + id, name: known?.name ?? artist };
+};
+
 const creditsOf = (id: number): ReadonlyArray<Credit> =>
   (playedOn[id] ?? []).map((name) => {
     const { artistId, name: spelled, role } = players[name];
@@ -36,7 +42,7 @@ const creditsOf = (id: number): ReadonlyArray<Credit> =>
 
 const record = (
   id: number,
-  release: Omit<Release, "coverUrl" | "credits" | "source" | "videos">,
+  release: Omit<Release, "coverUrl" | "credits" | "leaders" | "source" | "videos">,
   note: string,
   evidence: ReadonlyArray<string>,
 ): FixtureRecord => ({
@@ -46,6 +52,7 @@ const record = (
     // There is nothing to hear on a record that does not exist.
     videos: [],
     credits: creditsOf(id),
+    leaders: [leaderOf(id, release.artist)],
     ...release,
   },
   note,
@@ -208,10 +215,19 @@ const catalog: ReadonlyArray<Release> = [
   ),
 ];
 
-/** The crate a fixture service starts with. */
+/** The crate a fixture service starts with. Its notes were written by hand. */
 export const fixturePicks: ReadonlyArray<Pick> = records.map(({ evidence, note, release }) => ({
   sleeve: { albumKey: albumKeyOf(release.source), release, note, evidence, lane: "start" },
-  origin: null,
+  origin: {
+    lane: "start",
+    query: "",
+    seeds: [],
+    score: 0,
+    direction: null,
+    thread: null,
+    own: { note, evidence },
+    byMeaning: false,
+  },
 }));
 
 export const fixtureSleeves = fixturePicks.map(({ sleeve }) => sleeve);
@@ -243,25 +259,33 @@ const rank = (releases: ReadonlyArray<Release>, text: string) => {
   );
 };
 
+const finds = (ranked: ReturnType<typeof rank>) => ({
+  releases: ranked.map(({ release }) => release),
+  byMeaning: false,
+  trouble: null,
+});
+
 /** Searches the invented records. */
 export const FixtureCatalog = Layer.succeed(
   ReleaseCatalog,
   ReleaseCatalog.of({
+    hasMeaning: false,
     search: (query, limit) =>
       Effect.sync(() =>
-        rank(catalog, query)
-          .filter(({ score }) => score > 0)
-          .slice(0, limit)
-          .map(({ release }) => release),
+        finds(
+          rank(catalog, query)
+            .filter(({ score }) => score > 0)
+            .slice(0, limit),
+        ),
       ),
     find: (query) =>
       Effect.sync(() =>
-        rank(
-          catalog.filter((release) => fits(release, query)),
-          query.text,
-        )
-          .slice(0, query.limit)
-          .map(({ release }) => release),
+        finds(
+          rank(
+            catalog.filter((release) => fits(release, query)),
+            query.text,
+          ).slice(0, query.limit),
+        ),
       ),
     lookUp: (releaseId) =>
       Effect.suspend(() => {

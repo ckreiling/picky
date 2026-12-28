@@ -74,6 +74,7 @@ const liveChecks = (catalog: CatalogLocation | undefined) =>
   Effect.gen(function* () {
     const console = yield* OpenCodeConsole;
     const releases = yield* ReleaseCatalog;
+    const gateway = yield* ConnectorGateway;
     return [
       yield* check(
         "OpenCode",
@@ -86,10 +87,26 @@ const liveChecks = (catalog: CatalogLocation | undefined) =>
         releases.lookUp(KNOWN_RELEASE).pipe(Effect.map(({ title }) => `found "${title}"`)),
       ),
       catalog === undefined
-        ? yield* note("Pinecone", "skipped; set the catalog index and namespace to search")
+        ? yield* gateway.baseUrl("Pinecone").pipe(
+            Effect.as("the connector is ready, but no catalog index is set. Discogs alone is enough"),
+            Effect.orElseSucceed(() => "not set up. Discogs alone is enough"),
+            Effect.flatMap((detail) => note("Pinecone", detail)),
+          )
         : yield* check(
             "Pinecone",
-            releases.search("quiet piano", 1).pipe(Effect.map(({ length }) => `returned ${length} release`)),
+            // Asked like a dig asks, with facts to hold on to, and past the fallback to Discogs.
+            releases
+              .find({ text: "Fusion Japan", styles: ["Fusion"], country: "Japan", depth: "deep", limit: 5 })
+              .pipe(
+                Effect.flatMap(({ releases: found, trouble }) =>
+                  trouble === null ? Effect.succeed(found.length) : Effect.fail(trouble),
+                ),
+                Effect.map((count) =>
+                  count === 0
+                    ? "it answers, but found nothing. Check the names of the index and its namespace"
+                    : `found ${count} records by meaning`,
+                ),
+              ),
           ),
     ];
   });
@@ -128,7 +145,7 @@ export interface DoctorOptions {
 export const doctor = Effect.fn("doctor")(function* ({ catalog, live, paid, url }: DoctorOptions) {
   const local = yield* localChecks(url);
   const Connectors = Layer.merge(layerLiveCatalog(catalog), OpenCodeConsole.layer).pipe(
-    Layer.provide(ConnectorGateway.layer),
+    Layer.provideMerge(ConnectorGateway.layer),
     Layer.provide(FetchHttpClient.layer),
   );
   const remote = live ? yield* liveChecks(catalog).pipe(Effect.provide(Connectors)) : [];

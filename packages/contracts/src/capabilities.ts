@@ -15,6 +15,7 @@ import {
 import {
   AlbumKey,
   Crate,
+  CRATE_VOTES,
   DigReport,
   Direction,
   DirectionScope,
@@ -58,7 +59,12 @@ export const searchCatalog = defineContract("searchCatalog", {
       }),
     ),
   }),
-  output: Schema.Struct({ mode: Mode, releases: Schema.Array(Release) }),
+  output: Schema.Struct({
+    mode: Mode,
+    releases: Schema.Array(Release),
+    /** Whether they were found by meaning, or only by the words and facts in Discogs. */
+    byMeaning: Schema.Boolean,
+  }),
   failure: UpstreamUnavailable,
 });
 
@@ -92,6 +98,15 @@ export const undoVote = defineContract("undoVote", {
   input: Schema.Struct({ voteId: VoteId }),
   output: Schema.Struct({ albumKey: AlbumKey }),
   failure: Schema.Union([VoteNotLatest, StorageFailed]),
+});
+
+export const setAside = defineContract("setAside", {
+  description: "Put the current record at the back of the crate without judging it.",
+  readOnly: false,
+  surfaces: ["rpc"],
+  input: Schema.Struct({ albumKey: AlbumKey }),
+  output: Schema.Struct({ albumKey: AlbumKey }),
+  failure: Schema.Union([SleeveNotCurrent, StorageFailed]),
 });
 
 export const voteHistory = defineContract("voteHistory", {
@@ -137,7 +152,12 @@ export const steerDig = defineContract("steerDig", {
   description: "Say in plain words where to look next. An empty direction clears the current one.",
   readOnly: false,
   surfaces: ["cli", "rpc"],
-  input: Schema.Struct({ text: Schema.NullOr(DirectionText), scope: DirectionScope }),
+  input: Schema.Struct({
+    text: Schema.NullOr(DirectionText),
+    scope: DirectionScope,
+    /** Puts an earlier direction back with the votes it had left. */
+    votesLeft: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: CRATE_VOTES }))),
+  }),
   output: Schema.Struct({ direction: Schema.NullOr(Direction) }),
   failure: StorageFailed,
 });

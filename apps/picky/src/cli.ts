@@ -113,7 +113,9 @@ const search = Command.make(
         const found = yield* client.searchCatalog({ query: flags.query, limit: flags.limit });
         if (flags.json) return yield* printJson(searchCatalog.output, found);
         const releases = found.releases.map(describeRelease).join("\n");
-        yield* Console.log(`${modeNote(found.mode)}${releases || "Nothing matched."}`);
+        const how =
+          found.mode === "live" ? `Searched ${found.byMeaning ? "Pinecone by meaning" : "Discogs"}.\n` : "";
+        yield* Console.log(`${modeNote(found.mode)}${how}${releases || "Nothing matched."}`);
       }),
     ),
 ).pipe(Command.withDescription(searchCatalog.description));

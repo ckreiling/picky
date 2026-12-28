@@ -71,19 +71,22 @@ A dig is a plan, some searches, some lookups and a sort. It uses no model. `pack
 | `direction.ts`   | Turns plain words into styles, places, years and words to leave out               |
 | `plan.ts`        | Picks the searches: what was asked, close to a like, a shared player, a side step |
 | `crate-order.ts` | Chooses which finds to look up, and sorts the waiting records                     |
-| `notes.ts`       | Writes why a record was picked, only from facts in the catalog, with the evidence |
+| `notes.ts`       | Writes why a record is there, only from facts in the catalog, with the evidence   |
 | `digger.ts`      | Runs digs one at a time in a scoped fiber, so they stop with the service          |
 
 These rules hold:
 
-- **The front record stays.** Votes, digs and changes of taste sort only the records behind it.
+- **The front record stays.** Votes, digs and changes of taste sort only the records behind it. The listener can put it at the back without a vote; such a record stays last, and does not count when Picky decides whether the crate runs low.
+- **A note says what is true now.** Sorting the crate writes the notes of the waiting records again, so a record from the first dig that fits a new direction says so, and stops saying so once the direction is cleared. The front record's note changes only when it answers a request, or did. `origin` keeps how each record was found. Notes that the agent wrote are kept as they are.
+- **Variety comes before more of the same.** A shared musician or label counts for more than a shared style. A record by a leader the listener already has counts for less, one dig adds at most one of those, and a search for a musician skips that leader's own records in any spelling.
+- **What was asked comes first.** A dig searches for the direction and the followed threads before anything else, and puts each find in the crate at once.
 - **Every pick keeps its origin.** Undoing a like takes out the waiting picks whose note relies on it, in the same transaction. A record that ever had a vote is hidden instead of deleted.
-- **A dig has a budget.** It makes at most 22 release lookups, three at a time, because Discogs allows 60 requests a minute.
-- **A dig never adds what the listener just ruled out.** An undo, a stance, a direction or an import goes through `Digger.retune`. The running dig then adds nothing more and starts over with the new taste. Votes go through `Digger.follow`, so none lands in the middle of such a change.
+- **A dig has a budget.** It makes at most 22 release lookups, four at a time. `pace.ts` keeps all requests to Discogs under 54 in any minute, and answers are cached: a release for an hour, a page of search results for ten minutes.
+- **A dig never adds what the listener just ruled out.** An undo, a stance, a direction or an import goes through `Digger.retune`. The running dig is cut short, adds nothing more and starts over with the new taste. Votes go through `Digger.follow`, so none lands in the middle of such a change.
 - **A dig that is due is not forgotten.** What is left to do is kept as state, so a caller who leaves or a failure cannot lose it. Each new like gets one dig as long as nothing in the crate follows from a like.
 - **A failing catalog is left alone.** Picky waits 45 seconds, then longer each time, up to 30 minutes. Changes of taste sort the crate at once and dig after the wait. Only "Dig now" and `picky dig` skip it. A dig that found nothing new waits 5 minutes first, and a change of taste ends that wait. The page says when Picky will try again.
 
-`ReleaseCatalog` is the port for finding releases. In live mode Discogs searches by fact and Pinecone by meaning, and each stands in for the other where it can. Every release is looked up in Discogs before it goes in the crate, so only Discogs is required.
+`ReleaseCatalog` is the port for finding releases. In live mode Discogs searches by fact and Pinecone, if there is a catalog, by meaning. Discogs stands in when Pinecone fails, and the dig reports that. Every release is looked up in Discogs before it goes in the crate, so only Discogs is required.
 
 `ListenerStore` holds what the listener said: thread stances, the direction and the records they own. It is in the same database as the crate.
 
@@ -116,7 +119,11 @@ The page has three routes in the URL's hash: the crate, the likes and the taste.
 
 The page talks to the service only through the RPC client in `apps/web/src/services/api.ts`. Queries read, commands write, and each command names the queries it makes stale. The service sends a strict content security policy and refuses requests that another website makes.
 
-Videos play in a frame from `youtube-nocookie.com`, which loads only after you press "Watch here". Covers come from Discogs' image host. The policy allows no other host. The fonts are in the bundle.
+Videos play in a frame from `youtube-nocookie.com`, which loads only after you press "Watch here". Covers come from Discogs' image host. The policy allows no other host.
+
+`ui/player.ts` speaks the message protocol of YouTube's player without loading its script. It tells a dead video, a sign-in that YouTube wants first, and a player that does not answer apart. YouTube reports the second with the same error number as the first, and only the `auth` code in the next message tells them apart.
+
+The fonts are in the bundle, so no title depends on the fonts of a machine. `fonts.css` lists one family for each script. They come in pieces by character, and the browser loads only the pieces it needs. A name that Discogs has in several languages is shown in full, one line for each; `spellingsOf` in contracts splits it.
 
 ## Where the next parts go
 

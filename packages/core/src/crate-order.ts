@@ -1,43 +1,147 @@
-import type { AlbumKey, Release, Sleeve } from "@picky/contracts";
+import { type AlbumKey, type Lane, labelOf, type Release } from "@picky/contracts";
 
+import { type Found, type Note, writeNote } from "./notes.ts";
 import type { SearchPath } from "./plan.ts";
-import { type Judgement, knownAlbums, type Listener, ownedAlbums } from "./taste.ts";
-import { isVarious, nameKeyOf, threadId, threadsOf } from "./threads.ts";
+import { type Judgement, knownAlbums, type Listener, ownedAlbums, type Waiting } from "./taste.ts";
+import { isOn, isSameArtist, isVarious, makeLeaderKeys } from "./threads.ts";
 
 /** Waiting records past this many are let go. A later dig can find them again. */
 const MOST_WAITING = 24;
 /** One record in this many comes from further away, so the crate keeps asking questions. */
 const SURPRISE_EVERY = 5;
+/** How many records back a repeated artist, label or reason still counts. */
+const RECENT = 3;
 
-const isSurprise = ({ lane }: Sleeve) => lane === "wildcard" || lane === "side-step";
+const isSurprise = (lane: Lane) => lane === "wildcard" || lane === "side-step";
 
-/** Sorts what waits behind the current record, best first, without two in a row by one artist. */
+/** What is known about how a waiting record was found. Older versions did not write it down. */
+export const foundOf = ({ evidence, lane, note, origin }: Waiting): Found =>
+  origin ?? {
+    lane,
+    query: "",
+    seeds: [],
+    direction: null,
+    thread: null,
+    own: { note, evidence },
+    byMeaning: false,
+  };
+
+/** A note that is no longer the best thing to say about a waiting record. */
+export interface Rewritten extends Pick<Note, "evidence" | "lane" | "note"> {
+  readonly albumKey: AlbumKey;
+  /** The words a record came with, so a later note can go back to them. */
+  readonly found: Found;
+}
+
+const isSame = (sleeve: Waiting, { evidence, lane, note }: Note) =>
+  sleeve.note === note &&
+  sleeve.lane === lane &&
+  sleeve.evidence.length === evidence.length &&
+  sleeve.evidence.every((fact, index) => fact === evidence[index]);
+
+/**
+ * Sorts what waits behind the current record, best first and varied, and says
+ * again why each one is there. The current record stays where it is, and so
+ * does its note, unless it answers a request or did: the listener just changed
+ * that, so the note has to say so. After a vote, nobody has read the current
+ * one yet, so then it gets a new note too.
+ */
 export const arrangeCrate = (
-  { owned, waiting }: Listener,
+  listener: Listener,
   judgement: Judgement,
-): { readonly order: ReadonlyArray<AlbumKey>; readonly remove: ReadonlyArray<AlbumKey> } => {
+  front: "read" | "unread" = "read",
+): {
+  readonly order: ReadonlyArray<AlbumKey>;
+  readonly remove: ReadonlyArray<AlbumKey>;
+  readonly notes: ReadonlyArray<Rewritten>;
+} => {
+  const { direction, owned, votes, waiting } = listener;
   const [current, ...rest] = waiting;
   const isOwned = ownedAlbums(owned);
+  const liked = votes.filter(({ verdict }) => verdict === "like");
   const wanted = rest.filter(({ release }) => !judgement.isUnwanted(release) && !isOwned(release));
+
   const scored = wanted
-    .map((sleeve) => ({ sleeve, score: judgement.score(sleeve.release) }))
-    .toSorted((a, b) => b.score - a.score);
-  const ordered: Array<Sleeve> = [];
-  let previous = current;
-  while (scored.length > 0) {
-    const wantsSurprise = ordered.length % SURPRISE_EVERY === SURPRISE_EVERY - 2;
-    const fits = (sleeve: Sleeve) =>
-      sleeve.release.artist !== previous?.release.artist && (!wantsSurprise || isSurprise(sleeve));
-    const found = scored.findIndex(({ sleeve }) => fits(sleeve));
-    const apart = scored.findIndex(({ sleeve }) => sleeve.release.artist !== previous?.release.artist);
-    const [next] = scored.splice(Math.max(0, found >= 0 ? found : apart), 1);
+    .filter(({ isAside }) => !isAside)
+    .map((sleeve) => {
+      const { about, lane, weight } = writeNote(sleeve.release, foundOf(sleeve), listener, judgement);
+      const fits = judgement.fits(sleeve);
+      return {
+        sleeve,
+        about,
+        lane,
+        fits,
+        score:
+          judgement.score(sleeve.release) +
+          weight +
+          (fits && !judgement.isAsked(sleeve.release) ? 1.5 : 0) -
+          // One more by a leader the listener already has is the least of discoveries.
+          (!fits && liked.some(({ release }) => isSameArtist(release, sleeve.release)) ? 1.2 : 0),
+      };
+    });
+
+  type Scored = (typeof scored)[number];
+  const ordered: Array<Pick<Scored, "about" | "sleeve">> =
+    current === undefined ? [] : [{ about: "", sleeve: current }];
+  /** What a record loses for being like the ones just before it. */
+  const repeats = ({ about, sleeve: { release } }: Scored) =>
+    ordered
+      .slice(-RECENT)
+      .toReversed()
+      .reduce((sum, { about: before, sleeve }, back) => {
+        const isNear = back === 0;
+        return (
+          sum +
+          (sleeve.release.artist === release.artist ? (isNear ? 20 : 1.5) : 0) +
+          (labelOf(release) !== null && labelOf(sleeve.release) === labelOf(release)
+            ? isNear
+              ? 0.8
+              : 0.4
+            : 0) +
+          (before === about ? (isNear ? 0.8 : 0.4) : 0)
+        );
+      }, 0);
+  const left = [...scored];
+  while (left.length > 0) {
+    // With a direction the listener said where to look, so surprises wait their turn.
+    const wantsSurprise = direction === null && (ordered.length - 1) % SURPRISE_EVERY === SURPRISE_EVERY - 2;
+    const pool =
+      wantsSurprise && left.some(({ lane }) => isSurprise(lane))
+        ? left.filter(({ lane }) => isSurprise(lane))
+        : left;
+    const [next] = pool
+      .map((candidate) => ({ candidate, worth: candidate.score - repeats(candidate) }))
+      .toSorted((a, b) => b.worth - a.worth);
     if (next === undefined) break;
-    ordered.push(next.sleeve);
-    previous = next.sleeve;
+    left.splice(left.indexOf(next.candidate), 1);
+    ordered.push(next.candidate);
   }
-  const kept = ordered.slice(0, MOST_WAITING - 1).map(({ albumKey }) => albumKey);
-  const keeps = new Set(kept);
-  return { order: kept, remove: rest.map(({ albumKey }) => albumKey).filter((key) => !keeps.has(key)) };
+
+  const kept = [
+    ...ordered.map(({ sleeve }) => sleeve).slice(current === undefined ? 0 : 1, MOST_WAITING),
+    // The listener asked to see these later, so they stay whatever else is found.
+    ...wanted.filter(({ isAside }) => isAside),
+  ];
+  const keeps = new Set(kept.map(({ albumKey }) => albumKey));
+
+  const told = new Map<string, number>();
+  const notes = (current === undefined ? [] : [current, ...kept]).flatMap(
+    (sleeve): ReadonlyArray<Rewritten> => {
+      if (sleeve === current && front === "read" && sleeve.lane !== "asked" && !judgement.fits(sleeve)) {
+        return [];
+      }
+      const found = foundOf(sleeve);
+      const note = writeNote(sleeve.release, found, listener, judgement, told);
+      told.set(note.about, (told.get(note.about) ?? 0) + 1);
+      const { evidence, lane, note: text } = note;
+      return isSame(sleeve, note) ? [] : [{ albumKey: sleeve.albumKey, evidence, lane, note: text, found }];
+    },
+  );
+  return {
+    order: kept.map(({ albumKey }) => albumKey),
+    remove: rest.map(({ albumKey }) => albumKey).filter((key) => !keeps.has(key)),
+    notes,
+  };
 };
 
 const OTHER_MEDIA = /\b(?:CDr?|SACD|Cassette|8-Track|Reel|File|DVD|Blu-ray|MiniDisc|VHS)\b/i;
@@ -56,6 +160,9 @@ const isAlbum = ({ pressing, source }: Release) => {
 export const isVinylAlbum = (release: Release) =>
   isAlbum(release) && (release.source._tag === "Fixture" || /\b(?:Vinyl|LP)\b/i.test(release.pressing ?? ""));
 
+/** Records in one dig by leaders the listener already has, unless they asked for more of them. */
+const MOST_FAMILIAR = 1;
+
 export interface Candidate {
   readonly release: Release;
   readonly path: SearchPath;
@@ -73,9 +180,24 @@ export const chooseCandidates = (
   limit: number,
 ): ReadonlyArray<Candidate> => {
   const known = knownAlbums(listener);
+  const { votes, waiting } = listener;
+  const judged = votes.filter(({ verdict }) => verdict === "like");
+  const here = [...waiting, ...judged].map((entry) => entry.release);
+  const leaderOf = makeLeaderKeys(
+    [...here, ...finds.flatMap(({ releases }) => releases)].map(({ artist }) => artist),
+  );
+  const leaders = new Set(
+    here.filter((release) => !isVarious(release)).map(({ artist }) => leaderOf(artist)),
+  );
+  /** Another record by a leader who is already in the crate or liked. */
+  const isMoreOfTheSame = (release: Release) => leaders.has(leaderOf(release.artist));
   const lines = finds.map(({ path, releases }) =>
     releases
       .filter((release) => isAlbum(release) && !judgement.isUnwanted(release))
+      // Looking for a musician elsewhere means on someone else's record.
+      .filter(
+        (release) => path.lane === "asked" || path.query.credit === undefined || !isMoreOfTheSame(release),
+      )
       .map((release, index): Candidate => ({
         release,
         path,
@@ -89,12 +211,17 @@ export const chooseCandidates = (
   );
   const chosen: Array<Candidate> = [];
   const artists = new Map<string, number>();
+  let familiar = 0;
   const take = (line: Array<Candidate>): Candidate | undefined => {
     for (let candidate = line.shift(); candidate !== undefined; candidate = line.shift()) {
       const { path, release } = candidate;
-      const artist = nameKeyOf({ artist: release.artist, title: "" });
+      const artist = leaderOf(release.artist);
       const most = path.query.artist === undefined ? 1 : 3;
       if (known.has(release) || (artists.get(artist) ?? 0) >= most) continue;
+      if (path.lane !== "asked" && isMoreOfTheSame(release)) {
+        if (familiar >= MOST_FAMILIAR) continue;
+        familiar += 1;
+      }
       known.add(release);
       artists.set(artist, (artists.get(artist) ?? 0) + 1);
       return candidate;
@@ -112,18 +239,30 @@ export const chooseCandidates = (
 /** Whether the full record is what its path was looking for. Searches match names loosely. */
 export const isAsSearched = (release: Release, { query, thread }: SearchPath) => {
   const { credit } = query;
-  if (credit !== undefined && !release.credits.some(({ artistId }) => artistId === credit.artistId)) {
+  if (
+    credit !== undefined &&
+    ![...release.credits, ...release.leaders].some(({ artistId }) => artistId === credit.artistId)
+  ) {
     return false;
   }
-  // The note will say "you asked for more of this", so it has to be this.
-  if (thread === undefined || thread.kind === "player") return true;
-  if (thread.kind === "artist") {
-    return [release.artist, ...release.artist.split(", ")].some(
-      (artist) => threadId("artist", artist) === thread.id,
-    );
-  }
-  return threadsOf(release).some(({ id }) => id === thread.id);
+  // The note will say "you follow this", so it has to be this.
+  return thread === undefined || isOn(release, thread);
 };
+
+/**
+ * Whether a musician was followed to a record by a leader the listener already
+ * has. A search result may spell that leader in a way nobody could tell.
+ */
+export const isBackAtTheLeader = (
+  release: Release,
+  { lane, query }: SearchPath,
+  { votes, waiting }: Listener,
+) =>
+  lane !== "asked" &&
+  query.credit !== undefined &&
+  [...waiting, ...votes.filter(({ verdict }) => verdict === "like")].some((known) =>
+    isSameArtist(known.release, release),
+  );
 
 /** Whether a listener can look at it and listen to it. Invented records are drawn and silent. */
 export const isComplete = (release: Release) =>
