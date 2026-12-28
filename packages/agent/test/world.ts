@@ -17,7 +17,6 @@ export const layerWorld = (mode: Mode, sleeve: Sleeve | null) =>
       likes: Effect.die("not expected"),
       stock: () => Effect.die("not expected"),
       arrange: () => Effect.die("not expected"),
-      dropPicksFrom: () => Effect.die("not expected"),
       castVote: () => Effect.die("not expected"),
       undoVote: () => Effect.die("not expected"),
     }),
@@ -39,7 +38,8 @@ export const layerWorld = (mode: Mode, sleeve: Sleeve | null) =>
     Layer.succeed(Digger, {
       status: Effect.succeed({ digging: false, last: null, nextTryAt: null }),
       topUp: Effect.die("not expected"),
-      retune: Effect.die("not expected"),
+      follow: Effect.die("not expected"),
+      retune: () => Effect.die("not expected"),
       start: Effect.die("not expected"),
       dig: () => Effect.die("not expected"),
       place: () => Effect.die("not expected"),

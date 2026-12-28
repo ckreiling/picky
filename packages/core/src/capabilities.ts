@@ -55,9 +55,9 @@ export const castVote = implement(
   Effect.fnUntraced(function* ({ albumKey, verdict }) {
     const store = yield* CrateStore;
     const vote = yield* store.castVote(albumKey, verdict);
-    // The next record stays the same. Only what comes after it is dug again.
+    // The next record stays the same. Only what comes after it is sorted and dug again.
     const digger = yield* Digger;
-    yield* digger.topUp;
+    yield* digger.follow;
     return vote;
   }),
 );
@@ -66,11 +66,8 @@ export const undoVote = implement(
   Contracts.undoVote,
   Effect.fnUntraced(function* ({ voteId }) {
     const store = yield* CrateStore;
-    const undone = yield* store.undoVote(voteId);
-    yield* store.dropPicksFrom(undone.albumKey);
     const digger = yield* Digger;
-    yield* digger.topUp;
-    return undone;
+    return yield* digger.retune(store.undoVote(voteId), "if-low");
   }),
 );
 
@@ -114,9 +111,8 @@ export const setThread = implement(
   Contracts.setThread,
   Effect.fnUntraced(function* ({ stance, thread }) {
     const listeners = yield* ListenerStore;
-    yield* listeners.setStance(thread, stance);
     const digger = yield* Digger;
-    yield* digger.retune;
+    yield* digger.retune(listeners.setStance(thread, stance), "always");
     return { thread, stance };
   }),
 );
@@ -125,9 +121,9 @@ export const steerDig = implement(
   Contracts.steerDig,
   Effect.fnUntraced(function* ({ scope, text }) {
     const listeners = yield* ListenerStore;
-    yield* listeners.steer(text === null ? null : { text, scope, reading: readDirection(text) });
+    const direction = text === null ? null : { text, scope, reading: readDirection(text) };
     const digger = yield* Digger;
-    yield* digger.retune;
+    yield* digger.retune(listeners.steer(direction), "always");
     return { direction: (yield* listeners.listener).direction };
   }),
 );
@@ -156,9 +152,8 @@ export const importCollection = implement(
     const read = readCollection(csv);
     if (read === undefined) return yield* new Contracts.CollectionUnreadable();
     const listeners = yield* ListenerStore;
-    yield* listeners.replaceOwned(read.owned);
     const digger = yield* Digger;
-    yield* digger.retune;
+    yield* digger.retune(listeners.replaceOwned(read.owned), "always");
     return { owned: read.owned.length, skippedRows: read.skippedRows };
   }),
 );
@@ -167,7 +162,8 @@ export const forgetCollection = implement(
   Contracts.forgetCollection,
   Effect.fnUntraced(function* () {
     const listeners = yield* ListenerStore;
-    return { forgotten: yield* listeners.replaceOwned([]) };
+    const digger = yield* Digger;
+    return { forgotten: yield* digger.retune(listeners.replaceOwned([]), "if-low") };
   }),
 );
 

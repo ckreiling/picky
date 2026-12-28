@@ -49,7 +49,7 @@ export class CollectionUnreadable extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("CollectionUnreadable", {}, { httpApiStatus: 422 }) {
   override get message() {
-    return "That file is not a Discogs collection export. It needs the columns release_id, Artist and Title.";
+    return "No records were found in that file. A Discogs collection export has the columns release_id, Artist and Title.";
   }
 }
 

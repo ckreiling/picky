@@ -13,7 +13,7 @@ import {
 } from "@picky/contracts";
 
 import { readCollection } from "../src/collection.ts";
-import { arrangeCrate, chooseCandidates } from "../src/crate-order.ts";
+import { arrangeCrate, chooseCandidates, isAsSearched, isVinylAlbum } from "../src/crate-order.ts";
 import { readDirection } from "../src/direction.ts";
 import { writeNote } from "../src/notes.ts";
 import { planDig, type SearchPath } from "../src/plan.ts";
@@ -89,6 +89,22 @@ describe("a direction in plain words", () => {
       avoid: ["Disco"],
     });
     assert.notInclude(reading.search.toLowerCase(), "disco");
+  });
+
+  it("keeps what a direction is about when it also asks for rare records", () => {
+    assert.deepInclude(readDirection("Rare Japanese fusion from the 70s, no disco"), {
+      styles: ["Fusion"],
+      countries: ["Japan"],
+      years: { from: 1970, to: 1979 },
+      avoid: ["Disco"],
+      deep: true,
+    });
+    assert.deepInclude(readDirection("less obvious Italian soundtracks"), {
+      styles: ["Soundtrack"],
+      countries: ["Italy"],
+      deep: true,
+    });
+    assert.deepInclude(readDirection("something less familiar"), { search: "", deep: true });
   });
 
   it("does not take the word 'us' for the country, or part of a style for another", () => {
@@ -191,6 +207,33 @@ describe("choosing what to look at", () => {
     );
   });
 
+  it("takes only vinyl, and only what a followed thread is about", () => {
+    const cd = release(1, { pressing: "CD, Album" });
+    const unnamed = release(2, { pressing: "Album" });
+    assert.deepStrictEqual(
+      chooseCandidates([{ path, releases: [cd, release(3)] }], listener(), judgementOf(listener()), 9).map(
+        ({ release: { source } }) => source.releaseId,
+      ),
+      [ReleaseId.make(3)],
+    );
+    assert.deepStrictEqual([cd, unnamed, release(3)].map(isVinylAlbum), [false, false, true]);
+
+    const label: SearchPath = {
+      ...path,
+      lane: "asked",
+      thread: { id: "label:paper kite", kind: "label", name: "Paper Kite" },
+    };
+    assert.isTrue(isAsSearched(release(4, { label: "Paper Kite" }), label));
+    assert.isFalse(isAsSearched(release(4, { label: "Quai Neuf" }), label));
+    const artist: SearchPath = {
+      ...path,
+      lane: "asked",
+      thread: { id: "artist:can", kind: "artist", name: "Can" },
+    };
+    assert.isTrue(isAsSearched(release(5, { artist: "Can, Someone" }), artist));
+    assert.isFalse(isAsSearched(release(5, { artist: "Canned Goods" }), artist));
+  });
+
   it("keeps two self-titled albums apart", () => {
     const one = release(1, { artist: "Can", title: "Can" });
     const other = release(2, { artist: "Can", title: "Can" });
@@ -257,6 +300,10 @@ describe("a collection export", () => {
       owned: [{ releaseId: 12, artist: "Null Island", title: 'Zero, "Live"', label: "Example" }],
       skippedRows: 1,
     });
+  });
+
+  it("refuses an export without one usable record, so it cannot replace a good one", () => {
+    assert.isUndefined(readCollection("release_id,Artist,Title\n,Someone,Something"));
   });
 
   it("refuses a file that is something else", () => {

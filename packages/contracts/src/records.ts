@@ -149,7 +149,7 @@ export type DigReport = typeof DigReport.Type;
 export const DigStatus = Schema.Struct({
   digging: Schema.Boolean,
   last: Schema.NullOr(DigReport),
-  /** When Picky tries again by itself after a dig that failed. */
+  /** When Picky tries again by itself after a dig that failed or found nothing new. */
   nextTryAt: Schema.NullOr(Schema.DateTimeUtcFromString),
 });
 export type DigStatus = typeof DigStatus.Type;

@@ -1,4 +1,4 @@
-import { Crate, type DigStatus, Stance, ThreadRef, Verdict, type Vote } from "@picky/contracts";
+import { AlbumKey, Crate, type DigStatus, Stance, ThreadRef, Verdict, type Vote } from "@picky/contracts";
 import { DateTime, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
@@ -73,8 +73,8 @@ export const CratePageNoDeps = Html.component({
     undoing: Schema.Boolean,
     /** Which side the record on screen came from. Undo brings one back from where it went. */
     entrance: Schema.Literals(["next", "like", "pass"]),
-    /** The player is where the sleeve was. */
-    watching: Schema.Boolean,
+    /** The record whose player is open. Another tab can change the one on top, which must not start to play. */
+    watching: Schema.NullOr(AlbumKey),
     evidenceOpen: Schema.Boolean,
     tuning: Schema.Boolean,
     notice: Schema.String,
@@ -90,7 +90,7 @@ export const CratePageNoDeps = Html.component({
     leaving: null,
     undoing: false,
     entrance: "next",
-    watching: false,
+    watching: null,
     evidenceOpen: false,
     tuning: false,
     notice: "",
@@ -107,7 +107,7 @@ export const CratePageNoDeps = Html.component({
       if (isBusy || crate === undefined || sleeve === null || sleeve === undefined) return $.model;
       return $.evolve({
         leaving: { crate, verdict, gone: false, saved: false },
-        watching: false,
+        watching: null,
         problem: null,
         notice: "",
       }).run(
@@ -132,7 +132,7 @@ export const CratePageNoDeps = Html.component({
     };
 
     const closeVideo = () =>
-      $.evolve({ watching: false }).run(
+      $.evolve({ watching: null }).run(
         HtmlCommand.focus(WatchButton, () => Component.noop, { preventScroll: true }),
       );
 
@@ -163,9 +163,9 @@ export const CratePageNoDeps = Html.component({
             }),
           ),
         ),
-      OpenedVideo: () => $.evolve({ watching: true }),
+      OpenedVideo: () => $.evolve({ watching: crate?.sleeve?.albumKey ?? null }),
       ClosedVideo: closeVideo,
-      PressedEscape: () => ($.model.watching ? closeVideo() : $.model),
+      PressedEscape: () => ($.model.watching === null ? $.model : closeVideo()),
       OpenedTune: () => $.evolve({ tuning: true }),
       ClosedTune: () => $.evolve({ tuning: false }),
       ClearedDirection: () =>
@@ -191,7 +191,7 @@ export const CratePageNoDeps = Html.component({
       BroughtBack: ({ title, verdict }) =>
         $.evolve({
           undoing: false,
-          watching: false,
+          watching: null,
           evidenceOpen: false,
           entrance: verdict,
           notice: `${title} is back.`,
@@ -237,7 +237,7 @@ export const CratePageNoDeps = Html.component({
           last === null
             ? "No dig yet."
             : last.problem === null
-              ? `Last dig looked at ${last.looked} records and added ${last.added}.`
+              ? `Last dig looked at ${last.looked} records and added ${last.added}.${mode === "live" ? retry : ""}`
               : `${last.problem}${retry}`,
           digButton(dig),
           h.span(
@@ -319,7 +319,7 @@ export const CratePageNoDeps = Html.component({
     const stage = (crate: Crate, current: NonNullable<Crate["sleeve"]>) => {
       const { release } = current;
       const leaving = model.leaving?.verdict;
-      const playing = model.watching;
+      const playing = model.watching === current.albumKey;
       const isBusy = leaving !== undefined || model.undoing;
       const people = threadChips(crate, ["player", "artist", "label", "place"], 8);
       return h.section

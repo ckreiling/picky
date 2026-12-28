@@ -26,11 +26,11 @@ Use `localhost`, not `127.0.0.1`: YouTube refuses to play some videos on a page 
 - **Listen.** "Watch here" plays a video that Discogs lists for the release. Some videos may not play outside YouTube. Picky then tries the next one, and offers a link when none is left.
 - **Follow a thread.** The tags on a record, and the Taste page, let you ask for more or less of a style, an artist, a label, a player, or a place and time. You can also explore around one, or pause it.
 - **Tune the dig.** Say where to look in plain words, such as "Italian soundtracks from the 70s, no disco". Picky shows what it understood.
-- **Skip what you own.** Give the Taste page your Discogs collection export, a CSV file. Picky keeps the artist, title, label and release id of each record, on your machine. It does not ask Discogs for your collection.
+- **Skip what you own.** Give the Taste page your Discogs collection export, a CSV file. The whole file goes from your browser to your Picky service, which keeps only the artist, title, label and release id of each record. Picky does not ask Discogs for your collection.
 
 The record you are looking at never changes under you. Votes and tuning change the ones behind it.
 
-Picky looks for more records by itself when fewer than 6 are waiting. It has never heard any of them: its reasons come from the catalog, such as shared players, labels, styles and dates.
+Picky looks for more records by itself after your first like, and whenever fewer than 6 are waiting. It has never heard any of them: its reasons come from the catalog, such as shared players, labels, styles and dates.
 
 ## The command line
 

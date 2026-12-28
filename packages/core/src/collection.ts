@@ -35,7 +35,8 @@ const plain = (name: string) => name.replace(/ \(\d+\)$/, "").trim();
 
 /**
  * Reads a Discogs collection export. Keeps the release, its artist, title and
- * label. Notes, prices, folders, ratings and dates stay in the file.
+ * label. Notes, prices, folders, ratings and dates are not kept. Returns
+ * `undefined` for a file without a single record in it.
  */
 export const readCollection = (
   csv: string,
@@ -65,5 +66,6 @@ export const readCollection = (
     const firstLabel = plain((row[label] ?? "").split(",")[0] ?? "");
     owned.set(releaseId, { releaseId, ...names, label: firstLabel === "" ? null : firstLabel });
   }
-  return { owned: [...owned.values()], skippedRows };
+  // Nothing usable is a damaged file, not an empty shelf. It must not replace a good list.
+  return owned.size === 0 ? undefined : { owned: [...owned.values()], skippedRows };
 };

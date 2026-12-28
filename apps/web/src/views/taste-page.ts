@@ -171,7 +171,7 @@ export const TastePageNoDeps = Html.component({
           h.h2("What you already own"),
           h.p(
             taste.owned === 0
-              ? "Give Picky your Discogs collection export and it skips those records. The file stays on this machine; Picky keeps only the artist, title, label and release id."
+              ? "Give Picky your Discogs collection export and it skips those records. The whole file goes to your own Picky service, which keeps only the artist, title, label and release id of each record."
               : `Picky skips the ${plural(taste.owned, "record", "records")} from your export, and takes them as a hint of what you know.`,
           ),
           h.div.class("panel-actions").children(

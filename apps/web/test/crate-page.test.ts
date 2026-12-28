@@ -99,6 +99,17 @@ describe("CratePage, without a service", () => {
     }),
   );
 
+  it.effect("does not play the next record because the last one was playing", () =>
+    Effect.gen(function* () {
+      const s = yield* opened;
+      const player = HtmlLocator.role("combobox");
+      s.click(button("Watch here"));
+      // Another tab voted, so a refresh brings another record.
+      s.loaded("crate", crateAt(1)).expectMount(swipe);
+      s.expect(heading("Second")).toExist().expect(player).toBeAbsent();
+    }),
+  );
+
   it.effect("tells digging, a failed dig and a finished crate apart", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CratePageNoDeps, {});

@@ -38,6 +38,8 @@ const addTasteAndDigs = Effect.gen(function* () {
   yield* sql`CREATE INDEX sleeves_by_rank ON sleeves (rank)`;
   yield* sql`ALTER TABLE sleeves ADD COLUMN lane TEXT NOT NULL DEFAULT 'start'`;
   yield* sql`ALTER TABLE sleeves ADD COLUMN origin TEXT CHECK (origin IS NULL OR json_valid(origin))`;
+  // A record with a vote, even one taken back, is history. It leaves the crate without being deleted.
+  yield* sql`ALTER TABLE sleeves ADD COLUMN removed_at TEXT`;
   yield* sql`
     CREATE TABLE stances (
       thread_id TEXT PRIMARY KEY,

@@ -65,7 +65,7 @@ const makeCrateStore = Effect.gen(function* () {
   const waiting = (limit: number) =>
     sql`
       SELECT album_key AS "albumKey", release, note, evidence, lane FROM sleeves
-      WHERE NOT EXISTS (
+      WHERE removed_at IS NULL AND NOT EXISTS (
         SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key AND retracted_at IS NULL
       )
       ORDER BY rank, position LIMIT ${limit}
@@ -90,19 +90,42 @@ const makeCrateStore = Effect.gen(function* () {
       Effect.map(([vote]) => vote),
     );
 
-  /** Removes a record nobody ever judged. One with a vote, even an undone one, is history. */
-  const takeOut = (albumKey: AlbumKey) =>
+  /** Takes waiting records out of the crate. One that ever had a vote is only hidden, for its history. */
+  const takeOut = Effect.fnUntraced(function* (albumKeys: ReadonlyArray<AlbumKey>) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* Effect.forEach(
+      albumKeys,
+      Effect.fnUntraced(function* (albumKey) {
+        yield* sql`UPDATE sleeves SET removed_at = ${now} WHERE album_key = ${albumKey}`;
+        yield* sql`
+          DELETE FROM sleeves WHERE album_key = ${albumKey}
+            AND NOT EXISTS (SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key)
+        `;
+      }),
+      { discard: true },
+    );
+  });
+
+  /** The waiting records whose note relies on this one. */
+  const groundedOn = (seed: AlbumKey) =>
     sql`
-      DELETE FROM sleeves WHERE album_key = ${albumKey}
-        AND NOT EXISTS (SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key)
-    `;
+      SELECT album_key AS "albumKey" FROM sleeves
+      WHERE origin IS NOT NULL AND removed_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key AND retracted_at IS NULL
+        )
+        AND EXISTS (SELECT 1 FROM json_each(origin, '$.seeds') WHERE value = ${seed})
+    `.pipe(
+      Effect.flatMap(decodeRows(Schema.Struct({ albumKey: AlbumKey }))),
+      Effect.map((rows) => rows.map(({ albumKey }) => albumKey)),
+    );
 
   const current = Effect.gen(function* () {
     const [sleeve = null, next] = yield* waiting(2);
     const [counts] = yield* sql`
       SELECT count(*) AS total,
         count(*) - (SELECT count(*) FROM votes WHERE retracted_at IS NULL) AS remaining
-      FROM sleeves
+      FROM sleeves WHERE removed_at IS NULL
     `.pipe(Effect.flatMap(decodeRows(CountsRow)));
     return {
       sleeve,
@@ -132,7 +155,12 @@ const makeCrateStore = Effect.gen(function* () {
               ${row.albumKey}, ${row.release}, ${row.note}, ${row.evidence}, ${row.lane}, ${from}, ${addedAt},
               (SELECT coalesce(max(rank), 0) + 1 FROM sleeves)
             )
-            ON CONFLICT (album_key) DO NOTHING RETURNING position
+            ON CONFLICT (album_key) DO UPDATE SET
+              release = excluded.release, note = excluded.note, evidence = excluded.evidence,
+              lane = excluded.lane, origin = excluded.origin, added_at = excluded.added_at,
+              rank = excluded.rank, removed_at = NULL
+            WHERE removed_at IS NOT NULL
+            RETURNING position
           `;
         }),
       );
@@ -148,10 +176,7 @@ const makeCrateStore = Effect.gen(function* () {
       const [current, ...rest] = yield* waiting(-1);
       if (current === undefined) return;
       const movable = new Set(rest.map(({ albumKey }) => albumKey));
-      yield* Effect.forEach(
-        remove.filter((albumKey) => movable.delete(albumKey)),
-        takeOut,
-      );
+      yield* takeOut(remove.filter((albumKey) => movable.delete(albumKey)));
       // Undo brings back the record with the lowest rank, so every rank given
       // here is above the current record's, and all judged ones are below it.
       const listed = order.filter((albumKey) => movable.delete(albumKey));
@@ -167,20 +192,6 @@ const makeCrateStore = Effect.gen(function* () {
     },
     sql.withTransaction,
     storageFailed("sort the crate"),
-  );
-
-  const dropPicksFrom = Effect.fn("CrateStore.dropPicksFrom")(
-    function* (seed: AlbumKey) {
-      const current = yield* front;
-      const grounded = yield* sql`
-        SELECT album_key AS "albumKey" FROM sleeves
-        WHERE origin IS NOT NULL AND album_key <> ${current?.albumKey ?? ""}
-          AND EXISTS (SELECT 1 FROM json_each(origin, '$.seeds') WHERE value = ${seed})
-      `.pipe(Effect.flatMap(decodeRows(Schema.Struct({ albumKey: AlbumKey }))));
-      yield* Effect.forEach(grounded, ({ albumKey }) => takeOut(albumKey));
-    },
-    sql.withTransaction,
-    storageFailed("take picks out of the crate"),
   );
 
   const castVote = Effect.fn("CrateStore.castVote")(
@@ -227,6 +238,8 @@ const makeCrateStore = Effect.gen(function* () {
       yield* sql`
         UPDATE votes SET retracted_at = ${DateTime.formatIso(yield* DateTime.now)} WHERE vote_id = ${voteId}
       `;
+      // In the same transaction, so no crash leaves a pick that says "you liked" about this record.
+      yield* takeOut(yield* groundedOn(target.albumKey));
       return { albumKey: target.albumKey };
     },
     sql.withTransaction,
@@ -260,7 +273,6 @@ const makeCrateStore = Effect.gen(function* () {
     current,
     stock,
     arrange,
-    dropPicksFrom,
     castVote,
     undoVote,
     history,

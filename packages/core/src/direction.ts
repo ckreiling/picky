@@ -132,8 +132,12 @@ const yearsIn = (text: string): Reading["years"] => {
     : { from: Math.min(...spans.map(({ from }) => from)), to: Math.max(...spans.map(({ to }) => to)) };
 };
 
+/** Asks for less known records. Takes only the phrase itself: what it is about comes before or after it. */
 const DEEP =
-  /\b(?:less (?:familiar|obvious|known|famous)|lesser[- ]known|obscure|deep(?:er)? cuts?|rare|unknown|no big names|off the beaten)\b[^.,;]*/gi;
+  /\b(?:(?:less|lesser)[ -](?:familiar|obvious|known|famous)|obscure|deep(?:er)? cuts?|rare(?! groove)|unknown|no big names|off the beaten (?:track|path))\b/gi;
+/** Words that point at nothing by themselves. A direction with only these has nothing to search for. */
+const FILLER =
+  /^(?:a|an|and|any|albums?|artists?|by|from|in|music|names?|of|ones?|or|picks?|please|records?|some|something|stuff|the|things?|tunes?|with)$/i;
 const REFUSAL =
   /\b(?:no more|nothing|not so much|less|fewer|without|avoid|skip|except|not|no)\b(?<what>[^.,;!?]*?)(?=$|[.,;!?]|\b(?:but|more|just|only|please)\b)/gi;
 
@@ -142,7 +146,7 @@ export const readDirection = (text: string): Reading => {
   const deep = new RegExp(DEEP.source, "i").test(text);
   const wanted = text.replace(DEEP, " ");
   const refused = [...wanted.matchAll(REFUSAL)].map(({ groups }) => groups?.["what"] ?? "").join(" . ");
-  const search = wanted
+  const words = wanted
     .replace(REFUSAL, " ")
     .replace(
       /\b(?:more|please|just|only|but|especially|anything that|give me|i want|i'd like|this week|tonight|for now)\b/gi,
@@ -150,6 +154,7 @@ export const readDirection = (text: string): Reading => {
     )
     .replace(/[\s.,;!?]+/g, " ")
     .trim();
+  const search = words.split(" ").every((word) => FILLER.test(word)) ? "" : words;
   const { countries, styles } = recognise(search);
   const no = recognise(refused);
   return {

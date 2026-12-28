@@ -190,9 +190,20 @@ describe("CrateStore", () => {
         const origin = { lane: "close", query: "dub", seeds: [a.sleeve.albumKey], score: 1 } as const;
         yield* store.stock([a, b, { ...c, origin }, d]);
         const vote = yield* store.castVote(a.sleeve.albumKey, "like");
+        // A pick that was judged and brought back is history, but it still leaves the crate.
+        yield* store.arrange([c.sleeve.albumKey], []);
+        yield* store.castVote(b.sleeve.albumKey, "pass");
+        const judged = yield* store.castVote(c.sleeve.albumKey, "like");
+        yield* store.undoVote(judged.voteId);
+        yield* store.undoVote((yield* store.history).recent[0]?.voteId ?? vote.voteId);
         yield* store.undoVote(vote.voteId);
-        yield* store.dropPicksFrom(a.sleeve.albumKey);
-        assert.strictEqual((yield* store.current).total, 3);
+        assert.deepInclude(yield* store.current, { remaining: 3, total: 3 });
+
+        // A later dig may find it again. Repeating the old undo must not touch what follows a new like.
+        yield* store.castVote(a.sleeve.albumKey, "like");
+        assert.strictEqual(yield* store.stock([{ ...c, origin }]), 1);
+        yield* store.undoVote(vote.voteId);
+        assert.deepInclude(yield* store.current, { remaining: 3, total: 4 });
       }),
     ),
   );

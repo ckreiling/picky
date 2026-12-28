@@ -50,7 +50,7 @@ export class CrateStore extends Context.Service<
       },
       StorageFailed
     >;
-    /** Adds albums that are not in the crate yet and returns how many were new. */
+    /** Adds albums that are not in the crate and returns how many were new. One taken out may come back. */
     stock(picks: ReadonlyArray<Pick>): Effect.Effect<number, StorageFailed>;
     /**
      * Puts the records after the current one in this order and takes some out.
@@ -60,9 +60,8 @@ export class CrateStore extends Context.Service<
       order: ReadonlyArray<AlbumKey>,
       remove: ReadonlyArray<AlbumKey>,
     ): Effect.Effect<void, StorageFailed>;
-    /** Takes out waiting records whose note relies on a like that was undone. */
-    dropPicksFrom(seed: AlbumKey): Effect.Effect<void, StorageFailed>;
     castVote(albumKey: AlbumKey, verdict: Verdict): Effect.Effect<Vote, SleeveNotCurrent | StorageFailed>;
+    /** Also takes out the waiting records whose note relies on this vote. Undoing twice changes nothing. */
     undoVote(voteId: VoteId): Effect.Effect<{ readonly albumKey: AlbumKey }, VoteNotLatest | StorageFailed>;
     readonly history: Effect.Effect<VoteHistory, StorageFailed>;
     readonly likes: Effect.Effect<ReadonlyArray<Like>, StorageFailed>;
@@ -96,13 +95,19 @@ export class Digger extends Context.Service<
   Digger,
   {
     readonly status: Effect.Effect<DigStatus, StorageFailed>;
-    /** Asks for a dig in the background if the crate runs low. Returns at once. */
+    /** Asks for a dig in the background if the crate runs low, or has nothing yet that follows a like. */
     readonly topUp: Effect.Effect<void>;
-    /** Applies a change of taste: sorts the crate now, then digs in the background. */
-    readonly retune: Effect.Effect<void, StorageFailed>;
-    /** Starts a dig in the background, however full the crate is. */
+    /** Sorts what waits by the latest vote, then tops up. */
+    readonly follow: Effect.Effect<void>;
+    /**
+     * Makes a change that can turn a pick into a wrong one, such as an undo or
+     * a pause. A dig that was planned before it adds nothing more. Then sorts
+     * the crate, and digs in the background: always, or if the crate runs low.
+     */
+    retune<A, E>(change: Effect.Effect<A, E>, dig: "always" | "if-low"): Effect.Effect<A, E | StorageFailed>;
+    /** Starts a dig in the background now, however full the crate is. */
     readonly start: Effect.Effect<void>;
-    /** Digs and waits for the end. `null` means the crate was full enough. */
+    /** Digs now and waits for the end. `null` means the crate was full enough. */
     dig(force: boolean): Effect.Effect<DigReport | null, StorageFailed>;
     /** Puts one release in the crate with someone else's note, unless it is known. */
     place(

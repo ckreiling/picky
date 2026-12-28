@@ -72,7 +72,7 @@ const makeListenerStore = Effect.gen(function* () {
     `.pipe(Effect.flatMap(decodeRows(JudgedRow)));
     const waiting = yield* sql`
       SELECT album_key AS "albumKey", release, note, evidence, lane FROM sleeves
-      WHERE NOT EXISTS (
+      WHERE removed_at IS NULL AND NOT EXISTS (
         SELECT 1 FROM votes WHERE votes.album_key = sleeves.album_key AND retracted_at IS NULL
       )
       ORDER BY rank, position

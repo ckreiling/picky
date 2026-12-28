@@ -2,7 +2,7 @@ import type { AlbumKey, Release, Sleeve } from "@picky/contracts";
 
 import type { SearchPath } from "./plan.ts";
 import { type Judgement, knownAlbums, type Listener, ownedAlbums } from "./taste.ts";
-import { isVarious, nameKeyOf } from "./threads.ts";
+import { isVarious, nameKeyOf, threadId, threadsOf } from "./threads.ts";
 
 /** Waiting records past this many are let go. A later dig can find them again. */
 const MOST_WAITING = 24;
@@ -40,14 +40,21 @@ export const arrangeCrate = (
   return { order: kept, remove: rest.map(({ albumKey }) => albumKey).filter((key) => !keeps.has(key)) };
 };
 
+const OTHER_MEDIA = /\b(?:CDr?|SACD|Cassette|8-Track|Reel|File|DVD|Blu-ray|MiniDisc|VHS)\b/i;
+
 const isAlbum = ({ pressing, source }: Release) => {
   if (source._tag === "Fixture") return true;
   const format = pressing ?? "";
   return (
     /\b(?:LP|Album|Mini-Album)\b/i.test(format) &&
-    !/Unofficial|Test Pressing|Transcription|Single\b/i.test(format)
+    !/Unofficial|Test Pressing|Transcription|Single\b/i.test(format) &&
+    !OTHER_MEDIA.test(format)
   );
 };
+
+/** Whether a full record is an album on vinyl. A search result may leave the medium out, this may not. */
+export const isVinylAlbum = (release: Release) =>
+  isAlbum(release) && (release.source._tag === "Fixture" || /\b(?:Vinyl|LP)\b/i.test(release.pressing ?? ""));
 
 export interface Candidate {
   readonly release: Release;
@@ -103,8 +110,20 @@ export const chooseCandidates = (
 };
 
 /** Whether the full record is what its path was looking for. Searches match names loosely. */
-export const isAsSearched = (release: Release, { query }: SearchPath) =>
-  query.credit === undefined || release.credits.some(({ artistId }) => artistId === query.credit?.artistId);
+export const isAsSearched = (release: Release, { query, thread }: SearchPath) => {
+  const { credit } = query;
+  if (credit !== undefined && !release.credits.some(({ artistId }) => artistId === credit.artistId)) {
+    return false;
+  }
+  // The note will say "you asked for more of this", so it has to be this.
+  if (thread === undefined || thread.kind === "player") return true;
+  if (thread.kind === "artist") {
+    return [release.artist, ...release.artist.split(", ")].some(
+      (artist) => threadId("artist", artist) === thread.id,
+    );
+  }
+  return threadsOf(release).some(({ id }) => id === thread.id);
+};
 
 /** Whether a listener can look at it and listen to it. Invented records are drawn and silent. */
 export const isComplete = (release: Release) =>
