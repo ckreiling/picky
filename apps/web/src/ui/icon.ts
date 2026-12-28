@@ -11,6 +11,7 @@ const paths = {
   ],
   watch: ["M6 4h12a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5H6a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5Zm4 4v8l6-4Z"],
   check: ["M4 12.5 9.5 18 20 6.5"],
+  browse: ["M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"],
   close: ["M6 6l12 12M18 6 6 18"],
 } as const;
 

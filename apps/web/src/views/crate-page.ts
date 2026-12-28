@@ -10,9 +10,9 @@ import {
   Verdict,
   type Vote,
 } from "@picky/contracts";
-import { DateTime, Layer, Option, Schema } from "effect";
+import { DateTime, Layer, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { Collapsible, Swipe } from "effect/ui/kit";
 
@@ -39,7 +39,7 @@ import {
   Changed,
   Changes,
   closeTune,
-  everywhere,
+  clearing,
   noChanges,
   openTune,
   refuse,
@@ -47,11 +47,13 @@ import {
   said,
   send,
   undoOf,
+  UNTIL_SHOWN,
 } from "./changes.ts";
 import { evidenceList, laneText, notice, pressingOf, stanceNotice, turnedText } from "./facts.ts";
 import { discogsLink, listenButton, VideoPanel, WatchButton } from "./listen.ts";
 import { cover, vinyl } from "./sleeve.ts";
-import { fitText, steeringPanel } from "./steering.ts";
+import { fitText, matchesDialog, moodSource, Wall, wallOf } from "./matches.ts";
+import { steeringPanel } from "./steering.ts";
 import { holeButtons, rabbitHoles, trailChips } from "./trails.ts";
 import { TuneDialog } from "./tune-dialog.ts";
 
@@ -64,7 +66,17 @@ const CratePageMessage = UiSchema.TaggedEnum({
   MovedSleeve: { event: Swipe.Event },
   RequestedUndo: {},
   RequestedAside: {},
+  /** A finger or a key went down on the buttons of this record. */
+  Pressed: { albumKey: Schema.NullOr(AlbumKey) },
+  /** Enter is still down. */
+  HeldEnter: {},
+  /** It came up again on one of them. */
+  Released: { on: Schema.Literals(["like", "pass", "aside", "undo"]) },
   RequestedJump: { albumKey: AlbumKey },
+  WentBack: {},
+  OpenedMatches: {},
+  ClosedMatches: {},
+  ShowedRecord: {},
   ToggledEvidence: { open: Schema.Boolean },
   ToggledThread: { thread: ThreadRef, stance: Stance },
   OpenedVideo: { albumKey: AlbumKey },
@@ -75,22 +87,29 @@ const CratePageMessage = UiSchema.TaggedEnum({
   PressedEscape: {},
   OpenedTune: {},
   ClosedTune: {},
-  ClearedDirection: {},
+  ClearedDirection: { shown: Schema.String, from: Schema.Literals(["page", "dialog"]) },
   TookBack: {},
   RequestedDig: {},
   LeftScreen: {},
-  Saved: { notice: Schema.String, since: Schema.Int },
+  Saved: { notice: Schema.String, since: Schema.Int, left: Schema.NullOr(AlbumKey) },
   BroughtBack: { title: Schema.String, verdict: Verdict, since: Schema.Int },
-  AskedTune: { text: Schema.NullOr(Schema.String), scope: DirectionScope },
+  AskedTune: { text: Schema.String, scope: DirectionScope },
   Changed,
   Refused,
   StartedDig: {},
+  DigFailed: { reason: Schema.String },
+  CaughtUp: {},
   Failed: { reason: Schema.String, stale: Schema.Boolean },
 });
 
 const RecordOnStage = Html.ref("RecordOnStage", "div");
+const Stage = Html.ref("Stage", "section");
 
 const verdictText: Record<Verdict, string> = { like: "Liked", pass: "Passed on" };
+
+/** Whether the page has the crate as it is after the last change. An old one that is read again right now is not. */
+const isSettled = (result: AsyncResult.AsyncResult<Crate, unknown>) =>
+  AsyncResult.isSuccess(result) && !result.waiting;
 
 /** The crate as last seen. A refresh that fails keeps it, so a hiccup does not stop the music. */
 const lastCrate = (result: AsyncResult.AsyncResult<Crate, unknown>) =>
@@ -154,6 +173,12 @@ export const CratePageNoDeps = Html.component({
     /** Whether a record left or came back since the page opened. Then the next one is brought into view. */
     hasMoved: Schema.Boolean,
     changes: Changes,
+    /** The record whose buttons are being pressed. Another one can come up before the press ends. */
+    pressed: Schema.NullOr(AlbumKey),
+    /** Whether the crate on screen is still the one from before the last change. Nothing may act on it then. */
+    behind: Schema.Boolean,
+    /** The matches as they were when their wall was opened, or `null` when it is closed. */
+    matches: Schema.NullOr(Wall),
     problem: Schema.NullOr(Schema.String),
   }),
   message: CratePageMessage,
@@ -171,24 +196,35 @@ export const CratePageNoDeps = Html.component({
     evidenceOpen: false,
     hasMoved: false,
     changes: noChanges,
+    pressed: null,
+    // It was read for another page, which may have changed something since.
+    behind: true,
+    matches: null,
     problem: null,
   }),
   update: ($, message) => {
     const { leaving } = $.model;
     const crate = lastCrate($.queries.crate);
     // One decision at a time. Keys, buttons and swipes all wait for it.
-    const isBusy = leaving !== null || $.model.undoing;
+    const isBusy = leaving !== null || $.model.undoing || $.model.behind;
+    // A change of taste keeps the record on top, so that can still be judged. What it leads to may be gone.
+    const leadsNowhere = isBusy || $.model.changes.open > 0 || AsyncResult.isFailure($.queries.crate);
+    // The answer to a command comes after its refetch. If that failed or took too long, the page is behind.
+    const behind = !isSettled($.queries.crate);
     const since = $.model.changes.sent;
 
     /** Sends the record on top away and saves why. The page waits for both. */
-    const leave = (exit: Exit, next?: AlbumKey) => {
+    const leave = (exit: Exit, next?: AlbumKey, pressed = $.model.pressed) => {
       const sleeve = crate?.sleeve;
       if (isBusy || crate === undefined || sleeve === null || sleeve === undefined) return $.model;
       const { albumKey, release } = sleeve;
+      if (next !== undefined && (leadsNowhere || next === albumKey)) return $.model;
       const title = shortName(release.title);
       const step = $.evolve({
         leaving: { crate, exit, gone: false, saved: false },
+        pressed,
         watching: null,
+        matches: null,
         problem: null,
         changes: said($.model.changes, ""),
       });
@@ -201,10 +237,14 @@ export const CratePageNoDeps = Html.component({
           SetAside.make(next === undefined ? { albumKey } : { albumKey, next }).pipe(
             Command.match({
               onSuccess: () =>
-                CratePageMessage.Saved({ notice: `${title} waits at the back of the crate.`, since }),
+                CratePageMessage.Saved({
+                  notice: `${title} waits at the back of the crate.`,
+                  since,
+                  left: albumKey,
+                }),
               onFailure: failed,
             }),
-            Command.afterRefetch("5 seconds"),
+            Command.afterRefetch(UNTIL_SHOWN),
           ),
         );
       }
@@ -212,10 +252,11 @@ export const CratePageNoDeps = Html.component({
         gone,
         CastVote.make({ albumKey, verdict: exit }).pipe(
           Command.match({
-            onSuccess: () => CratePageMessage.Saved({ notice: `${verdictText[exit]} ${title}.`, since }),
+            onSuccess: () =>
+              CratePageMessage.Saved({ notice: `${verdictText[exit]} ${title}.`, since, left: null }),
             onFailure: failed,
           }),
-          Command.afterRefetch("5 seconds"),
+          Command.afterRefetch(UNTIL_SHOWN),
         ),
       );
     };
@@ -231,12 +272,15 @@ export const CratePageNoDeps = Html.component({
     };
 
     /** The next record comes up once the last one is both saved and out of sight. */
-    const depart = (done: { readonly gone?: true; readonly saved?: true }, changes = $.model.changes) => {
+    const depart = (
+      { behind = $.model.behind, ...done }: { readonly gone?: true; readonly saved?: true; behind?: boolean },
+      changes = $.model.changes,
+    ) => {
       if (leaving === null) return $.model;
       const next = { ...leaving, ...done };
       return next.gone && next.saved
-        ? $.evolve({ leaving: null, evidenceOpen: false, entrance: "next", hasMoved: true, changes })
-        : $.evolve({ leaving: next, changes });
+        ? $.evolve({ leaving: null, evidenceOpen: false, entrance: "next", hasMoved: true, changes, behind })
+        : $.evolve({ leaving: next, changes, behind });
     };
 
     const closeVideo = () =>
@@ -244,32 +288,55 @@ export const CratePageNoDeps = Html.component({
         HtmlCommand.focus(WatchButton, () => Component.noop, { preventScroll: true }),
       );
 
+    const undo = (pressed = $.model.pressed) => {
+      const last = latestVote($.queries.history);
+      if (isBusy || last === undefined) return $.model;
+      // The record comes back with the refetch, before the answer does.
+      return $.evolve({
+        undoing: true,
+        pressed,
+        hasMoved: true,
+        problem: null,
+        changes: said($.model.changes, ""),
+      }).run(
+        UndoVote.make({ voteId: last.voteId }).pipe(
+          Command.match({
+            onSuccess: () =>
+              CratePageMessage.BroughtBack({ title: last.title, verdict: last.verdict, since }),
+            onFailure: failed,
+          }),
+          Command.afterRefetch(UNTIL_SHOWN),
+        ),
+      );
+    };
+
     return CratePageMessage.match(message, {
+      Pressed: ({ albumKey }) => $.evolve({ pressed: albumKey }),
+      Released: ({ on }) => {
+        const { pressed } = $.model;
+        // Nobody decided about a record that came up under the finger.
+        const isOther = pressed !== null && pressed !== crate?.sleeve?.albumKey;
+        // Each press counts once. One without a beginning, as a screen reader sends it, is not held to an old one.
+        if (isBusy || isOther) return $.evolve({ pressed: null });
+        return on === "undo" ? undo(null) : leave(on, undefined, null);
+      },
+      HeldEnter: () => $.model,
       RequestedVote: ({ verdict }) => leave(verdict),
       RequestedAside: () => leave("aside"),
       RequestedJump: ({ albumKey }) => leave("aside", albumKey),
+      WentBack: () => {
+        const { left } = $.model.changes;
+        return left === null ? $.model : leave("aside", left);
+      },
+      OpenedMatches: () => (crate === undefined ? $.model : $.evolve({ matches: wallOf(crate) })),
+      ClosedMatches: () => $.evolve({ matches: null }),
+      ShowedRecord: () =>
+        $.run(
+          HtmlCommand.scrollIntoView(Stage, () => Component.noop, { behavior: "smooth", block: "start" }),
+        ),
       MovedSleeve: ({ event }) =>
         event._tag === "Dismissed" ? leave(event.direction === "right" ? "like" : "pass") : $.model,
-      RequestedUndo: () => {
-        const last = latestVote($.queries.history);
-        if (isBusy || last === undefined) return $.model;
-        // The record comes back with the refetch, before the answer does.
-        return $.evolve({
-          undoing: true,
-          hasMoved: true,
-          problem: null,
-          changes: said($.model.changes, ""),
-        }).run(
-          UndoVote.make({ voteId: last.voteId }).pipe(
-            Command.match({
-              onSuccess: () =>
-                CratePageMessage.BroughtBack({ title: last.title, verdict: last.verdict, since }),
-              onFailure: failed,
-            }),
-            Command.afterRefetch("5 seconds"),
-          ),
-        );
-      },
+      RequestedUndo: () => undo(),
       ToggledEvidence: ({ open }) => $.evolve({ evidenceOpen: open }),
       ToggledThread: ({ stance, thread }) =>
         change({ _tag: "Thread", thread, stance }, stanceNotice(thread, stance)),
@@ -284,34 +351,45 @@ export const CratePageNoDeps = Html.component({
       OpenedTune: () => $.evolve({ changes: openTune($.model.changes) }),
       ClosedTune: () => $.evolve({ changes: closeTune($.model.changes) }),
       AskedTune: (to) => change({ _tag: "Direction", to }, turnedText(to.text), "dialog"),
-      ClearedDirection: () => change(everywhere, turnedText(null)),
+      // A judged record stays up with the crate it was in, so the newest crate can have another direction.
+      ClearedDirection: ({ from, shown }) => change(clearing(shown), turnedText(null), from),
       TookBack: () => {
         const { before } = $.model.changes;
-        return before === null ? $.model : change(undoOf(before), null);
+        return before === null || $.model.behind ? $.model : change(undoOf(before), null);
       },
       RequestedDig: () =>
         $.evolve({ problem: null }).run(
           DigNow.make({ force: true, wait: false }).pipe(
-            Command.match({ onSuccess: () => CratePageMessage.StartedDig(), onFailure: failed }),
+            Command.match({
+              onSuccess: () => CratePageMessage.StartedDig(),
+              onFailure: (error) => CratePageMessage.DigFailed({ reason: failureText(error) }),
+            }),
           ),
         ),
       StartedDig: () => $.model,
+      DigFailed: ({ reason }) => $.evolve({ problem: reason }),
+      CaughtUp: () => $.evolve({ behind: false }),
       LeftScreen: () => depart({ gone: true }),
-      Saved: ({ notice, since }) => depart({ saved: true }, said($.model.changes, notice, since)),
+      Saved: ({ left, notice, since }) =>
+        depart({ saved: true, behind }, said($.model.changes, notice, since, left)),
       BroughtBack: ({ since, title, verdict }) =>
         $.evolve({
           undoing: false,
+          behind,
           watching: null,
           evidenceOpen: false,
           entrance: verdict,
           changes: said($.model.changes, `${shortName(title)} is back.`, since),
         }),
-      Changed: (done) => $.evolve({ changes: answer($.model.changes, done) }),
-      Refused: (refusal) => $.evolve(refuse($.model.changes, refusal)),
+      Changed: (done) => $.evolve({ behind, changes: answer($.model.changes, done) }),
+      // It may have been made all the same, so the page has to look again first.
+      Refused: (refusal) => $.evolve({ behind: true, ...refuse($.model.changes, refusal) }),
       Failed: ({ reason, stale }) => {
         const next = $.evolve({
           leaving: null,
           undoing: false,
+          // It may have been saved all the same, so the page has to look again first.
+          behind: true,
           problem: reason,
         });
         return stale ? next.run(Refresh.make({}).pipe(Command.asNoop)) : next;
@@ -323,12 +401,15 @@ export const CratePageNoDeps = Html.component({
     const recent = Option.getOrUndefined(AsyncResult.value(h.queries.history))?.recent;
     const canUndo = latestVote(h.queries.history) !== undefined;
     const isDown = AsyncResult.isFailure(h.queries.crate);
+    // What is on screen may be from before the last change, so nothing may lead on from it.
+    const isTurning = model.changes.open > 0 || model.behind;
+    const isBusy = model.leaving !== null || model.undoing || isTurning || isDown;
 
     const undo = h.button
       .class("round")
       .attrs({ type: "button", "aria-label": "Undo the last vote", title: "Undo the last vote" })
       .disabled(!canUndo)
-      .on("click", CratePageMessage.RequestedUndo())
+      .on("click", CratePageMessage.Released({ on: "undo" }))
       .children(icon(h, "undo"));
 
     const digButton = (dig: DigStatus) =>
@@ -403,22 +484,33 @@ export const CratePageNoDeps = Html.component({
           crate.sleeve !== null &&
           diggingText(crate) !== "" &&
           h.span.key("digging").class("digging").children(h.i(), diggingText(crate)),
-        notice(h, model.changes.notice),
+        // It is only true once the page shows it.
+        notice(h, model.behind ? "" : model.changes.notice),
         model.changes.before !== null &&
           h.button
             .key("back")
             .class("link")
             .attrs({ type: "button", "aria-label": "Undo that change" })
-            .disabled(h.isRunning(SteerDig) || h.isRunning(SetThread))
+            .disabled(isTurning)
             .on("click", CratePageMessage.TookBack())
             .children("Undo"),
+        model.changes.left !== null &&
+          // Another tab can have brought it back already.
+          model.changes.left !== crate.sleeve?.albumKey &&
+          h.button
+            .key(`left-${model.changes.left}`)
+            .class("link")
+            .attr("type", "button")
+            .disabled(isBusy)
+            .on("click", CratePageMessage.WentBack())
+            .children("Go back to it"),
       );
 
     const stage = (crate: Crate, current: NonNullable<Crate["sleeve"]>) => {
       const { release } = current;
       const leaving = model.leaving?.exit;
       const playing = model.watching === current.albumKey;
-      const isBusy = leaving !== undefined || model.undoing;
+      const isBusy = leaving !== undefined || model.undoing || model.behind;
       const styles = crate.trails.filter(({ thread }) => thread.kind === "style").slice(0, 4);
       const holes = rabbitHoles(crate.trails);
       const others = crate.trails
@@ -426,8 +518,10 @@ export const CratePageNoDeps = Html.component({
         .slice(0, 8);
       const onToggle = (thread: ThreadRef, stance: Stance) =>
         CratePageMessage.ToggledThread({ thread, stance });
+      const guess = crate.steering.match === null ? "" : moodSource(crate.steering.match);
       return h.section
         .key("stage")
+        .ref(Stage)
         .class("stage")
         .attr("aria-label", "The record on top")
         .children(
@@ -471,15 +565,42 @@ export const CratePageNoDeps = Html.component({
               .class("dock")
               .onMount(Overlay({}).pipe(Mount.map(() => Component.noop)))
               .children(
-                listenButton(h, {
-                  release,
-                  playing,
-                  onOpen: CratePageMessage.OpenedVideo({ albumKey: current.albumKey }),
-                  onClose: CratePageMessage.ClosedVideo(),
-                }),
+                h.div.class("dock-top").children(
+                  // The buttons are in reach from anywhere on the page, so they say which record they are for.
+                  h.button
+                    .class("dock-record")
+                    .attrs({
+                      type: "button",
+                      "aria-label": `Show ${shortName(release.title)}, the record on top`,
+                    })
+                    .on("click", CratePageMessage.ShowedRecord())
+                    .children(
+                      h.span.class("thumb").attr("aria-hidden", "true").children(cover(h, release)),
+                      h.span
+                        .class("dock-names")
+                        .children(
+                          h.strong.attr("dir", "auto").children(shortName(release.title)),
+                          h.span.attr("dir", "auto").children(shortName(release.artist)),
+                        ),
+                    ),
+                  listenButton(h, {
+                    release,
+                    playing,
+                    onOpen: CratePageMessage.OpenedVideo({ albumKey: current.albumKey }),
+                    onClose: CratePageMessage.ClosedVideo(),
+                  }),
+                ),
                 h.div
                   .class("actions")
-                  .attrs({ role: "group", "aria-label": "Your verdict" })
+                  .attrs({ role: "group", "aria-label": `Your verdict on ${shortName(release.title)}` })
+                  .on("pointerdown", CratePageMessage.Pressed({ albumKey: current.albumKey }))
+                  .on("pointercancel", CratePageMessage.Pressed({ albumKey: null }))
+                  // Only these two press a button. The shortcuts act by themselves.
+                  .on("keydown", ({ key, repeat }) =>
+                    !repeat && (key === "Enter" || key === " ")
+                      ? CratePageMessage.Pressed({ albumKey: current.albumKey })
+                      : undefined,
+                  )
                   .children(
                     undo,
                     h.button
@@ -490,17 +611,17 @@ export const CratePageNoDeps = Html.component({
                         title: "Not now: put it at the back of the crate",
                       })
                       .disabled(crate.remaining < 2)
-                      .on("click", CratePageMessage.RequestedAside())
+                      .on("click", CratePageMessage.Released({ on: "aside" }))
                       .children(icon(h, "later")),
                     h.button
                       .class("verdict pass")
                       .attr("type", "button")
-                      .on("click", CratePageMessage.RequestedVote({ verdict: "pass" }))
+                      .on("click", CratePageMessage.Released({ on: "pass" }))
                       .children(icon(h, "pass"), "Pass"),
                     h.button
                       .class("verdict like")
                       .attr("type", "button")
-                      .on("click", CratePageMessage.RequestedVote({ verdict: "like" }))
+                      .on("click", CratePageMessage.Released({ on: "like" }))
                       .children(icon(h, "like"), "Like"),
                   ),
               ),
@@ -539,6 +660,10 @@ export const CratePageNoDeps = Html.component({
                         discogsLink(h, release),
                         parts.panel(h.div.class("evidence-panel"))?.children(
                           evidenceList(h, current),
+                          guess !== "" && [
+                            h.p.key("guess").class("mono").children("Picky’s guess"),
+                            h.p.key("guess-why").class("guess-why").children(guess),
+                          ],
                           others.length > 0 && [
                             h.p.key("follow").class("mono").children("Other threads"),
                             h.div
@@ -614,8 +739,9 @@ export const CratePageNoDeps = Html.component({
       meter(crate),
       news(crate),
       steeringPanel(h, crate, {
-        isBusy: model.leaving !== null || model.undoing,
-        onClear: CratePageMessage.ClearedDirection(),
+        isBusy,
+        onClear: (shown) => CratePageMessage.ClearedDirection({ shown, from: "page" }),
+        onBrowse: CratePageMessage.OpenedMatches(),
         onJump: ({ albumKey }) => CratePageMessage.RequestedJump({ albumKey }),
         onDig: CratePageMessage.RequestedDig(),
         onUnfollow: (thread) => CratePageMessage.ToggledThread({ thread, stance: "auto" }),
@@ -634,6 +760,13 @@ export const CratePageNoDeps = Html.component({
           .class("preload")
           .attrs({ src: crate.next.coverUrl, alt: "", "aria-hidden": "true", referrerpolicy: "no-referrer" }),
       digLine(crate),
+      matchesDialog(h, crate, {
+        wall: model.matches,
+        isBusy,
+        onClose: CratePageMessage.ClosedMatches(),
+        onShowAll: CratePageMessage.OpenedMatches(),
+        onJump: ({ albumKey }) => CratePageMessage.RequestedJump({ albumKey }),
+      }),
       TuneDialog(h, {
         key: `tune-${model.changes.opened}`,
         props: {
@@ -645,30 +778,44 @@ export const CratePageNoDeps = Html.component({
         onEmit: {
           Closed: () => CratePageMessage.ClosedTune(),
           Asked: ({ scope, text }) => CratePageMessage.AskedTune({ text, scope }),
+          Cleared: ({ shown }) => CratePageMessage.ClearedDirection({ shown, from: "dialog" }),
         },
       }),
     ];
 
     // The judged record stays up until it has left, whatever the crate says by then.
     const shown = model.leaving?.crate ?? loaded;
-    const problems = [
-      model.problem,
-      isDown && "Picky’s service did not answer. Check that it is running. This page keeps trying.",
-      AsyncResult.isFailure(h.queries.history) && "Your votes could not be loaded, so Undo is off for now.",
-    ].filter((text) => typeof text === "string");
+    // With the service gone nothing else works either, so that is the one thing to say.
+    const problems = isDown
+      ? ["Picky’s service did not answer. Check that it is running. This page keeps trying."]
+      : [
+          model.problem,
+          AsyncResult.isFailure(h.queries.history) &&
+            "Your votes could not be loaded, so Undo is off for now.",
+        ].filter((text) => typeof text === "string");
     return h.div.class("crate").children(
       problems.map((text) => h.p.key(text).class("problem").attr("role", "alert").children(text)),
       shown === undefined ? !isDown && h.p.class("loading").children("Opening the crate…") : page(shown),
     );
   },
-  subscriptions: () => [
+  subscriptions: ({ model, queries }) => [
+    // The crate that a change led to can come after its answer, when a read failed first or was slow.
+    model.behind &&
+      isSettled(queries.crate) &&
+      Subscription.make("CaughtUp", Stream.succeed(CratePageMessage.CaughtUp())),
+    // A browser presses a button again and again while Enter is down, and here the next press is about another record.
+    HtmlSubscription.onDocument(
+      "keydown",
+      ({ key, repeat }) => (repeat && key === "Enter" ? CratePageMessage.HeldEnter() : undefined),
+      { preventDefault: true, capture: true },
+    ),
     HtmlSubscription.keySequences([
       { key: "ArrowLeft", message: CratePageMessage.RequestedVote({ verdict: "pass" }) },
       { key: "ArrowRight", message: CratePageMessage.RequestedVote({ verdict: "like" }) },
       { key: "n", message: CratePageMessage.RequestedAside() },
       { key: "u", message: CratePageMessage.RequestedUndo() },
       { key: "z", message: CratePageMessage.RequestedUndo() },
-      { key: "Escape", message: CratePageMessage.PressedEscape() },
+      { key: "Escape", whileTyping: true, message: CratePageMessage.PressedEscape() },
     ]),
   ],
 });

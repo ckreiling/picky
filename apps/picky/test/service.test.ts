@@ -254,10 +254,19 @@ describe("digging in live mode", () => {
       const { sleeve: asked, trails } = yield* client.openCrate({});
       assert(asked !== null);
       assert.deepInclude(asked.release, { country: "Italy", styles: ["Soundtrack"] });
-      assert.include(asked.note, "Italian soundtracks");
+      assert.match(asked.note, /^Soundtrack released in Italy, as you asked/);
 
       const soundtrack = trails.find(({ thread }) => thread.id === "style:soundtrack")?.thread;
       assert(soundtrack !== undefined);
+      // A page that still shows an older direction clears that one or nothing, also when it asks twice.
+      const refused = yield* Effect.flip(
+        client.steerDig({ text: null, scope: "crate", replaces: "dub from Jamaica" }),
+      );
+      assert(refused._tag === "DirectionReplaced");
+      assert.include(refused.message, "Italian soundtracks");
+      // Nor does an Undo of what was cleared bring that back over it.
+      const late = client.steerDig({ text: "dub from Jamaica", scope: "crate", replaces: null });
+      assert((yield* Effect.flip(late))._tag === "DirectionReplaced");
       // Each change says what it replaced, however quickly it follows the last.
       const steered = yield* client.steerDig({ text: "Italian soundtracks", scope: "crate" });
       assert.deepInclude(steered.before, { votesLeft: 11 });

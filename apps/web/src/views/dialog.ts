@@ -9,11 +9,14 @@ export const modal = <M>(
   options: {
     readonly open: boolean;
     readonly label: string;
+    /** `wide` has room for a wall of covers, and takes the whole window on a phone. */
+    readonly size?: "wide";
     readonly onClose: M;
     readonly children: View.Input<M>;
   },
 ) =>
   h.dialog
+    .class(options.size ?? "")
     .attr("aria-label", options.label)
     .modal(options.open)
     .on("cancel", options.onClose)

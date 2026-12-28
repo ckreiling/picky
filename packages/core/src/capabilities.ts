@@ -38,14 +38,17 @@ export const openCrate = implement(
     const behind = listener.waiting.filter((sleeve) => !isCurrent(sleeve));
     const [next] = behind;
     const matchOf = ({ origin, release }: Waiting) => judgement.matchOf(release, origin) ?? null;
-    const answers = behind.flatMap((sleeve) => {
-      const match = sleeve.isAside ? null : matchOf(sleeve);
-      const { albumKey, release } = sleeve;
-      return match === null ? [] : [{ albumKey, artist: release.artist, title: release.title, match }];
-    });
+    const answersAmong = (sleeves: ReadonlyArray<Waiting>) =>
+      sleeves.flatMap((sleeve) => {
+        const match = matchOf(sleeve);
+        const { albumKey, release } = sleeve;
+        const { artist, country, coverUrl, title, year } = release;
+        return match === null ? [] : [{ albumKey, artist, title, year, country, coverUrl, match }];
+      });
+    const answers = answersAmong(behind.filter(({ isAside }) => !isAside));
     const guessed = new Set(
       answers
-        .filter(({ match }) => match.facts.length === 0 || match.guesses.length > 0)
+        .filter(({ match }) => match.facts.length === 0 || Contracts.isMoodGuessed(match))
         .map(({ albumKey }) => albumKey),
     );
     const kindOf = (sleeve: Waiting) => {
@@ -80,6 +83,7 @@ export const openCrate = implement(
         waiting: behind.filter((sleeve) => !sleeve.isAside && judgement.answers(sleeve)).length,
         match: current === undefined ? null : matchOf(current),
         answers,
+        kept: answersAmong(behind.filter(({ isAside }) => isAside)),
         hasMeaning,
       },
       ahead: behind.map(kindOf),
@@ -193,7 +197,7 @@ export const setThread = implement(
 
 export const steerDig = implement(
   Contracts.steerDig,
-  Effect.fnUntraced(function* ({ scope, text, votesLeft }) {
+  Effect.fnUntraced(function* ({ replaces, scope, text, votesLeft }) {
     const listeners = yield* ListenerStore;
     const direction =
       text === null
@@ -201,7 +205,13 @@ export const steerDig = implement(
         : { text, scope, reading: readDirection(text), ...(votesLeft !== undefined && { votesLeft }) };
     const digger = yield* Digger;
     const directionNow = Effect.map(listeners.listener, (listener) => listener.direction);
+    /** What a page shows can be older than the last change. Clearing or undoing that must not touch this. */
+    const check = (now: Contracts.Direction | null) =>
+      replaces === undefined || now === null || now.text === replaces
+        ? Effect.void
+        : Effect.fail(new Contracts.DirectionReplaced({ text: now.text }));
     const current = yield* directionNow;
+    yield* check(current);
     // The same words again, with nothing used of the votes they last for: a second press, not a wish.
     const isSame =
       current?.text === (text ?? undefined) &&
@@ -212,6 +222,7 @@ export const steerDig = implement(
     return yield* digger.retune(
       Effect.gen(function* () {
         const before = yield* directionNow;
+        yield* check(before);
         yield* listeners.steer(direction);
         return { direction: yield* directionNow, before };
       }),

@@ -4,6 +4,7 @@ import {
   CRATE_VOTES,
   type Credit,
   type Direction,
+  isMoodGuessed,
   type Release,
   ReleaseId,
   type ThreadRef,
@@ -576,11 +577,18 @@ describe("what an older version stored", () => {
     };
     // What it was found for is told as it was, whether or not that is still asked for.
     const asked = { ...sleeve(liked, { lane: "asked", direction: "dub" }), voteId: VoteId.make(1) };
-    assert.match(correctNotes([asked], listener({ votes }))[0]?.note ?? "", /^You asked for “dub”\./);
+    const [told] = correctNotes([asked], listener({ votes }));
+    assert.match(told?.note ?? "", /^Dub, as you asked\./);
+    assert.include(told?.evidence ?? [], "Your direction: dub");
+    // It was liked for a later request than the one it was found for. That stays, and so does the origin.
+    const later = { ...asked, evidence: ["Your direction: late night dub", "Matches: Dub"] };
+    const [again] = correctNotes([later], listener({ votes }));
+    assert.include(again?.evidence ?? [], "Your direction: late night dub");
+    assert.strictEqual(again?.found.direction, "dub");
     // The version before this one wrote that only in the evidence.
     const evidence = ["Your direction: dub", "Matches: Dub"];
     const before = { ...sleeve(liked, { lane: "asked" }), evidence, voteId: VoteId.make(1) };
-    assert.match(correctNotes([before], listener({ votes }))[0]?.note ?? "", /^You asked for “dub”\./);
+    assert.match(correctNotes([before], listener({ votes }))[0]?.note ?? "", /^Dub, as you asked\./);
     const followed = { ...before, evidence: ["You follow: Dub"] };
     assert.match(correctNotes([followed], listener({ votes }))[0]?.note ?? "", /^You follow Dub\./);
     const joint = { ...liked, artist: "Ada, Bea" };
@@ -825,7 +833,7 @@ describe("notes", () => {
     assert.notInclude(said.evidence.join(), "no longer ask");
   });
 
-  it("repeats a fresh direction once, then puts what is special first and the answer after it", () => {
+  it("puts what is special first and the answer to a direction after it, without repeating the request", () => {
     const seed = release(1, { title: "Seed", styles: ["Dub"], credits: [player(7, "Ada Example")] });
     const dub = release(2, { styles: ["Dub"], country: "Jamaica", credits: [player(7, "Ada Example")] });
     const noteAfter = (votesLeft: number) => {
@@ -835,11 +843,9 @@ describe("notes", () => {
       });
       return writeNote(dub, foundBy({ lane: "start" }), asked, judgementOf(asked));
     };
-    assert.match(
-      noteAfter(CRATE_VOTES).note,
-      /^You asked for “Jamaican dub”\. This is Dub, released in Jamaica/,
-    );
-    const later = noteAfter(CRATE_VOTES - 2);
+    const later = noteAfter(CRATE_VOTES);
+    assert.strictEqual(later.note, noteAfter(CRATE_VOTES - 2).note);
+    assert.notInclude(later.note, "Jamaican dub");
     assert.strictEqual(later.lane, "asked");
     assert.match(
       later.note,
@@ -1001,14 +1007,18 @@ describe("a mood", () => {
     assert.deepStrictEqual(plain, {
       facts: ["Spiritual Jazz"],
       found: null,
-      guesses: [],
-      unheard: ["warm", "late at night"],
+      mood: { hints: [], unknown: ["warm", "late at night"] },
       byMeaning: false,
     });
     const named = matchOf(spiritual, release(2, { title: "Night Ferry", styles: ["Spiritual Jazz"] }));
     assert.deepStrictEqual(named?.facts, ["Spiritual Jazz"]);
-    assert.deepStrictEqual(named?.guesses, ["late at night (“Night” in the title)"]);
-    assert.deepStrictEqual(named?.unheard, ["warm"]);
+    // A word in the title is only a word. It is told, but the mood is as unknown as before.
+    assert.deepStrictEqual(named?.mood, {
+      hints: [{ _tag: "Title", word: "Night" }],
+      unknown: ["warm", "late at night"],
+    });
+    assert(named !== undefined);
+    assert.isFalse(isMoodGuessed(named));
   });
 
   it("does not make up for a style that was asked for by name, whatever search found the record", () => {
@@ -1038,9 +1048,9 @@ describe("a mood", () => {
       direction: "dub",
       byMeaning: true,
     });
-    assert.deepInclude(fact, { facts: ["Dub"], guesses: [], byMeaning: true });
+    assert.deepInclude(fact, { facts: ["Dub"], mood: null, byMeaning: true });
     const loose = matchOf("piano", release(2), { lane: "asked", direction: "piano" });
-    assert.deepInclude(loose, { facts: [], guesses: [], found: "a search for “piano” found it" });
+    assert.deepInclude(loose, { facts: [], mood: null, found: "a search for “piano” found it" });
   });
 
   it("leads to a note with only the words that were searched for", () => {
@@ -1059,15 +1069,14 @@ describe("a mood", () => {
     const found = matchOf(text, release(1), { lane: "asked", direction: text, byMeaning: true });
     assert.deepInclude(found, {
       found: "close in meaning to “piano”",
-      guesses: [],
-      unheard: ["warm"],
+      mood: { hints: [], unknown: ["warm"] },
       byMeaning: true,
     });
     const asWords = foundBy({ lane: "asked", direction: text, byMeaning: true });
     const warm = listener({ direction: direct(text) });
     const { note } = writeNote(release(1), asWords, warm, judgementOf(warm));
     assert.include(note, "near “piano”");
-    assert.include(note, "Nothing in the catalog says warm");
+    assert.include(note, "The mood is unknown: the catalog does not say.");
     // One that did compare it is only about what was asked for, not about what to leave out.
     const without = "warm piano, no disco";
     const how = foundBy({ lane: "asked", direction: without, byMeaning: true, meantFor: without });
@@ -1095,9 +1104,40 @@ describe("a mood", () => {
     assert.isUndefined(matchOf("warm, late at night", ballads));
     // Two tags for one mood are two things that speak for it.
     const cool = release(2, { styles: ["Cool Jazz", "Ballad"] });
-    assert.deepStrictEqual(matchOf("late at night", cool)?.guesses, [
-      "late at night (tagged Cool Jazz and Ballad)",
-    ]);
+    assert.deepStrictEqual(matchOf("late at night", cool)?.mood, {
+      hints: [{ _tag: "Tags", moods: ["late at night"], tags: ["Cool Jazz", "Ballad"] }],
+      unknown: [],
+    });
+    // A word in the title does not turn one tag into two.
+    const titled = matchOf("late at night", release(3, { title: "Night Ferry", styles: ["Ballad"] }));
+    assert.deepStrictEqual(
+      titled?.mood?.hints.map(({ _tag }) => _tag),
+      ["Title"],
+    );
+  });
+
+  it("names a tag for every mood that it claims", () => {
+    const both = release(1, { styles: ["Dub", "Soul", "Gospel", "Cool Jazz"] });
+    const mood = matchOf("warm, late at night, dub", both)?.mood;
+    const [hint] = mood?.hints ?? [];
+    assert(hint?._tag === "Tags");
+    assert.deepStrictEqual(hint.moods, ["warm", "late at night"]);
+    assert.include(hint.tags, "Cool Jazz");
+    assert.lengthOf(hint.tags, 2);
+  });
+
+  it("puts tags before any number of words in a title, which only break a tie", () => {
+    const { score } = judgementOf(listener({ direction: direct("late night dub") }));
+    const titled = score(release(1, { title: "Moon Night Dream", styles: ["Dub"] }));
+    assert.isAbove(score(release(2, { styles: ["Dub", "Ambient", "Cool Jazz"] })), titled + 1);
+    const plain = score(release(3, { styles: ["Dub"] }));
+    assert.isAbove(titled, plain);
+    assert.closeTo(titled, plain, 0.1);
+    // Tags that are not enough by themselves are not enough with a word next to them.
+    const mixed = { styles: ["Dub", "Cool Jazz", "Ballad", "Noise"] };
+    const named = matchOf("late night dub", release(4, { ...mixed, title: "Night" }));
+    assert(named !== undefined);
+    assert.isFalse(isMoodGuessed(named));
   });
 
   it("is known to be found by meaning, whichever search was first", () => {
@@ -1106,7 +1146,11 @@ describe("a mood", () => {
       direction: spiritual,
       meantFor: spiritual,
     });
-    assert.deepInclude(both, { facts: ["Spiritual Jazz"], byMeaning: true, unheard: [] });
+    assert.deepInclude(both, {
+      facts: ["Spiritual Jazz"],
+      byMeaning: true,
+      mood: { hints: [{ _tag: "Meaning" }], unknown: [] },
+    });
     const other = matchOf(spiritual, release(1, { styles: ["Spiritual Jazz"] }), {
       lane: "asked",
       direction: "an earlier one",
@@ -1131,19 +1175,30 @@ describe("a mood", () => {
     const asAnswer = { lane: "asked", direction: "late at night", meantFor: "late at night" } as const;
     const meant = matchOf("late at night", soul, asAnswer);
     assert.deepStrictEqual(meant?.facts, []);
-    assert.isNotEmpty(meant?.guesses);
+    assert.deepStrictEqual(meant?.mood?.hints[0], { _tag: "Meaning" });
   });
 
-  it("puts a guess before what only has the tag, and the note calls it a guess", () => {
+  it("puts a guess before what only has the tag, and says once in the note what it goes by", () => {
     const front = sleeve(release(1));
     const plain = sleeve(release(2, { styles: ["Spiritual Jazz"] }));
     const night = sleeve(release(3, { title: "Night Ferry", styles: ["Spiritual Jazz"] }));
-    const asked = listener({ waiting: [front, plain, night], direction: direct(spiritual) });
+    const asAnswer = { lane: "asked", direction: spiritual, byMeaning: true, meantFor: spiritual } as const;
+    const near = sleeve(release(4, { title: "Late Night", styles: ["Spiritual Jazz"] }), asAnswer);
+    const tagged = sleeve(release(5, { styles: ["Spiritual Jazz", "Soul-Jazz", "Ballad"] }));
+    const waiting = [front, plain, night, near, tagged];
+    const asked = listener({ waiting, direction: direct(spiritual) });
     const { notes, order } = arrangeCrate(asked, judgementOf(asked));
-    assert.deepStrictEqual(order, [night.albumKey, plain.albumKey]);
+    assert.sameMembers(order.slice(0, 2), [near.albumKey, tagged.albumKey]);
     const noteOf = ({ albumKey }: Waiting) => notes.find((note) => note.albumKey === albumKey)?.note ?? "";
-    assert.include(noteOf(night), "The mood is a guess: late at night (“Night” in the title).");
-    assert.include(noteOf(plain), "Nothing in the catalog says warm and late at night.");
+    assert.include(noteOf(night), "The mood is unknown: “Night” in the title is a hint at most.");
+    assert.include(noteOf(plain), "The mood is unknown: the catalog does not say.");
+    assert.include(noteOf(near), "The mood is a guess, from how close its catalog entry is to your words.");
+    assert.match(noteOf(tagged), /is a guess, from its tags: /);
+    // The request is in sight already. The note does not echo the mood back.
+    for (const said of [night, plain, near].map(noteOf)) {
+      assert.notInclude(said, "late at night");
+      assert.strictEqual(said.split("mood").length, 2);
+    }
   });
 
   it("is searched for by meaning and held to the facts, with the facts searched next to it", () => {

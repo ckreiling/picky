@@ -169,6 +169,41 @@ describe("CrateStore", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   );
 
+  it.effect("writes the notes again that took a word in a title for a mood, and no others", () =>
+    Effect.gen(function* () {
+      const filename = `${yield* temporaryDirectory}/picky.sqlite`;
+      yield* session(
+        filename,
+        Effect.gen(function* () {
+          const store = yield* CrateStore;
+          yield* store.stock(fixturePicks.slice(0, 2));
+          yield* store.castVote(first.albumKey, "like");
+          yield* store.castVote(second.albumKey, "like");
+          assert.isEmpty(yield* store.dated);
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        // As the version before left it.
+        yield* sql`
+          UPDATE sleeves SET note = 'The mood is a guess: late at night (“Night” in the title).'
+          WHERE album_key = ${second.albumKey}
+        `;
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 4`;
+      }).pipe(Effect.provide(SqliteClient.layer({ filename })));
+      yield* session(
+        filename,
+        Effect.gen(function* () {
+          const dated = yield* (yield* CrateStore).dated;
+          assert.deepStrictEqual(
+            dated.map(({ albumKey }) => albumKey),
+            [second.albumKey],
+          );
+        }),
+      );
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
+
   it.effect("sorts what waits, but never the record on screen, and undo still brings back the last one", () =>
     inMemory(
       Effect.gen(function* () {
@@ -229,6 +264,9 @@ describe("CrateStore", () => {
         yield* store.castVote(a, "pass");
         assert.strictEqual(yield* top, b);
         assert.strictEqual((yield* Effect.flip(store.setAside(b, a)))._tag, "SleeveGone");
+        assert.strictEqual(yield* top, b);
+        // Choosing the one that is on top already moves nothing either.
+        yield* store.setAside(b, b);
         assert.strictEqual(yield* top, b);
         yield* store.setAside(b);
         assert.strictEqual(yield* top, d);

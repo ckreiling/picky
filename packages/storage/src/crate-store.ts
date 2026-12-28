@@ -275,7 +275,9 @@ const makeCrateStore = Effect.gen(function* () {
     function* (albumKey: AlbumKey, next?: AlbumKey) {
       const sleeve = yield* front;
       if (sleeve?.albumKey !== albumKey) return yield* new SleeveNotCurrent({ albumKey });
-      if (next !== undefined && next !== albumKey) {
+      // It is where it was asked to be, so nothing makes way.
+      if (next === albumKey) return { albumKey };
+      if (next !== undefined) {
         // It takes the place of the front record. Without it nothing moves: the listener chose that one.
         const [chosen] = yield* sql`
           UPDATE sleeves SET aside_at = NULL, rank = (SELECT rank FROM sleeves WHERE album_key = ${albumKey})

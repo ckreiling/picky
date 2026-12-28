@@ -237,27 +237,51 @@ export const Follow = Schema.Struct({
 });
 export type Follow = typeof Follow.Type;
 
+/** Something that may speak for a mood. None of it is about the sound, because nothing here has heard it. */
+export const MoodHint = Schema.Union([
+  /** A search by meaning put the catalog's entry close to the listener's words. */
+  Schema.TaggedStruct("Meaning", {}),
+  /** At least two tags that are often on records of these moods. */
+  Schema.TaggedStruct("Tags", { moods: Schema.Array(Schema.String), tags: Schema.Array(Schema.String) }),
+  /** A word in the title. That is only a word, so with nothing else the mood stays unknown. */
+  Schema.TaggedStruct("Title", { word: Schema.String }),
+]);
+export type MoodHint = typeof MoodHint.Type;
+
 /**
- * How a record answers the direction. Facts are in the catalog. Guesses are
- * Picky's own, about a mood that nobody can look up, each with what it goes by.
- * `unheard` has the moods that nothing speaks for. `byMeaning` says that a search
- * by meaning came close to it, which is the best guess there is.
+ * How a record answers the direction. Facts are in the catalog. The mood never
+ * is, so it has a place of its own. `byMeaning` says that a search by meaning
+ * came close to the record.
  */
 export const Match = Schema.Struct({
   facts: Schema.Array(Schema.String),
   /** The search that found it, when there are no facts and only that speaks for it. */
   found: Schema.NullOr(Schema.String),
-  guesses: Schema.Array(Schema.String),
-  unheard: Schema.Array(Schema.String),
+  /** What there is to go by for the mood that was asked for, or `null` when that is no question here. */
+  mood: Schema.NullOr(
+    Schema.Struct({
+      /** The best one first. */
+      hints: Schema.Array(MoodHint),
+      /** The moods that nothing speaks for, except perhaps a word in the title. */
+      unknown: Schema.Array(Schema.String),
+    }),
+  ),
   byMeaning: Schema.Boolean,
 });
 export type Match = typeof Match.Type;
 
-/** A waiting record that answers the direction, so the listener can go straight to it. */
+/** Whether there is enough to guess at the mood. A word in the title is not. */
+export const isMoodGuessed = ({ mood }: Pick<Match, "mood">) =>
+  mood !== null && mood.hints.some(({ _tag }) => _tag !== "Title");
+
+/** A waiting record that answers the direction, so the listener can see it and go straight to it. */
 export const Answer = Schema.Struct({
   albumKey: AlbumKey,
   artist: Schema.String,
   title: Schema.String,
+  year: Schema.NullOr(Schema.Int),
+  country: Schema.NullOr(Schema.String),
+  coverUrl: Schema.NullOr(Schema.String),
   match: Match,
 });
 export type Answer = typeof Answer.Type;
@@ -301,7 +325,9 @@ export const Crate = Schema.Struct({
     match: Schema.NullOr(Match),
     /** The waiting records that answer the direction, in the order they come up. */
     answers: Schema.Array(Answer),
-    /** Whether the catalog can be searched by meaning. Without that, a mood is guessed from titles and tags alone. */
+    /** Those that answer it too, but that the listener put at the back. */
+    kept: Schema.Array(Answer),
+    /** Whether the catalog can be searched by meaning. Without that, a mood is guessed from tags alone. */
     hasMeaning: Schema.Boolean,
   }),
   /** The records behind the one on top, in the order they come up. */

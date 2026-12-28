@@ -20,14 +20,16 @@ const TuneMessage = UiSchema.TaggedEnum({
   ChosePreset: { text: Schema.String },
   RequestedEdit: { direction: Direction },
   Submitted: {},
-  Cleared: {},
+  Cleared: { shown: Schema.String },
   Closed: {},
 });
 
 export const TuneEvents = UiSchema.TaggedEnum({
   Closed: {},
-  /** `null` clears the direction. The page sends it, and closes the dialog when it is done. */
-  Asked: { text: Schema.NullOr(Schema.String), scope: DirectionScope },
+  /** The page sends these, and closes the dialog when it is done. */
+  Asked: { text: Schema.String, scope: DirectionScope },
+  /** The direction that the dialog showed is to go. */
+  Cleared: { shown: Schema.String },
 });
 
 const fresh = { text: "", scope: "crate" } as const;
@@ -50,14 +52,14 @@ export const TuneDialog = Html.component({
 }).make({
   init: () => fresh,
   update: ($, message) => {
-    const steer = (text: string | null) => $.emit(TuneEvents.Asked({ text, scope: $.model.scope }));
+    const steer = (text: string) => $.emit(TuneEvents.Asked({ text, scope: $.model.scope }));
     return TuneMessage.match(message, {
       TypedText: ({ text }) => $.evolve({ text }),
       ChoseScope: ({ scope }) => $.evolve({ scope }),
       ChosePreset: ({ text }) => steer(text),
       RequestedEdit: ({ direction: { scope, text } }) => $.evolve({ text, scope }),
       Submitted: () => ($.model.text.trim() === "" ? $.model : steer($.model.text.trim())),
-      Cleared: () => steer(null),
+      Cleared: ({ shown }) => $.emit(TuneEvents.Cleared({ shown })),
       Closed: () => $.set(fresh).emit(TuneEvents.Closed()),
     });
   },
@@ -80,26 +82,24 @@ export const TuneDialog = Html.component({
         h.p.key("lead").children("Where should the next records come from? Say it in your own words."),
         direction !== null &&
           h.div
-            .key("now")
+            .key(`now-${direction.text}`)
             .class("tune-now")
             .children(
               h.strong(`“${direction.text}”`),
               h.span(`${readingText(direction.reading)}. ${lastingText(direction)}.`),
-              h.div
-                .class("tune-ways")
-                .children(
-                  h.button
-                    .attr("type", "button")
-                    .class("link")
-                    .on("click", TuneMessage.RequestedEdit({ direction }))
-                    .children("Edit it"),
-                  h.button
-                    .attr("type", "button")
-                    .class("link")
-                    .disabled(busy)
-                    .on("click", TuneMessage.Cleared())
-                    .children("Clear it"),
-                ),
+              h.div.class("tune-ways").children(
+                h.button
+                  .attr("type", "button")
+                  .class("link")
+                  .on("click", TuneMessage.RequestedEdit({ direction }))
+                  .children("Edit it"),
+                h.button
+                  .attr("type", "button")
+                  .class("link")
+                  .disabled(busy)
+                  .on("click", TuneMessage.Cleared({ shown: direction.text }))
+                  .children("Clear it"),
+              ),
             ),
         h.form
           .key("form")

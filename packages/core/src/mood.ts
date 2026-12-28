@@ -1,4 +1,4 @@
-import type { Release } from "@picky/contracts";
+import type { MoodHint, Release } from "@picky/contracts";
 
 import { stylesOf, wordsOf } from "./threads.ts";
 
@@ -150,17 +150,21 @@ export const stylesFor = (phrases: ReadonlyArray<string>): ReadonlyArray<string>
 };
 
 export interface MoodGuess {
-  /** Below zero when more speaks against the moods than for them. */
+  /** What the tags say. Below zero when more speaks against the moods than for them. */
   readonly score: number;
-  /** What speaks for each mood, for the listener to weigh. */
-  readonly reasons: ReadonlyArray<string>;
-  /** The moods that nothing speaks for. */
-  readonly unheard: ReadonlyArray<string>;
+  /** Whether a word in the title fits. That is only a word, so it never counts in the score. */
+  readonly isTitled: boolean;
+  /** What speaks for the moods, for the listener to weigh. */
+  readonly hints: ReadonlyArray<MoodHint>;
+  /** The moods that no tags speak for. */
+  readonly unknown: ReadonlyArray<string>;
 }
 
 const TITLE = 1;
 const TAG = 0.7;
 const AGAINST = 0.8;
+/** Less than this is no hint at all. */
+const ENOUGH = 1;
 
 const capital = (word: string) => `${word.slice(0, 1).toUpperCase()}${word.slice(1)}`;
 
@@ -189,21 +193,30 @@ export const guessMood = (
   const words = new Set(hints.flatMap((hint) => hint.words));
   const tags = new Set(hints.flatMap((hint) => hint.tags));
   const against = new Set(hints.flatMap(({ isAgainst, mood }) => (isAgainst ? [mood] : [])));
-  const score = words.size * TITLE + tags.size * TAG - against.size * AGAINST;
-  const spoken =
-    score < TITLE
+  const score = tags.size * TAG - against.size * AGAINST;
+  const weigh = (hint: (typeof hints)[number]) => hint.tags.length * TAG - (hint.isAgainst ? AGAINST : 0);
+  // The tags have to be enough by themselves. A word in the title does not help them.
+  const leaning = score < ENOUGH ? [] : hints.filter((hint) => hint.tags.length > 0 && weigh(hint) > 0);
+  const seen = [...new Set(leaning.flatMap((hint) => hint.tags))];
+  const moods = seen.length < 2 ? [] : leaning.map(({ phrase }) => phrase);
+  const [word] =
+    score + words.size * TITLE < ENOUGH
       ? []
-      : hints.filter(
-          (hint) => hint.words.length * TITLE + hint.tags.length * TAG > (hint.isAgainst ? AGAINST : 0),
-        );
-  const why = (hint: (typeof hints)[number]) =>
-    [
-      ...hint.words.slice(0, 1).map((word) => `“${capital(word)}” in the title`),
-      ...(hint.tags.length === 0 ? [] : [`tagged ${hint.tags.slice(0, 2).join(" and ")}`]),
-    ].join(", ");
+      : hints.flatMap((hint) => (weigh(hint) + hint.words.length * TITLE > 0 ? hint.words : []));
+  // Every mood that is claimed needs a tag of its own among those that are named.
+  const named: Array<string> = [];
+  for (const hint of leaning) {
+    const [first] = hint.tags;
+    if (first !== undefined && !hint.tags.some((tag) => named.includes(tag))) named.push(first);
+  }
+  const told = [...named, ...seen.filter((tag) => !named.includes(tag))].slice(0, Math.max(2, named.length));
   return {
     score,
-    reasons: spoken.map((hint) => `${hint.phrase} (${why(hint)})`),
-    unheard: phrases.filter((phrase) => spoken.every((hint) => hint.phrase !== phrase)),
+    isTitled: word !== undefined,
+    hints: [
+      ...(moods.length === 0 ? [] : [{ _tag: "Tags", moods, tags: told } as const]),
+      ...(word === undefined ? [] : [{ _tag: "Title", word: capital(word) } as const]),
+    ],
+    unknown: phrases.filter((phrase) => !moods.includes(phrase)),
   };
 };

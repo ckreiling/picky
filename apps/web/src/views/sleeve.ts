@@ -1,7 +1,9 @@
 import { type Release, spellingsOf } from "@picky/contracts";
+import { Component, Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
 import { sizeOf } from "../ui/names.ts";
+import { SpareImage } from "../ui/spare-image.ts";
 
 const COLOURS = 5;
 
@@ -16,7 +18,7 @@ const colourOf = (text: string) =>
  * The front of a sleeve. A drawn one lies under the photo, so a record without
  * a photo, or with one that does not load, still has a cover.
  */
-export const cover = <M>(h: Html.H<M>, release: Release) => {
+export const cover = <M>(h: Html.H<M>, release: Pick<Release, "artist" | "coverUrl" | "title">) => {
   const [title] = spellingsOf(release.title);
   const [artist] = spellingsOf(release.artist);
   return h.div
@@ -33,7 +35,8 @@ export const cover = <M>(h: Html.H<M>, release: Release) => {
       release.coverUrl !== null &&
         h.img
           .key(release.coverUrl)
-          .attrs({ src: release.coverUrl, alt: "", referrerpolicy: "no-referrer", draggable: "false" }),
+          .attrs({ src: release.coverUrl, alt: "", referrerpolicy: "no-referrer", draggable: "false" })
+          .onMount(SpareImage({}).pipe(Mount.map(() => Component.noop))),
     );
 };
 
