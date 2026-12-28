@@ -112,6 +112,23 @@ describe("VideoPanel, after a video was heard", () => {
     }),
   );
 
+  it.effect("remembers both when the listener picks one by hand", () =>
+    Effect.gen(function* () {
+      const s = yield* panel([], ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]);
+      const picker = HtmlLocator.role("combobox");
+      s.mounted(WatchPlayer, { youtubeId: "aaaaaaaaaaa", state: "ended" });
+      s.mounted(WatchPlayer, { youtubeId: "bbbbbbbbbbb", state: "gated" }).expect(picker).toHaveValue("2");
+      s.mounted(WatchPlayer, { youtubeId: "ccccccccccc", state: "playing" });
+      s.click(button("Try the next video")).expect(picker).toHaveValue("3");
+      s.mounted(WatchPlayer, { youtubeId: "ddddddddddd", state: "gated" }).expect(picker).toHaveValue("3");
+      s.expect(button("Try again")).toExist();
+      // Trying again forgets what was held back, and still not what was heard.
+      s.click(button("Try again")).emitted(VideoPanelEvents.Forgot());
+      s.mounted(WatchPlayer, { youtubeId: "ddddddddddd", state: "gated" }).expect(picker).toHaveValue("1");
+      s.expectMount(WatchPlayer({ youtubeId: "bbbbbbbbbbb" }));
+    }),
+  );
+
   it.effect("tries the rest when a dead one came between two that were held back", () =>
     Effect.gen(function* () {
       const s = yield* panel([], ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]);

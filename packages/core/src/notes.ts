@@ -571,7 +571,7 @@ export const writeNote = (
   if (named !== undefined) return say("asked", answersName(release, listener, named, tie));
   if (judgement.isAsked(release)) return say("asked", answersDirection(release, listener, followed, tie));
   if (followed !== undefined) return say("asked", followed);
-  if (listener.direction !== null && direction === listener.direction.text) {
+  if (direction !== null && judgement.isFoundFor(release, direction)) {
     const text = quote(direction);
     const catalog = release.source._tag === "Fixture" ? "The invented catalog" : "Discogs";
     return say(
@@ -614,16 +614,24 @@ export const writeNote = (
   }
   if (lane === "asked") {
     const what = direction === null ? (thread?.name ?? query) : quote(direction);
+    // An older version understood the same words in another way.
+    const isStillAsked = direction !== null && direction === listener.direction?.text;
     return say(
       "asked",
       plain(
         "earlier",
         join(
-          `Found earlier, when you asked for ${what === "" ? "something else" : what}.`,
+          isStillAsked
+            ? `Found for ${what}, but it is from another time or place.`
+            : `Found earlier, when you asked for ${what === "" ? "something else" : what}.`,
           sentence(edition(release), filedUnder(release)),
           whoPlays(release),
         ),
-        ["You no longer ask for this, and none of your likes leads here"],
+        [
+          isStillAsked
+            ? `Your direction: ${direction}. This does not match it`
+            : "You no longer ask for this, and none of your likes leads here",
+        ],
       ),
     );
   }

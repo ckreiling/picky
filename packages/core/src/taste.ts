@@ -185,6 +185,8 @@ export interface Judgement {
   isAsked(release: Release): boolean;
   /** Where the release has the name that the direction asks for. */
   named(release: Release): Named | undefined;
+  /** Whether a search for the current direction found the release, and nothing about it says otherwise. */
+  isFoundFor(release: Release, asked: string | null): boolean;
   /** The first thread of the release that the listener asked for more of. */
   followed(release: Release): ThreadRef | undefined;
   /** Whether a waiting record answers something the listener asked for, or is on a thread they follow. */
@@ -263,10 +265,20 @@ export const judgementOf = (listener: Listener): Judgement => {
     return !isUnwanted(release) && (hasFacts(release) || named(release) !== undefined);
   };
 
+  /** Whether a release has another year or country than the direction names. */
+  const contradicts = (release: Release) =>
+    reading !== undefined &&
+    ((release.year !== null && !inYears(release, reading.years)) ||
+      (reading.countries.length > 0 &&
+        release.country !== null &&
+        !reading.countries.includes(release.country)));
+
+  // Words that name no style or place can only be answered by the search for them.
+  const isFoundFor = (release: Release, asked: string | null) =>
+    listener.direction !== null && asked === listener.direction.text && !contradicts(release);
+
   const isDirected = ({ origin, release }: Waiting) =>
-    isAsked(release) ||
-    // Words that name no style or place can only be answered by the search for them.
-    (listener.direction !== null && origin?.direction === listener.direction.text);
+    isAsked(release) || isFoundFor(release, origin?.direction ?? null);
 
   return {
     isAsked,
@@ -279,6 +291,7 @@ export const judgementOf = (listener: Listener): Judgement => {
         ? followed(sleeve.release) !== undefined
         : isDirected(sleeve)),
     named,
+    isFoundFor,
     stanceOf,
     settled: (thread) =>
       nameIdOf(thread) === thread.id ? (spokenOf(thread)?.thread ?? identified(thread)) : thread,

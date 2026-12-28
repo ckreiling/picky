@@ -166,6 +166,9 @@ describe("a decade", () => {
     ]) {
       assert.deepStrictEqual(readDirection(text).years, { from: 1976, to: 1979 }, text);
     }
+    for (const mark of ["'", "’", "‘", "ʼ", "´", "`"])
+      for (const text of [`late ${mark}70s`, `late 70${mark}s`, `late 1970${mark}s`])
+        assert.deepStrictEqual(readDirection(text).years, { from: 1976, to: 1979 }, text);
   });
 });
 
@@ -734,7 +737,15 @@ describe("notes", () => {
       writeNote(italian, searched, asked, judgement).note,
       "Soundtrack released in Italy, as you asked. A 1978 release, also filed under Funk and Jazz-Funk.",
     );
-    assert.include(writeNote(release(2), searched, asked, judgement).note, "do not say so outright");
+    const unknown = release(2, { country: null });
+    assert.include(writeNote(unknown, searched, asked, judgement).note, "do not say so outright");
+    assert.isTrue(judgement.isFoundFor(unknown, "Italian soundtracks"));
+    // One that is known to be from elsewhere is not passed off as an answer, whatever found it.
+    const elsewhere = release(3, { country: "Brazil" });
+    const said = writeNote(elsewhere, searched, asked, judgement);
+    assert.include(said.note, "but it is from another time or place");
+    assert.notInclude(said.evidence.join(), "no longer ask");
+    assert.isFalse(judgement.isFoundFor(elsewhere, "Italian soundtracks"));
   });
 
   it("repeats a fresh direction once, then puts what is special first and the answer after it", () => {

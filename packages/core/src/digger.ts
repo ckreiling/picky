@@ -195,6 +195,9 @@ const make = Effect.gen(function* () {
     const silent: Array<Pick> = [];
     const { placed } = tally;
 
+    const answersPath = (release: Release) =>
+      judgement.isAsked(release) || judgement.isFoundFor(release, listener.direction?.text ?? null);
+
     const toPick = (release: Release, { path }: Candidate): Pick => {
       const isByMeaning = byMeaning.has(path);
       const found = {
@@ -253,6 +256,7 @@ const make = Effect.gen(function* () {
         // The full record can name a master that the search result did not have.
         if (known.has(release) || judgement.isUnwanted(release)) continue;
         if (!isVinylAlbum(release) || !isAsSearched(release, candidate.path)) continue;
+        if (candidate.path.isDirection === true && !answersPath(release)) continue;
         if (isBackAtTheLeader(release, candidate.path, listener)) continue;
         known.add(release);
         const pick = toPick(release, candidate);

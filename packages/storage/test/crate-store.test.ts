@@ -291,6 +291,20 @@ describe("ListenerStore", () => {
     ),
   );
 
+  it.effect("reads the words of a direction again, however an older version understood them", () =>
+    inMemory(
+      Effect.gen(function* () {
+        const listeners = yield* ListenerStore;
+        const stale = { ...reading, years: { from: 1970, to: 1979 } };
+        for (const scope of ["crate", "lasting"] as const) {
+          yield* listeners.steer({ text: "Late ’70s dub", scope, reading: stale });
+          const { direction } = yield* listeners.listener;
+          assert.deepStrictEqual(direction?.reading.years, { from: 1976, to: 1979 });
+        }
+      }),
+    ),
+  );
+
   it.effect("keeps one stance per thread", () =>
     inMemory(
       Effect.gen(function* () {

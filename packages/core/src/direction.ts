@@ -107,8 +107,8 @@ const recognise = (text: string) => {
 };
 
 const DECADE =
-  /(?:(?<part>early|mid|late)[\s-]+)?(?:the\s+)?['’‘]?(?:(?<century>19|20))?(?<tens>\d)0['’]?s\b/gi;
-const YEAR = /\b(?:19[2-9]\d|20[0-3]\d)\b(?!['’]?s)/g;
+  /(?:(?<part>early|mid|late)[\s-]+)?(?:the\s+)?['’‘ʼ´`]?(?:(?<century>19|20))?(?<tens>\d)0['’‘ʼ´`]?s\b/gi;
+const YEAR = /\b(?:19[2-9]\d|20[0-3]\d)\b(?!['’‘ʼ´`]?s)/g;
 
 const yearsIn = (text: string): Reading["years"] => {
   const spans: Array<{ from: number; to: number }> = [];

@@ -275,6 +275,34 @@ describe("Digger", () => {
     }),
   );
 
+  it.effect("turns away what its full record shows to be from another place or time than was asked", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* settle;
+        const text = "Jamaican marimbas from the 70s";
+        yield* listeners.steer({ text, scope: "lasting", reading: readDirection(text) });
+        const [elsewhere, later, unknown] = many(3);
+        assert(elsewhere !== undefined && later !== undefined && unknown !== undefined);
+        state.albums = [
+          { ...elsewhere, country: "Brazil" },
+          { ...later, country: "Jamaica", year: 1999 },
+          { ...unknown, country: null, year: null },
+        ];
+        yield* digger.dig(true);
+        const { waiting } = yield* listeners.listener;
+        assert.deepStrictEqual(
+          waiting
+            .filter(({ origin }) => origin?.direction === text)
+            .map(({ release }) => release.source.releaseId),
+          [3],
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("sorts what waits after each vote, however full the crate is", () =>
     Effect.gen(function* () {
       const { layer } = yield* makeWorld;

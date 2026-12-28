@@ -14,7 +14,7 @@ import {
   Verdict,
   VoteId,
 } from "@picky/contracts";
-import { ListenerStore, nameIdOf, type OwnedRecord, settleStances } from "@picky/core";
+import { ListenerStore, nameIdOf, type OwnedRecord, readDirection, settleStances } from "@picky/core";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
@@ -62,10 +62,12 @@ const OwnedRow = Schema.Struct({
 
 const CountRow = Schema.Struct({ count: Schema.Int });
 
-const toDirection = ({ votesSince, ...row }: typeof DirectionRow.Type): Direction | null => {
-  if (row.scope === "lasting") return { ...row, votesLeft: null };
+const toDirection = ({ scope, text, votesSince }: typeof DirectionRow.Type): Direction | null => {
+  // Read again from the words: an older version may have understood them less well.
+  const reading = readDirection(text);
+  if (scope === "lasting") return { text, scope, reading, votesLeft: null };
   const votesLeft = CRATE_VOTES - votesSince;
-  return votesLeft > 0 ? { ...row, votesLeft } : null;
+  return votesLeft > 0 ? { text, scope, reading, votesLeft } : null;
 };
 
 const count = (row: typeof CountRow.Type | undefined) => row?.count ?? 0;
