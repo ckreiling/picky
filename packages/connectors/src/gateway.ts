@@ -64,20 +64,29 @@ export class ConnectorGateway extends Context.Service<
     ConnectorGateway,
     Effect.gen(function* () {
       const http = yield* HttpClient.HttpClient;
-      const list = yield* call(
+      const [list, forget] = yield* call(
         http,
         HttpClientRequest.get(`${GATEWAY_ORIGIN}${GATEWAY_PATH}/list`),
         GatewayList,
       ).pipe(
         // Only a good answer is kept. A failed discovery is asked again next time.
-        Effect.cachedWithTTL((exit) => (exit._tag === "Success" ? "1 minute" : 0)),
+        Effect.cachedInvalidateWithTTL((exit) => (exit._tag === "Success" ? "1 minute" : 0)),
       );
+      const find = (upstream: Upstream) =>
+        list.pipe(
+          Effect.mapError(({ reason }) => (reason === "invalid-response" ? reason : "gateway-unreachable")),
+          Effect.flatMap((found) => Effect.fromResult(pick(found, upstream))),
+          Effect.mapError((reason) => new UpstreamUnavailable({ upstream, reason })),
+        );
       return ConnectorGateway.of({
+        // The kept list may be older than a connector that was just set up, so
+        // "missing" is only believed when a new list says it too.
         baseUrl: (upstream) =>
-          list.pipe(
-            Effect.mapError(({ reason }) => (reason === "invalid-response" ? reason : "gateway-unreachable")),
-            Effect.flatMap((found) => Effect.fromResult(pick(found, upstream))),
-            Effect.mapError((reason) => new UpstreamUnavailable({ upstream, reason })),
+          find(upstream).pipe(
+            Effect.catchIf(
+              ({ reason }) => reason === "connector-missing",
+              () => forget.pipe(Effect.andThen(find(upstream))),
+            ),
           ),
       });
     }),

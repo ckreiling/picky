@@ -6,7 +6,7 @@ import { ReleaseCatalog } from "@picky/core";
 import { Console, Effect, FileSystem, Layer, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 
-import { connect, orUnreachable } from "./client.ts";
+import { callService } from "./client.ts";
 import { configFilePath } from "./config-file.ts";
 import { WEB_ROOT } from "./web-root.ts";
 
@@ -36,13 +36,18 @@ const localChecks = (url: string) =>
     const { path } = yield* configFilePath;
     const hasFile = yield* files.exists(path);
     const built = yield* files.exists(`${WEB_ROOT}/index.html`);
-    const service = Effect.scoped(
-      Effect.gen(function* () {
-        const client = yield* connect(url);
-        const { agent, mode, version } = yield* client.serviceStatus({});
-        return `version ${version}, ${mode} mode, ${agent.inference} inference`;
-      }),
-    ).pipe(orUnreachable(url), Effect.timeout("5 seconds"));
+    const service = callService(
+      url,
+      (client) =>
+        client
+          .serviceStatus({})
+          .pipe(
+            Effect.map(
+              ({ agent, mode, version }) => `version ${version}, ${mode} mode, ${agent.inference} inference`,
+            ),
+          ),
+      "5 seconds",
+    );
     return [
       yield* note("Bun", Bun.version),
       yield* note("Config file", hasFile ? path : `none at ${path}, so defaults apply`),

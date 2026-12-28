@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, FileSystem, Layer, Scope } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { connect } from "../src/client.ts";
+import { callService, connect } from "../src/client.ts";
 import { layerService, type ServiceOptions } from "../src/service.ts";
 import { clientUrl } from "../src/settings.ts";
 
@@ -49,6 +49,24 @@ const get = (url: string, headers: Record<string, string> = {}) =>
   HttpClient.execute(HttpClientRequest.get(url).pipe(HttpClientRequest.setHeaders(headers)));
 
 const Platform = Layer.merge(BunServices.layer, FetchHttpClient.layer);
+
+describe("callService", () => {
+  it.live("gives up on a service that accepts the call and never answers", () =>
+    Effect.gen(function* () {
+      const hanging = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.serve({ hostname: host, port: 0, fetch: () => Promise.withResolvers<Response>().promise }),
+        ),
+        (server) => Effect.promise(() => server.stop(true)),
+      );
+      const url = `http://${host}:${hanging.port}`;
+      const failure = yield* Effect.flip(
+        callService(url, (client) => client.serviceStatus({}), "100 millis"),
+      );
+      assert.strictEqual(failure._tag, "ServiceTooSlow");
+    }),
+  );
+});
 
 describe("the service", () => {
   it.live("answers the same crate over RPC and HTTP, and keeps a vote across a restart", () =>

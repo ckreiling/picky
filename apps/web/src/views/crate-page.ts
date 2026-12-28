@@ -45,6 +45,8 @@ export const CratePageNoDeps = Html.component({
     evidenceOpen: Schema.Boolean,
     notice: Schema.String,
     problem: Schema.NullOr(Schema.String),
+    /** A vote or an undo is on its way. Keys and buttons both wait for it. */
+    saving: Schema.Boolean,
   }),
   message: CratePageMessage,
   queries: {
@@ -52,12 +54,12 @@ export const CratePageNoDeps = Html.component({
     history: { query: HistoryQuery, args: () => ({}) },
   },
 }).make({
-  init: () => ({ evidenceOpen: false, notice: "", problem: null }),
+  init: () => ({ evidenceOpen: false, notice: "", problem: null, saving: false }),
   update: {
     RequestedVote: ($, { verdict }) => {
       const top = currentSleeve($.queries.crate);
-      if (top === null) return $.model;
-      return $.evolve({ problem: null }).run(
+      if ($.model.saving || top === null) return $.model;
+      return $.evolve({ problem: null, saving: true }).run(
         CastVote.make({ albumKey: top.albumKey, verdict }).pipe(
           Command.match({
             onSuccess: ({ title }) => CratePageMessage.Saved({ notice: `${verdictText[verdict]} ${title}.` }),
@@ -68,8 +70,8 @@ export const CratePageNoDeps = Html.component({
     },
     RequestedUndo: ($) => {
       const vote = latestVote($.queries.history);
-      if (vote === undefined) return $.model;
-      return $.evolve({ problem: null }).run(
+      if ($.model.saving || vote === undefined) return $.model;
+      return $.evolve({ problem: null, saving: true }).run(
         UndoVote.make({ voteId: vote.voteId }).pipe(
           Command.match({
             onSuccess: () => CratePageMessage.Saved({ notice: `${vote.title} is back in the crate.` }),
@@ -79,13 +81,12 @@ export const CratePageNoDeps = Html.component({
       );
     },
     ToggledEvidence: ($, { open }) => $.evolve({ evidenceOpen: open }),
-    Saved: ($, { notice }) => $.evolve({ notice, evidenceOpen: false }),
-    Failed: ($, { reason }) => $.evolve({ problem: reason, notice: "" }),
+    Saved: ($, { notice }) => $.evolve({ notice, evidenceOpen: false, saving: false }),
+    Failed: ($, { reason }) => $.evolve({ problem: reason, notice: "", saving: false }),
   },
   view: (h, model) => {
-    const busy = h.isRunning(CastVote) || h.isRunning(UndoVote);
-    const canVote = !busy && currentSleeve(h.queries.crate) !== null;
-    const canUndo = !busy && latestVote(h.queries.history) !== undefined;
+    const canVote = !model.saving && currentSleeve(h.queries.crate) !== null;
+    const canUndo = !model.saving && latestVote(h.queries.history) !== undefined;
 
     const undo = h.button
       .class("button button-round")
@@ -143,18 +144,27 @@ export const CratePageNoDeps = Html.component({
     };
 
     const badge = AsyncResult.isSuccess(h.queries.crate) && modeText[h.queries.crate.value.mode];
-    const likes = AsyncResult.isSuccess(h.queries.history) ? h.queries.history.value.liked : 0;
+    const likes = AsyncResult.match(h.queries.history, {
+      onInitial: () => "",
+      onFailure: () => "Likes unavailable",
+      onSuccess: ({ value }) => `${value.liked} liked`,
+    });
 
     return h.div.class("shell").children(
       h.header
         .class("bar")
         .children(
           h.span.class("brand").children(h.img.attrs({ src: "/mark.svg", alt: "" }), "Picky"),
-          h.span.class("likes").children(`${likes} liked`),
+          h.span.class("likes").children(likes),
           badge && h.span.class("badge").attr("title", badge.detail).children(badge.label),
         ),
       h.main(
         model.problem !== null && h.p.class("problem").attr("role", "alert").children(model.problem),
+        AsyncResult.isFailure(h.queries.history) &&
+          h.p
+            .class("problem")
+            .attr("role", "alert")
+            .children("Your votes could not be loaded, so Undo is off. Reload to try again."),
         AsyncResult.builder(h.queries.crate)
           .onInitial(() => h.p.class("loading").children("Opening the crate…"))
           .onFailure(() =>

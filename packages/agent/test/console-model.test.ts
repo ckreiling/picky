@@ -159,14 +159,20 @@ describe("askOnce", () => {
 });
 
 describe("logModelError", () => {
-  it.effect("says why, without the gateway's address", () =>
+  it.effect("gives the status and its meaning, and nothing the provider wrote", () =>
     Effect.gen(function* () {
       const lines: Array<string> = [];
       const capture = Logger.make(({ message }) => void lines.push(String(message)));
-      yield* logModelError(`403 free tier at ${BASE_URL}/chat/completions`).pipe(
-        Effect.provide(Logger.layer([capture])),
-      );
-      assert.deepStrictEqual(lines, ["The model request failed: 403 free tier at <url>"]);
+      const logged = (detail: unknown) => logModelError(detail).pipe(Effect.provide(Logger.layer([capture])));
+      yield* logged(`402: {"message":"private-marker"} ${BASE_URL}`);
+      yield* logged("400 private-marker");
+      yield* logged("private-marker 500");
+      yield* logged(undefined);
+      assert.notInclude(lines.join(), "private-marker");
+      assert.include(lines[0], "HTTP 402: the account has no credit");
+      assert.include(lines[1], "HTTP 400: the provider rejected the request");
+      assert.include(lines[2], "without an HTTP status");
+      assert.include(lines[3], "without an HTTP status");
     }),
   );
 });

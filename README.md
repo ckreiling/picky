@@ -72,12 +72,14 @@ This repository is public. Keep your config file outside it. Picky does not read
 | OpenCode Go      | The agent, on a subscription   | A Custom API connector for `https://opencode.ai`      |
 | OpenCode Console | The agent, billed to a balance | The OpenCode Console connector                        |
 
-The agent stays off in live mode until you pass `--allow-paid-inference`. It uses the Go connector when there is one, and the Console connector otherwise. If the Go connector is there but fails, Picky reports that and does not move the cost to your balance.
+In live mode the agent stays off until you allow paid inference: with `--allow-paid-inference`, with `PICKY_ALLOW_PAID_INFERENCE=true`, or with `"allowPaidInference": true` in the config file. The last two apply every time you start Picky.
+
+The agent uses the Go connector when there is one, and the Console connector otherwise. If the Go connector is there but fails, Picky reports that and does not move the cost to your balance.
 
 Check the connectors before you rely on them:
 
 ```sh
-bun run picky doctor --live   # one free, read-only request to each connector
+bun run picky doctor --live   # free, read-only requests to each connector
 bun run picky doctor --paid   # one small paid request to the model
 ```
 

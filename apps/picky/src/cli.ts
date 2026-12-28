@@ -4,13 +4,14 @@ import {
   openCrate,
   ReleaseId,
   searchCatalog,
+  SearchLimit,
   serviceStatus,
 } from "@picky/contracts";
-import { Console, Effect, Layer } from "effect";
+import { Console, type Duration, Effect, Layer } from "effect";
 import { Argument, CliError, Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 
-import { connect, orUnreachable } from "./client.ts";
+import { AGENT_DEADLINE, callService, type connect } from "./client.ts";
 import { doctor } from "./doctor.ts";
 import { describeCrate, describeRelease, modeNote, printJson } from "./print.ts";
 import { layerService } from "./service.ts";
@@ -41,10 +42,8 @@ const json = Flag.Boolean("json").pipe(
 const withService = <A, E extends { readonly message: string }, R>(
   address: Address,
   use: (client: Effect.Success<ReturnType<typeof connect>>) => Effect.Effect<A, E, R>,
-) => {
-  const url = clientUrl(address);
-  return Effect.scoped(connect(url).pipe(Effect.flatMap(use))).pipe(orUnreachable(url), readable);
-};
+  deadline?: Duration.Input,
+) => callService(clientUrl(address), use, deadline).pipe(readable);
 
 const serve = Command.make("serve", serviceFlags, (flags) =>
   Effect.gen(function* () {
@@ -87,6 +86,7 @@ const search = Command.make(
     limit: Flag.Int("limit").pipe(
       Flag.withDescription("How many releases to show, from 1 to 20"),
       Flag.withDefault(5),
+      Flag.withSchema(SearchLimit),
     ),
   },
   (flags) =>
@@ -127,17 +127,20 @@ const ask = Command.make(
     ),
   },
   (flags) =>
-    withService(flags, (client) =>
-      Effect.gen(function* () {
-        const random = yield* SecureRandom.SecureRandom;
-        const requestId = yield* random.uuidV4();
-        const reply = yield* client.askAgent({ message: flags.message, requestId });
-        if (flags.json) return yield* printJson(askAgent.output, reply);
-        yield* Console.log(reply.answer);
-        if (reply.estimatedCostUsd > 0) {
-          yield* Console.error(`${reply.model}, about $${reply.estimatedCostUsd.toFixed(6)}`);
-        }
-      }),
+    withService(
+      flags,
+      (client) =>
+        Effect.gen(function* () {
+          const random = yield* SecureRandom.SecureRandom;
+          const requestId = yield* random.uuidV4();
+          const reply = yield* client.askAgent({ message: flags.message, requestId });
+          if (flags.json) return yield* printJson(askAgent.output, reply);
+          yield* Console.log(reply.answer);
+          if (reply.estimatedCostUsd > 0) {
+            yield* Console.error(`${reply.model}, about $${reply.estimatedCostUsd.toFixed(6)}`);
+          }
+        }),
+      AGENT_DEADLINE,
     ),
 ).pipe(Command.withDescription(askAgent.description));
 

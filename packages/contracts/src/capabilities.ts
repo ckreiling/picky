@@ -22,6 +22,8 @@ export const openCrate = defineContract("openCrate", {
   failure: StorageFailed,
 });
 
+export const SearchLimit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }));
+
 export const searchCatalog = defineContract("searchCatalog", {
   description:
     "Search the vinyl catalog by description. Matches metadata such as artist, style, label and country, never the sound.",
@@ -32,7 +34,7 @@ export const searchCatalog = defineContract("searchCatalog", {
       description: "What to look for, in plain words",
     }),
     limit: Schema.optionalKey(
-      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })).annotate({
+      SearchLimit.annotate({
         description: "How many releases to return, from 1 to 20. The default is 5",
       }),
     ),

@@ -6,6 +6,7 @@ import {
   ReleaseId,
   type Sleeve,
   SleeveNotCurrent,
+  StorageFailed,
   type Vote,
   VoteId,
 } from "@picky/contracts";
@@ -15,6 +16,7 @@ import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { CastVote } from "../src/commands/cast-vote.ts";
+import { UndoVote } from "../src/commands/undo-vote.ts";
 import { Api } from "../src/services/api.ts";
 import { CratePage, CratePageNoDeps } from "../src/views/crate-page.ts";
 
@@ -49,6 +51,14 @@ const crateAt = (position: number): Crate => ({
 const like = HtmlLocator.role("button", { name: "Like" });
 const undo = HtmlLocator.role("button", { name: "Undo the last vote" });
 const heading = (name: string) => HtmlLocator.role("heading", { name });
+const earlierVote: Vote = {
+  voteId: VoteId.make(1),
+  albumKey: AlbumKey.make("fixture/1"),
+  artist: "Null Island",
+  title: "First",
+  verdict: "like",
+  castAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+};
 const noVotes = { liked: 0, passed: 0, recent: [] };
 
 describe("CratePage, without a service", () => {
@@ -74,6 +84,35 @@ describe("CratePage, without a service", () => {
         .toHaveText(refusal.message)
         .expect(like)
         .toBeEnabled();
+    }),
+  );
+
+  it.effect("holds every key and button back while a vote or an undo is on its way", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CratePageNoDeps, {});
+      s.loaded("crate", crateAt(1)).loaded("history", { liked: 1, passed: 0, recent: [earlierVote] });
+      s.click(like);
+      for (const key of ["u", "ArrowLeft", "ArrowRight"]) {
+        s.keepPending(CastVote).fireDocument("keydown", { key });
+      }
+      assert.strictEqual(s.pending.length, 1);
+      s.fail(CastVote, new StorageFailed({ operation: "save the vote" }));
+
+      s.click(undo);
+      for (const key of ["ArrowLeft", "u"]) s.keepPending(UndoVote).fireDocument("keydown", { key });
+      assert.strictEqual(s.pending.length, 1);
+      s.fail(UndoVote, new StorageFailed({ operation: "undo the vote" }))
+        .expect(like)
+        .toBeEnabled();
+    }),
+  );
+
+  it.effect("says so when the votes cannot be loaded, instead of showing none", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CratePageNoDeps, {});
+      s.loaded("crate", crateAt(0)).loadFailed("history", new StorageFailed({ operation: "read the votes" }));
+      s.expect(HtmlLocator.role("alert")).toExist().expect(Locator.text("Likes unavailable")).toExist();
+      s.expect(Locator.text("0 liked")).toBeAbsent().expect(like).toBeEnabled();
     }),
   );
 

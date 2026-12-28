@@ -225,6 +225,16 @@ describe("ConnectorGateway", () => {
     }),
   );
 
+  it.effect("notices a subscription that is set up after the first request", () => {
+    const go = connection("custom_api", "opencode.ai");
+    const list = { connections: [...everyConnector.connections] };
+    return Effect.gen(function* () {
+      assert.strictEqual((yield* chatRoute).paidBy, "balance");
+      list.connections.push(go);
+      assert.strictEqual((yield* chatRoute).paidBy, "subscription");
+    }).pipe(Effect.provide(withList(list).layer));
+  });
+
   it.effect("explains a missing, a restricted and an untrusted connector", () =>
     Effect.gen(function* () {
       const listed = connection("opencode_console", "opencode.ai");

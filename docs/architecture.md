@@ -66,6 +66,8 @@ The agent is one [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-d
 - It handles one request at a time and refuses a second.
 - A request has at most 6 model turns and 150 seconds. If the caller leaves, the run stops.
 - A run left over from a crash is dropped at the next start, so starting Picky never starts paid work.
+- A long conversation is summarized only while it answers a question, never in the background.
+- When a request fails, the log has its HTTP status but not what the provider wrote, which could repeat the conversation.
 - Tool results go to the model as data. Its instructions say not to follow text inside them.
 
 `AgentModel` is the seam for models. There are two: the script for fixture mode, and DeepSeek V4.1 Flash through OpenCode.
@@ -73,6 +75,8 @@ The agent is one [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-d
 ## Connectors
 
 `ConnectorGateway` asks the Sprite which connectors it has and picks one by the host or provider it reaches. Connector URLs contain an id, so they are kept as redacted values, are never written to the repository and are removed from logs.
+
+Discovery is kept for a minute. A connector that seems to be missing is looked up again first, so a new Go connector is used at once.
 
 Every request has a time limit, at most two retries and no redirects, and only failures that may pass are retried. Paid requests are handled by the agent library, with at most one retry. No request carries an `Authorization` header from Picky.
 

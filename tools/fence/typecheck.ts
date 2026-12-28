@@ -12,7 +12,7 @@ const projects =
 
 const results = await Promise.all(
   projects.map(async (project) => {
-    const child = spawn(["bunx", "effect-tsgo", "tsc", "--pretty", "false", "-p", project], {
+    const child = spawn(["bunx", "--bun", "effect-tsgo", "tsc", "--pretty", "false", "-p", project], {
       stdout: "pipe",
       stderr: "pipe",
     });

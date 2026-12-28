@@ -100,6 +100,9 @@ const make = Effect.fnUntraced(function* (
           settings: {
             stream: { timeoutMs: REQUEST_TIMEOUT_MS, maxRetries: 0 },
             retry: { enabled: true, maxRetries: 1, baseDelayMs: 1_000 },
+            // A long conversation is summarized only as part of answering a
+            // question, never in the background, where nobody would stop it.
+            compaction: { backgroundTokens: 0 },
             afterFailedRun: "withdraw",
           },
           onReport: ({ kind }) =>
@@ -126,12 +129,15 @@ const make = Effect.fnUntraced(function* (
   );
   // A run the last process left behind is dropped, not resumed: starting the
   // service must never start paid work that nobody is waiting for.
-  yield* attempt((context) => root.abort(context));
+  const abandon = attempt((context) => root.abort(context, { background: true }));
+  yield* abandon;
 
   const spent = attempt((context) => harness.usage(context)).pipe(
     Effect.map(({ models: usage }) => Object.values(usage).reduce((sum, { cost }) => sum + cost.total, 0)),
   );
-  const stopRun = Effect.promise(() => root.abort(BACKGROUND_CONTEXT)).pipe(Effect.ignore);
+  const stopRun = abandon.pipe(
+    Effect.catch(({ cause }) => Effect.logError("The agent could not stop its run", cause)),
+  );
 
   const answerOf = (settled: SettledSubmissionRecord) =>
     Effect.gen(function* () {
@@ -151,25 +157,37 @@ const make = Effect.fnUntraced(function* (
         .join("");
     });
 
+  /**
+   * Starts a run and waits for it. Once the run exists, leaving stops it. No
+   * interruption fits between those two steps, or the run would go on alone.
+   */
+  const runToEnd = (message: string, requestId: string) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const submission = yield* Effect.tryPromise({
+          try: () =>
+            root.submit(
+              { type: "input", content: message, requestId, whenBusy: "reject" },
+              BACKGROUND_CONTEXT,
+            ),
+          catch: (cause) =>
+            cause instanceof ConversationBusy ? new AgentBusy() : new AgentStorageUnavailable({ cause }),
+        });
+        const settled = yield* restore(
+          attempt((context) => submission.wait(context)).pipe(Effect.timeoutOption(RUN_TIMEOUT)),
+        ).pipe(Effect.onInterrupt(() => stopRun));
+        if (Option.isSome(settled)) return settled.value;
+        yield* stopRun;
+        return yield* new AgentFailed({ reason: "timeout" });
+      }),
+    );
+
   const ask = Effect.fn("PickyAgent.ask")(
     function* (message: string, requestId: string) {
       yield* ready;
       const before = yield* spent;
-      const submission = yield* Effect.tryPromise({
-        try: () =>
-          root.submit({ type: "input", content: message, requestId, whenBusy: "reject" }, BACKGROUND_CONTEXT),
-        catch: (cause) =>
-          cause instanceof ConversationBusy ? new AgentBusy() : new AgentStorageUnavailable({ cause }),
-      });
-      const settled = yield* attempt((context) => submission.wait(context)).pipe(
-        Effect.timeoutOption(RUN_TIMEOUT),
-        Effect.onInterrupt(() => stopRun),
-      );
-      if (Option.isNone(settled)) {
-        yield* stopRun;
-        return yield* new AgentFailed({ reason: "timeout" });
-      }
-      const answer = yield* answerOf(settled.value);
+      const settled = yield* runToEnd(message, requestId);
+      const answer = yield* answerOf(settled);
       return { answer, estimatedCostUsd: (yield* spent) - before };
     },
     Effect.catchTag("AgentStorageUnavailable", ({ cause }) => storageFailed(cause)),

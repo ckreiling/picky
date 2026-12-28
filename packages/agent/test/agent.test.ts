@@ -9,7 +9,7 @@ import {
   PickyAgent,
   ServiceInfo,
 } from "@picky/core";
-import { Context, DateTime, Effect, Exit, Fiber, FileSystem, Layer, Scope } from "effect";
+import { Context, DateTime, Effect, Exit, Fiber, FileSystem, Layer, Option, Scope } from "effect";
 
 import { type AgentModel, layerAgent, layerDisabledAgent, makeScriptedModel } from "../src/index.ts";
 import { toAgentTool } from "../src/tools.ts";
@@ -49,9 +49,12 @@ const start = Effect.fnUntraced(function* (filename: string, model: AgentModel) 
   return { agent: Context.get(services, PickyAgent), stop: Scope.close(scope, Exit.void) };
 });
 
+/** Tokens. Small, so that a test can fill it. */
+const WINDOW = 60_000;
+
 /** A model that never answers, until its request is cancelled. */
 const makeSilentModel = (): AgentModel & { readonly requests: () => number } => {
-  const faux = fauxProvider({ provider: "picky-silent", models: [{ id: "silent" }] });
+  const faux = fauxProvider({ provider: "picky-silent", models: [{ id: "silent", contextWindow: WINDOW }] });
   const silence = (_: unknown, options: { readonly signal?: AbortSignal } | undefined) => {
     faux.appendResponses([silence]);
     const { promise, resolve } = Promise.withResolvers<ReturnType<typeof fauxAssistantMessage>>();
@@ -61,6 +64,23 @@ const makeSilentModel = (): AgentModel & { readonly requests: () => number } => 
     return promise;
   };
   faux.setResponses([silence]);
+  return {
+    inference: "scripted",
+    provider: faux.provider,
+    model: faux.getModel(),
+    ready: Effect.void,
+    requests: () => faux.state.callCount,
+  };
+};
+
+/** A model that answers every question with a word. */
+const makeTalkingModel = (): AgentModel & { readonly requests: () => number } => {
+  const faux = fauxProvider({ provider: "picky-silent", models: [{ id: "silent", contextWindow: WINDOW }] });
+  const answer = () => {
+    faux.appendResponses([answer]);
+    return fauxAssistantMessage("Yes.");
+  };
+  faux.setResponses([answer]);
   return {
     inference: "scripted",
     provider: faux.provider,
@@ -127,6 +147,50 @@ describe("PickyAgent", () => {
       assert.deepInclude(failure, { _tag: "AgentFailed", reason: "interrupted" });
       assert.strictEqual(model.requests(), 0);
       yield* after.stop;
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
+
+  it.live("never summarizes a long conversation in the background, nor after a restart", () =>
+    Effect.gen(function* () {
+      const filename = yield* temporaryFile;
+      // Three of these pass the size where a background summary would start. A fourth needs one at once.
+      const long = "record ".repeat(6_800);
+      const talking = makeTalkingModel();
+      const before = yield* start(filename, talking);
+      for (const id of [1, 2, 3]) yield* before.agent.ask(long, `request-000${id}`);
+      yield* Effect.sleep("200 millis");
+      assert.strictEqual(talking.requests(), 3);
+      yield* before.stop;
+
+      const silent = makeSilentModel();
+      const during = yield* start(filename, silent);
+      const asking = yield* Effect.forkChild(Effect.exit(during.agent.ask(long, "request-0004")));
+      yield* until(() => silent.requests() === 1);
+      yield* during.stop;
+      yield* Fiber.join(asking);
+
+      const idle = makeTalkingModel();
+      const after = yield* start(filename, idle);
+      yield* Effect.sleep("200 millis");
+      assert.strictEqual(idle.requests(), 0);
+      yield* after.stop;
+    }).pipe(Effect.provide(BunServices.layer)),
+  );
+
+  it.live("leaves no run behind, whenever the asker leaves", () =>
+    Effect.gen(function* () {
+      const { agent, stop } = yield* start(yield* temporaryFile, makeSilentModel());
+      const ask = (id: number) => agent.ask("Are you there?", `request-${id}`);
+      // Storing the question takes some steps of the event loop. Leave after each of them.
+      for (const steps of Array.from({ length: 60 }, (_, index) => index * 3)) {
+        const asking = yield* Effect.forkChild(ask(steps), { startImmediately: true });
+        for (const _ of Array.from({ length: steps })) yield* Effect.promise(() => Promise.resolve());
+        yield* Fiber.interrupt(asking);
+        const next = yield* ask(1_000 + steps).pipe(Effect.timeoutOption("5 millis"));
+        // A run left behind would have answered AgentBusy. This one waited for the model.
+        assert.isTrue(Option.isNone(next), `after ${steps} steps`);
+      }
+      yield* stop;
     }).pipe(Effect.provide(BunServices.layer)),
   );
 
