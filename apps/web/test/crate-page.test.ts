@@ -72,7 +72,7 @@ describe("CratePage, without a service", () => {
       s.resolve(HtmlCommand.WaitForAnimations, { found: true });
       s.expect(heading("Second")).toExist().expectMount(swipe).mounted(RecordShown, keyAt(1));
       s.expect(HtmlLocator.role("status")).toHaveText("Liked First.");
-      s.expect(HtmlLocator.role("combobox")).toBeAbsent();
+      s.expect(button("Watch here")).toExist();
     }),
   );
 
@@ -118,14 +118,19 @@ describe("CratePage, without a service", () => {
   it.effect("does not play the next record because the last one was playing", () =>
     Effect.gen(function* () {
       const s = yield* opened;
-      const player = HtmlLocator.role("combobox");
-      s.click(button("Watch here"));
+      const watch = button("Watch here");
+      s.click(watch);
       // Another tab voted, so a refresh brings another record.
       s.loaded("crate", crateAt(1)).expectMount(swipe).mounted(RecordShown, keyAt(1));
-      s.expect(heading("Second")).toExist().expect(player).toBeAbsent();
+      s.expect(heading("Second")).toExist().expect(watch).toExist();
       // Coming back to the first one must not start it again either.
       s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
-      s.expect(heading("First")).toExist().expect(player).toBeAbsent();
+      s.expect(watch).toExist();
+      // Nor must an empty crate in between.
+      s.click(watch).expect(watch).toBeAbsent();
+      s.loaded("crate", crateAt(2)).mounted(RecordShown, { albumKey: null });
+      s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
+      s.expect(watch).toExist();
     }),
   );
 
@@ -134,7 +139,9 @@ describe("CratePage, without a service", () => {
       const s = yield* HtmlScene.make(CratePageNoDeps, {});
       const empty = { sleeve: null, remaining: 0, total: 0 };
       const dig = { digging: true, last: null, nextTryAt: null };
-      s.loaded("history", noVotes).loaded("crate", crateAt(2, { ...empty, dig }));
+      s.loaded("history", noVotes)
+        .loaded("crate", crateAt(2, { ...empty, dig }))
+        .mounted(RecordShown, { albumKey: null });
       s.expect(heading("Digging…")).toExist();
       const last = { finishedAt: at, looked: 0, added: 0, problem: "Discogs is unavailable: it broke." };
       s.loaded("crate", crateAt(2, { ...empty, dig: { digging: false, last, nextTryAt: at } }));

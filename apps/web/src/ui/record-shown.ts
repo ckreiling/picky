@@ -1,8 +1,10 @@
 import { AlbumKey } from "@picky/contracts";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { Mount } from "effect/ui";
 
-/** Reports that a record came into view, whether a vote or another tab brought it there. */
-export const RecordShown = Mount.make("RecordShown", { args: { albumKey: AlbumKey } }, (_, { albumKey }) =>
-  Effect.succeed({ albumKey }),
+/** Reports which record came into view, or `null` for an empty crate. A vote in another tab does it too. */
+export const RecordShown = Mount.make(
+  "RecordShown",
+  { args: { albumKey: Schema.NullOr(AlbumKey) } },
+  (_, { albumKey }) => Effect.succeed({ albumKey }),
 );

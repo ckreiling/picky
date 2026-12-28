@@ -397,4 +397,153 @@ describe("Digger", () => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect("counts what the listener judged during the dig, and not what someone else added", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      state.albums = [album(1, "Dub", "Kite")];
+      yield* gate.close;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        yield* settle;
+        assert.isTrue((yield* digger.place(ReleaseId.make(1), "A note.")).added);
+        yield* gate.open;
+        yield* settle;
+        assert.strictEqual((yield* digger.status).last?.added, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("finishes an import whose caller left, before the next vote", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const store = yield* CrateStore;
+        const listeners = yield* ListenerStore;
+        const saved = yield* Latch.make(false);
+        yield* stock(many(8));
+        yield* settle;
+        const [first, second] = yield* crateKeys;
+        assert(first !== undefined && second !== undefined);
+        const owned = [{ releaseId: 2, artist: "Artist 2", title: "Album 2", label: null }];
+        const slowImport = listeners
+          .replaceOwned(owned)
+          .pipe(Effect.tap(() => saved.open.pipe(Effect.andThen(Effect.sleep("1 second")))));
+        const importing = yield* Effect.forkChild(digger.retune(slowImport, "always"));
+        yield* saved.await;
+        const leaving = yield* Effect.forkChild(Fiber.interrupt(importing));
+        const voting = yield* Effect.forkChild(digger.follow(store.castVote(first, "pass")));
+        yield* TestClock.adjust("2 seconds");
+        yield* Fiber.join(leaving);
+        yield* Fiber.join(voting);
+        assert.notInclude(yield* crateKeys, second);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("gives a first like one dig, also in a full crate and after a dig that found nothing", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const store = yield* CrateStore;
+        const listeners = yield* ListenerStore;
+        yield* stock(many(24), "asked");
+        yield* settle;
+        yield* digger.dig(true);
+        assert.isNotNull((yield* digger.status).nextTryAt);
+        const vote = Effect.fnUntraced(function* (verdict: "like" | "pass") {
+          const [front] = yield* crateKeys;
+          assert(front !== undefined);
+          yield* digger.follow(store.castVote(front, verdict));
+          yield* settle;
+          return (yield* listeners.listener).digs;
+        });
+        assert.strictEqual(yield* vote("like"), 2);
+        // Nothing was found for it. More votes do not ask again before the pause is over.
+        assert.strictEqual(yield* vote("pass"), 2);
+        state.albums = [album(40, "Dub", "Kite")];
+        yield* TestClock.adjust("11 minutes");
+        assert.isAbove((yield* listeners.listener).grounded, 0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not repeat a dig that replaced an outdated one", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      state.albums = many(2);
+      yield* gate.close;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* settle;
+        yield* digger.retune(listeners.setStance(fusion, "more"), "always");
+        yield* gate.open;
+        yield* TestClock.adjust("5 seconds");
+        assert.strictEqual((yield* listeners.listener).digs, 1);
+        assert.isNull((yield* digger.status).nextTryAt);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("still digs in the background when a caller who waited for a dig leaves", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        yield* stock(many(8));
+        yield* settle;
+        state.albums = [album(20, "Dub", "Kite")];
+        yield* gate.close;
+        const waited = yield* Effect.forkChild(digger.dig(true));
+        yield* settle;
+        yield* digger.start;
+        yield* Fiber.interrupt(waited);
+        yield* gate.open;
+        yield* settle;
+        assert.strictEqual((yield* crateKeys).length, 9);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("starts with a short wait when a catalog fails after digs that found nothing", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        yield* TestClock.adjust("2 hours");
+        state.isDown = true;
+        yield* digger.dig(true);
+        yield* settle;
+        state.isDown = false;
+        state.albums = many(1);
+        yield* TestClock.adjust("45 seconds");
+        assert.strictEqual((yield* crateKeys).length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("follows a change of taste when the caller leaves before the outdated dig starts over", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(many(8));
+        yield* settle;
+        state.albums = [album(20, "Fusion", "Kite")];
+        yield* gate.close;
+        const waited = yield* Effect.forkChild(digger.dig(true));
+        yield* settle;
+        yield* digger.retune(listeners.setStance(fusion, "more"), "always");
+        yield* gate.open;
+        yield* TestClock.adjust("300 millis");
+        yield* Fiber.interrupt(waited);
+        yield* TestClock.adjust("2 seconds");
+        assert.strictEqual((yield* crateKeys).length, 9);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

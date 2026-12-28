@@ -50,8 +50,8 @@ export class CrateStore extends Context.Service<
       },
       StorageFailed
     >;
-    /** Adds albums that are not in the crate and returns how many were new. One taken out may come back. */
-    stock(picks: ReadonlyArray<Pick>): Effect.Effect<number, StorageFailed>;
+    /** Adds albums that are not in the crate and returns the new ones. One taken out may come back. */
+    stock(picks: ReadonlyArray<Pick>): Effect.Effect<ReadonlyArray<AlbumKey>, StorageFailed>;
     /**
      * Puts the records after the current one in this order and takes some out.
      * The current one, and any that has a vote, stay where they are.

@@ -311,6 +311,12 @@ describe("a collection export", () => {
     const header = "release_id,Artist,Title,Label,Notes\n";
     assert.isUndefined(readCollection(`${header}1,Someone,"Open,Kite,private\n2,Other,Two,Kite,`));
     assert.isUndefined(readCollection(`${header}1,Someone,"Open,Kite,private\n2,Other,"Two",Kite,`));
+    // Two damaged rows can close each other's quotes and still have the right number of columns.
+    assert.isUndefined(
+      readCollection(`${header}1,Someone,"Open,Kite,private\n2,Other,Live 7",Kite,\n3,Third,Three,Kite,`),
+    );
+    const note = readCollection(`${header}1,Someone,One,Kite,"two\nlines"`);
+    assert.strictEqual(note?.owned.length, 1);
     // An inch mark inside a value is no quoting, and a row of another length is skipped.
     const read = readCollection(`${header}1,Someone,Live 7" Take,Kite,\n2,Other,Two`);
     assert.deepStrictEqual(

@@ -31,7 +31,7 @@ const CratePageMessage = UiSchema.TaggedEnum({
   ToggledEvidence: { open: Schema.Boolean },
   ToggledThread: { thread: ThreadRef, stance: Stance },
   OpenedVideo: { albumKey: AlbumKey },
-  CameUp: { albumKey: AlbumKey },
+  CameUp: { albumKey: Schema.NullOr(AlbumKey) },
   ClosedVideo: {},
   PressedEscape: {},
   OpenedTune: {},
@@ -454,6 +454,11 @@ export const CratePageNoDeps = Html.component({
             : "Restart the service to stock it.";
       return h.section
         .class(`empty ${dig.digging ? "busy" : ""}`)
+        .onMount(
+          RecordShown({ albumKey: null }).pipe(
+            Mount.map(({ albumKey }) => CratePageMessage.CameUp({ albumKey })),
+          ),
+        )
         .children(
           h.div.class("spinner").children(vinyl(h)),
           h.h2(title),

@@ -160,11 +160,11 @@ const makeCrateStore = Effect.gen(function* () {
               lane = excluded.lane, origin = excluded.origin, added_at = excluded.added_at,
               rank = excluded.rank, removed_at = NULL
             WHERE removed_at IS NOT NULL
-            RETURNING position
-          `;
+            RETURNING album_key AS "albumKey"
+          `.pipe(Effect.flatMap(decodeRows(Schema.Struct({ albumKey: AlbumKey }))));
         }),
       );
-      return added.flat().length;
+      return added.flat().map(({ albumKey }) => albumKey);
     },
     sql.withTransaction,
     storageFailed("stock the crate"),

@@ -33,7 +33,7 @@ describe("CrateStore", () => {
     inMemory(
       Effect.gen(function* () {
         const store = yield* CrateStore;
-        assert.strictEqual(yield* store.stock(fixturePicks), fixtureSleeves.length);
+        assert.lengthOf(yield* store.stock(fixturePicks), fixtureSleeves.length);
         assert.deepStrictEqual((yield* store.current).sleeve, first);
 
         const vote = yield* store.castVote(first.albumKey, "like");
@@ -114,7 +114,7 @@ describe("CrateStore", () => {
         filename,
         Effect.gen(function* () {
           const store = yield* CrateStore;
-          assert.strictEqual(yield* store.stock(fixturePicks), 0);
+          assert.deepStrictEqual(yield* store.stock(fixturePicks), []);
           assert.deepStrictEqual((yield* store.current).sleeve, second);
           assert.strictEqual((yield* store.history).recent[0]?.title, first.release.title);
         }),
@@ -201,7 +201,7 @@ describe("CrateStore", () => {
 
         // A later dig may find it again. Repeating the old undo must not touch what follows a new like.
         yield* store.castVote(a.sleeve.albumKey, "like");
-        assert.strictEqual(yield* store.stock([{ ...c, origin }]), 1);
+        assert.deepStrictEqual(yield* store.stock([{ ...c, origin }]), [c.sleeve.albumKey]);
         yield* store.undoVote(vote.voteId);
         assert.deepInclude(yield* store.current, { remaining: 3, total: 4 });
       }),

@@ -62,6 +62,9 @@ export const readCollection = (
   if (id === undefined || artist === undefined || title === undefined || label === undefined)
     return undefined;
   if (id < 0 || artist < 0 || title < 0) return undefined;
+  // No name has a line break in it. One that does took in the next row, with
+  // everything between, so a damaged file could pass private notes off as a title.
+  if (rows.some((row) => [id, artist, title, label].some((at) => row[at]?.includes("\n")))) return undefined;
   const owned = new Map<number, OwnedRecord>();
   let skippedRows = 0;
   for (const row of rows) {
