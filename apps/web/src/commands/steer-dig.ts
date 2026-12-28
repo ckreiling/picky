@@ -10,4 +10,6 @@ export class SteerDig extends UiRpc.CommandService<SteerDig>()("taste/SteerDig",
   client: Api,
   tag: "steerDig",
   invalidates: () => [ListenerTag],
+  // In the order they were pressed, so the last one is also the one that Undo takes back.
+  mode: "queue",
 }) {}

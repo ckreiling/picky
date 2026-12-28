@@ -9,7 +9,7 @@ import {
 } from "@picky/contracts";
 import { Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 
 import { ForgetCollection } from "../commands/forget-collection.ts";
@@ -19,13 +19,14 @@ import { SteerDig } from "../commands/steer-dig.ts";
 import { TasteQuery } from "../queries/taste-query.ts";
 import { failureText } from "../services/api.ts";
 import { icon } from "../ui/icon.ts";
-import { Before, steeringTo } from "./before.ts";
+import { Overlay } from "../ui/overlay.ts";
+import { Before, nextBefore, steeringTo, Undoable, undoDirection, undoThread } from "./before.ts";
 import { lastingText, readingText } from "./direction.ts";
 import { joined, stanceNotice, stanceText, notice } from "./facts.ts";
 import { TuneDialog } from "./tune-dialog.ts";
 
 const TastePageMessage = UiSchema.TaggedEnum({
-  ChoseStance: { thread: ThreadRef, stance: Stance, was: Stance },
+  ChoseStance: { thread: ThreadRef, stance: Stance },
   ChoseEarlier: { earlier: EarlierDirection },
   ClearedDirection: {},
   TookBack: {},
@@ -36,7 +37,7 @@ const TastePageMessage = UiSchema.TaggedEnum({
   OpenedTune: {},
   ClosedTune: {},
   Noted: { notice: Schema.String },
-  Changed: { notice: Schema.String, before: Schema.NullOr(Before) },
+  Changed: { notice: Schema.String, before: Undoable },
   Failed: { reason: Schema.String },
 });
 
@@ -64,30 +65,30 @@ const failed = (error: { readonly _tag: string; readonly message: string }) =>
   TastePageMessage.Failed({ reason: failureText(error) });
 
 const quiet = { problem: null, notice: "", before: null };
-const changing = { ...quiet, changing: true };
-
-interface Done {
-  readonly notice: string;
-  readonly before: Before | null;
-}
-
-const setThread = (thread: ThreadRef, stance: Stance, done: Done) =>
+/** Without a notice it is an undo, which leaves nothing to take back. */
+const setThread = (thread: ThreadRef, stance: Stance, notice?: string) =>
   SetThread.make({ thread, stance }).pipe(
-    Command.match({ onSuccess: () => TastePageMessage.Changed(done), onFailure: failed }),
-    Command.afterRefetch("5 seconds"),
+    Command.match({
+      onSuccess: (change) =>
+        TastePageMessage.Changed({
+          notice: notice ?? "Back to how it was.",
+          before: notice === undefined ? null : undoThread(change),
+        }),
+      onFailure: failed,
+    }),
   );
 
-const steer = (input: Parameters<typeof SteerDig.make>[0], done: Done) =>
+const steer = (input: Parameters<typeof SteerDig.make>[0], notice?: string) =>
   SteerDig.make(input).pipe(
-    Command.match({ onSuccess: () => TastePageMessage.Changed(done), onFailure: failed }),
-    Command.afterRefetch("5 seconds"),
+    Command.match({
+      onSuccess: (change) =>
+        TastePageMessage.Changed({
+          notice: notice ?? "Back to how it was.",
+          before: notice === undefined ? null : undoDirection(change),
+        }),
+      onFailure: failed,
+    }),
   );
-
-/** The direction as it is before a change, to go back to. */
-const directionNow = (result: AsyncResult.AsyncResult<Taste, unknown>): Before => ({
-  _tag: "Direction",
-  direction: Option.getOrNull(AsyncResult.value(result))?.direction ?? null,
-});
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -137,11 +138,6 @@ export const TastePageNoDeps = Html.component({
     /** Whether the whole list of what the votes say is open. */
     all: Schema.Boolean,
     notice: Schema.String,
-    /**
-     * Whether a change is on its way. The next one waits until the page shows it, or Undo
-     * would go back to what was there before both.
-     */
-    changing: Schema.Boolean,
     /** What the last change replaced, until the next one. */
     before: Schema.NullOr(Before),
     problem: Schema.NullOr(Schema.String),
@@ -149,40 +145,20 @@ export const TastePageNoDeps = Html.component({
   message: TastePageMessage,
   queries: { taste: { query: TasteQuery, args: () => ({}) } },
 }).make({
-  init: () => ({ tuning: false, all: false, changing: false, notice: "", before: null, problem: null }),
+  init: () => ({ tuning: false, all: false, notice: "", before: null, problem: null }),
   update: {
-    ChoseStance: ($, { stance, thread, was }) =>
-      stance === was || $.model.changing
-        ? $.model
-        : $.evolve(changing).run(
-            setThread(thread, stance, {
-              notice: stanceNotice(thread, stance),
-              before: { _tag: "Thread", thread, stance: was },
-            }),
-          ),
-    ChoseEarlier: ($, { earlier }) =>
-      $.model.changing
-        ? $.model
-        : $.evolve(changing).run(
-            steer(earlier, { notice: "Turned that way.", before: directionNow($.queries.taste) }),
-          ),
+    ChoseStance: ($, { stance, thread }) =>
+      $.evolve({ problem: null }).run(setThread(thread, stance, stanceNotice(thread, stance))),
+    ChoseEarlier: ($, { earlier }) => $.evolve({ problem: null }).run(steer(earlier, "Turned that way.")),
     ClearedDirection: ($) =>
-      $.model.changing
-        ? $.model
-        : $.evolve(changing).run(
-            steer(steeringTo(null), {
-              notice: "Back to a little of everything.",
-              before: directionNow($.queries.taste),
-            }),
-          ),
+      $.evolve({ problem: null }).run(steer(steeringTo(null), "Back to a little of everything.")),
     TookBack: ($) => {
       const { before } = $.model;
-      if (before === null || $.model.changing) return $.model;
-      const done = { notice: "Back to how it was.", before: null };
-      return $.evolve(changing).run(
+      if (before === null) return $.model;
+      return $.evolve(quiet).run(
         before._tag === "Direction"
-          ? steer(steeringTo(before.direction), done)
-          : setThread(before.thread, before.stance, done),
+          ? steer(steeringTo(before.direction))
+          : setThread(before.thread, before.stance),
       );
     },
     ChoseFiles: ($, { files: [file] }) =>
@@ -216,8 +192,9 @@ export const TastePageNoDeps = Html.component({
     OpenedTune: ($) => $.evolve({ tuning: true }),
     ClosedTune: ($) => $.evolve({ tuning: false }),
     Noted: ($, { notice }) => $.evolve({ notice, before: null }),
-    Changed: ($, { before, notice }) => $.evolve({ notice, before, tuning: false, changing: false }),
-    Failed: ($, { reason }) => $.evolve({ ...quiet, changing: false, problem: reason }),
+    Changed: ($, { before, notice }) =>
+      $.evolve({ notice, before: nextBefore($.model.before, before), tuning: false }),
+    Failed: ($, { reason }) => $.evolve({ ...quiet, problem: reason }),
   },
   view: (h, model) => {
     const row = (entry: Thread) =>
@@ -240,10 +217,7 @@ export const TastePageNoDeps = Html.component({
                 h.button
                   .key(stance)
                   .attrs({ type: "button", "aria-pressed": `${entry.stance === stance}` })
-                  .on(
-                    "click",
-                    TastePageMessage.ChoseStance({ thread: entry.thread, stance, was: entry.stance }),
-                  )
+                  .on("click", TastePageMessage.ChoseStance({ thread: entry.thread, stance }))
                   .children(stanceText[stance]),
               ),
             ),
@@ -367,8 +341,7 @@ export const TastePageNoDeps = Html.component({
           props: { open: model.tuning, direction: taste.direction },
           onEmit: {
             Closed: () => TastePageMessage.ClosedTune(),
-            Steered: ({ before, notice }) =>
-              TastePageMessage.Changed({ notice, before: { _tag: "Direction", direction: before } }),
+            Steered: ({ before, notice }) => TastePageMessage.Changed({ notice, before }),
           },
         }),
       ];
@@ -400,6 +373,7 @@ export const TastePageNoDeps = Html.component({
       h.div
         .key("news")
         .class(model.notice === "" ? "toast" : "toast shown")
+        .onMount(Overlay({}).pipe(Mount.map(() => Component.noop)))
         .children(
           notice(h, model.notice),
           model.before !== null &&
@@ -407,7 +381,7 @@ export const TastePageNoDeps = Html.component({
               .key("back")
               .class("link")
               .attrs({ type: "button", "aria-label": "Undo that change" })
-              .disabled(model.changing)
+              .disabled(h.isRunning(SteerDig) || h.isRunning(SetThread))
               .on("click", TastePageMessage.TookBack())
               .children("Undo"),
         ),

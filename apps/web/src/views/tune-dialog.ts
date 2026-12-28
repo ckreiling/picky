@@ -5,6 +5,7 @@ import { Html } from "effect/ui/html";
 
 import { SteerDig } from "../commands/steer-dig.ts";
 import { failureText } from "../services/api.ts";
+import { Undoable, undoDirection } from "./before.ts";
 import { modal } from "./dialog.ts";
 import { lastingText, readingText } from "./direction.ts";
 
@@ -24,14 +25,13 @@ const TuneMessage = UiSchema.TaggedEnum({
   Submitted: {},
   Cleared: {},
   Closed: {},
-  Steered: { direction: Schema.NullOr(Direction), before: Schema.NullOr(Direction) },
+  Steered: { notice: Schema.String, before: Undoable },
   Failed: { reason: Schema.String },
 });
 
 export const TuneEvents = UiSchema.TaggedEnum({
   Closed: {},
-  /** `before` is the direction it replaced, so that the change can be undone. */
-  Steered: { notice: Schema.String, before: Schema.NullOr(Direction) },
+  Steered: { notice: Schema.String, before: Undoable },
 });
 
 const fresh = { text: "", scope: "crate", problem: null } as const;
@@ -51,18 +51,19 @@ export const TuneDialog = Html.component({
   .make({
     init: () => fresh,
     update: ($, message) => {
-      const steer = (text: string | null) => {
-        const before = $.props.direction;
-        return $.evolve({ problem: null }).run(
+      const steer = (text: string | null) =>
+        $.evolve({ problem: null }).run(
           SteerDig.make({ text, scope: $.model.scope }).pipe(
             Command.match({
-              onSuccess: ({ direction }) => TuneMessage.Steered({ direction, before }),
+              onSuccess: (change) =>
+                TuneMessage.Steered({
+                  notice: text === null ? "Back to a little of everything." : "Turned that way.",
+                  before: undoDirection(change),
+                }),
               onFailure: (error) => TuneMessage.Failed({ reason: failureText(error) }),
             }),
-            Command.afterRefetch("5 seconds"),
           ),
         );
-      };
       return TuneMessage.match(message, {
         TypedText: ({ text }) => $.evolve({ text }),
         ChoseScope: ({ scope }) => $.evolve({ scope }),
@@ -71,13 +72,7 @@ export const TuneDialog = Html.component({
         Submitted: () => ($.model.text.trim() === "" ? $.model : steer($.model.text.trim())),
         Cleared: () => steer(null),
         Closed: () => $.set(fresh).emit(TuneEvents.Closed()),
-        Steered: ({ before, direction }) =>
-          $.set(fresh).emit(
-            TuneEvents.Steered({
-              notice: direction === null ? "Back to a little of everything." : "Turned that way.",
-              before,
-            }),
-          ),
+        Steered: ({ before, notice }) => $.set(fresh).emit(TuneEvents.Steered({ notice, before })),
         Failed: ({ reason }) => $.evolve({ problem: reason }),
       });
     },

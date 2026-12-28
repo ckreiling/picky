@@ -145,11 +145,13 @@ export const FakeService = Layer.effect(
           readTaste: () => Effect.sync(taste),
           setThread: (change) =>
             Effect.sync(() => {
+              const before = stance;
               ({ stance } = change);
-              return change;
+              return { ...change, before };
             }),
           steerDig: ({ scope, text, votesLeft }) =>
             Effect.sync(() => {
+              const before = direction;
               if (text !== null) {
                 earlier = [{ text, scope }, ...earlier.filter((other) => other.text !== text)];
               }
@@ -169,7 +171,7 @@ export const FakeService = Layer.effect(
                       },
                       votesLeft: scope === "crate" ? (votesLeft ?? 12) : null,
                     };
-              return { direction };
+              return { direction, before };
             }),
           digNow: () => Effect.succeed({ remaining: 0, report: null }),
           importCollection: ({ csv }) =>

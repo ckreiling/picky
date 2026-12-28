@@ -114,6 +114,8 @@ const make = Effect.gen(function* () {
   const digging = yield* Ref.make(false);
   /** Open while someone waits for all of the running dig. It may start in the background and become urgent. */
   const wanted = yield* Latch.make(false);
+  /** How many callers wait for a dig to end, or for their turn to dig. */
+  const callers = yield* Ref.make(0);
   const hurry = Ref.get(digging).pipe(
     Effect.flatMap((isDigging) => (isDigging ? Effect.asVoid(wanted.open) : Effect.void)),
   );
@@ -321,7 +323,10 @@ const make = Effect.gen(function* () {
         const isAsked = yield* Ref.getAndSet(asked, false);
         if (isForced || isAsked) yield* Ref.set(isUrgent, true);
         const force = isForced || isAsked || (yield* isLikeUnanswered(listener)) || (yield* Ref.get(owed));
-        if (isForced || isAsked || (yield* isLookedForward(listener))) yield* wanted.open;
+        // Asked again each time: what made the last attempt urgent may be undone by now.
+        const isAwaited =
+          (yield* Ref.get(isUrgent)) || (yield* Ref.get(callers)) > 0 || (yield* isLookedForward(listener));
+        yield* isAwaited ? wanted.open : wanted.close;
         // Kept until a dig has ended, so one that is cut short is not forgotten.
         if (force) yield* Ref.set(owed, true);
         return {
@@ -549,7 +554,11 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.uninterruptible),
       ),
     dig: Effect.fn("Digger.dig")((force: boolean) =>
-      Effect.andThen(hurry, turn.withPermit(digInTurn(force))),
+      Effect.acquireUseRelease(
+        Ref.update(callers, (count) => count + 1),
+        () => Effect.andThen(hurry, turn.withPermit(digInTurn(force))),
+        () => Ref.update(callers, (count) => count - 1),
+      ),
     ),
     place: Effect.fn("Digger.place")(function* (releaseId: ReleaseId, note: string) {
       const release = yield* catalog.lookUp(releaseId);

@@ -830,6 +830,35 @@ describe("Digger", () => {
     }),
   );
 
+  it.effect("does not hurry for a like that was taken back", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const crate = yield* CrateStore;
+        const digger = yield* Digger;
+        yield* settle;
+        const start = Array.from({ length: 8 }, (_, index) => album(index + 1, "Soul", `Label ${index}`));
+        const [first] = start;
+        assert.isDefined(first);
+        yield* stock(start);
+        const isHurried = Array.of<boolean>();
+        state.onSearch = () =>
+          InBackground.pipe(Effect.map((wanted) => isHurried.push(wanted === null || wanted.isOpen())));
+        yield* gate.close;
+        const vote = yield* digger.follow(crate.castVote(albumKeyOf(first.source), "like"));
+        yield* settle;
+        assert.isNotEmpty(isHurried);
+        assert.notInclude(isHurried, false);
+        isHurried.length = 0;
+        yield* digger.retune(crate.undoVote(vote.voteId), "always", "unread");
+        yield* settle;
+        assert.isNotEmpty(isHurried);
+        assert.notInclude(isHurried, true);
+        yield* gate.open;
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("gets on with a dig it began by itself, once the listener waits for one", () =>
     Effect.gen(function* () {
       const { gate, layer, state } = yield* makeWorld;

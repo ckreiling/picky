@@ -27,12 +27,12 @@ import { CrateQuery } from "../queries/crate-query.ts";
 import { HistoryQuery } from "../queries/history-query.ts";
 import { AppRoute } from "../routes.ts";
 import { failureText } from "../services/api.ts";
-import { DockHeight } from "../ui/dock-height.ts";
+import { Overlay } from "../ui/overlay.ts";
 import { icon } from "../ui/icon.ts";
 import { firstSize, spellings } from "../ui/names.ts";
 import { RecordShown } from "../ui/record-shown.ts";
 import { SwipeSleeve } from "../ui/swipe.ts";
-import { Before, steeringTo } from "./before.ts";
+import { Before, nextBefore, steeringTo, Undoable, undoDirection, undoThread } from "./before.ts";
 import { evidenceList, laneText, pressingOf, stanceNotice, notice } from "./facts.ts";
 import { discogsLink, listenButton, VideoPanel, WatchButton } from "./listen.ts";
 import { cover, vinyl } from "./sleeve.ts";
@@ -50,7 +50,7 @@ const CratePageMessage = UiSchema.TaggedEnum({
   RequestedUndo: {},
   RequestedAside: {},
   ToggledEvidence: { open: Schema.Boolean },
-  ToggledThread: { thread: ThreadRef, stance: Stance, was: Stance },
+  ToggledThread: { thread: ThreadRef, stance: Stance },
   OpenedVideo: { albumKey: AlbumKey },
   CameUp: { albumKey: Schema.NullOr(AlbumKey) },
   ClosedVideo: {},
@@ -65,7 +65,7 @@ const CratePageMessage = UiSchema.TaggedEnum({
   LeftScreen: {},
   Saved: { notice: Schema.String },
   BroughtBack: { title: Schema.String, verdict: Verdict },
-  Steered: { notice: Schema.String, before: Schema.NullOr(Before) },
+  Steered: { notice: Schema.String, before: Undoable },
   StartedDig: {},
   Failed: { reason: Schema.String, stale: Schema.Boolean },
 });
@@ -113,11 +113,6 @@ export const CratePageNoDeps = Html.component({
       Schema.Struct({ crate: Crate, exit: Exit, gone: Schema.Boolean, saved: Schema.Boolean }),
     ),
     undoing: Schema.Boolean,
-    /**
-     * Whether a change of direction or thread is on its way. The next one waits until the
-     * page shows it, or Undo would go back to what was there before both.
-     */
-    changing: Schema.Boolean,
     /** Which side the record on screen came from. Undo brings one back from where it went. */
     entrance: Schema.Literals(["next", "like", "pass"]),
     /** The record whose player is open. Another tab can change the one on top, which must not start to play. */
@@ -140,7 +135,6 @@ export const CratePageNoDeps = Html.component({
   init: () => ({
     leaving: null,
     undoing: false,
-    changing: false,
     entrance: "next",
     watching: null,
     broken: [],
@@ -196,25 +190,34 @@ export const CratePageNoDeps = Html.component({
       );
     };
 
-    const setThread = (thread: ThreadRef, stance: Stance, done: { notice: string; before: Before | null }) =>
-      $.model.changing
-        ? $.model
-        : $.evolve({ problem: null, changing: true }).run(
-            SetThread.make({ thread, stance }).pipe(
-              Command.match({ onSuccess: () => CratePageMessage.Steered(done), onFailure: failed }),
-              Command.afterRefetch("5 seconds"),
-            ),
-          );
+    /** Without a notice it is an undo, which leaves nothing to take back. */
+    const setThread = (thread: ThreadRef, stance: Stance, notice?: string) =>
+      $.evolve({ problem: null, before: notice === undefined ? null : $.model.before }).run(
+        SetThread.make({ thread, stance }).pipe(
+          Command.match({
+            onSuccess: (change) =>
+              CratePageMessage.Steered({
+                notice: notice ?? "Back to how it was.",
+                before: notice === undefined ? null : undoThread(change),
+              }),
+            onFailure: failed,
+          }),
+        ),
+      );
 
-    const steer = (direction: Direction | null, done: { notice: string; before: Before | null }) =>
-      $.model.changing
-        ? $.model
-        : $.evolve({ problem: null, changing: true }).run(
-            SteerDig.make(steeringTo(direction)).pipe(
-              Command.match({ onSuccess: () => CratePageMessage.Steered(done), onFailure: failed }),
-              Command.afterRefetch("5 seconds"),
-            ),
-          );
+    const steer = (direction: Direction | null, notice?: string) =>
+      $.evolve({ problem: null, before: notice === undefined ? null : $.model.before }).run(
+        SteerDig.make(steeringTo(direction)).pipe(
+          Command.match({
+            onSuccess: (change) =>
+              CratePageMessage.Steered({
+                notice: notice ?? "Back to how it was.",
+                before: notice === undefined ? null : undoDirection(change),
+              }),
+            onFailure: failed,
+          }),
+        ),
+      );
 
     /** The next record comes up once the last one is both saved and out of sight. */
     const depart = (done: { readonly gone?: true; readonly saved?: true }, notice = $.model.notice) => {
@@ -249,11 +252,7 @@ export const CratePageNoDeps = Html.component({
         );
       },
       ToggledEvidence: ({ open }) => $.evolve({ evidenceOpen: open }),
-      ToggledThread: ({ stance, thread, was }) =>
-        setThread(thread, stance, {
-          notice: stanceNotice(thread, stance),
-          before: { _tag: "Thread", thread, stance: was },
-        }),
+      ToggledThread: ({ stance, thread }) => setThread(thread, stance, stanceNotice(thread, stance)),
       OpenedVideo: ({ albumKey }) => (leaving === null ? $.evolve({ watching: albumKey }) : $.model),
       // Coming back to a record later must not start its player again.
       CameUp: ({ albumKey }) =>
@@ -264,18 +263,13 @@ export const CratePageNoDeps = Html.component({
       PressedEscape: () => ($.model.watching === null ? $.model : closeVideo()),
       OpenedTune: () => $.evolve({ tuning: true }),
       ClosedTune: () => $.evolve({ tuning: false }),
-      ClearedDirection: () =>
-        steer(null, {
-          notice: "Back to a little of everything.",
-          before: { _tag: "Direction", direction: crate?.direction ?? null },
-        }),
+      ClearedDirection: () => steer(null, "Back to a little of everything."),
       TookBack: () => {
         const { before } = $.model;
         if (before === null) return $.model;
-        const done = { notice: "Back to how it was.", before: null };
         return before._tag === "Direction"
-          ? steer(before.direction, done)
-          : setThread(before.thread, before.stance, done);
+          ? steer(before.direction)
+          : setThread(before.thread, before.stance);
       },
       RequestedDig: () =>
         $.evolve({ problem: null, notice: "", before: null }).run(
@@ -294,12 +288,12 @@ export const CratePageNoDeps = Html.component({
           entrance: verdict,
           notice: `${shortName(title)} is back.`,
         }),
-      Steered: ({ before, notice }) => $.evolve({ notice, before, tuning: false, changing: false }),
+      Steered: ({ before, notice }) =>
+        $.evolve({ notice, before: nextBefore($.model.before, before), tuning: false }),
       Failed: ({ reason, stale }) => {
         const next = $.evolve({
           leaving: null,
           undoing: false,
-          changing: false,
           notice: "",
           before: null,
           problem: reason,
@@ -354,9 +348,6 @@ export const CratePageNoDeps = Html.component({
         );
     };
 
-    const toggle = (was: Stance) => (thread: ThreadRef, stance: Stance) =>
-      CratePageMessage.ToggledThread({ thread, stance, was });
-
     /**
      * One tick for each record: the latest verdicts, the one on top and all that
      * wait. So it grows when a dig adds some, and shows where the ones asked for are.
@@ -384,23 +375,21 @@ export const CratePageNoDeps = Html.component({
 
     /** How far along the crate is and what just happened. It has its own line, so it never covers anything. */
     const news = (crate: Crate) =>
-      h.div
-        .class("news")
-        .children(
-          h.span.class("mono").children(leftText(crate)),
-          crate.dig.digging &&
-            crate.sleeve !== null &&
-            h.span.key("digging").class("digging").children(h.i(), "Digging for more"),
-          notice(h, model.notice),
-          model.before !== null &&
-            h.button
-              .key("back")
-              .class("link")
-              .attrs({ type: "button", "aria-label": "Undo that change" })
-              .disabled(model.changing)
-              .on("click", CratePageMessage.TookBack())
-              .children("Undo"),
-        );
+      h.div.class("news").children(
+        h.span.class("mono").children(leftText(crate)),
+        crate.dig.digging &&
+          crate.sleeve !== null &&
+          h.span.key("digging").class("digging").children(h.i(), "Digging for more"),
+        notice(h, model.notice),
+        model.before !== null &&
+          h.button
+            .key("back")
+            .class("link")
+            .attrs({ type: "button", "aria-label": "Undo that change" })
+            .disabled(h.isRunning(SteerDig) || h.isRunning(SetThread))
+            .on("click", CratePageMessage.TookBack())
+            .children("Undo"),
+      );
 
     const stage = (crate: Crate, current: NonNullable<Crate["sleeve"]>) => {
       const { release } = current;
@@ -413,7 +402,7 @@ export const CratePageNoDeps = Html.component({
         .filter((trail) => trail.thread.kind !== "style" && !holes.includes(trail))
         .slice(0, 8);
       const onToggle = (thread: ThreadRef, stance: Stance) =>
-        toggle(crate.trails.find((trail) => trail.thread.id === thread.id)?.stance ?? "auto")(thread, stance);
+        CratePageMessage.ToggledThread({ thread, stance });
       return h.section
         .class("stage")
         .attr("aria-label", "The record on top")
@@ -456,7 +445,7 @@ export const CratePageNoDeps = Html.component({
             ),
             h.div
               .class("dock")
-              .onMount(DockHeight({}).pipe(Mount.map(() => Component.noop)))
+              .onMount(Overlay({}).pipe(Mount.map(() => Component.noop)))
               .children(
                 listenButton(h, {
                   release,
@@ -603,7 +592,7 @@ export const CratePageNoDeps = Html.component({
         onClear: CratePageMessage.ClearedDirection(),
         onSkip: CratePageMessage.RequestedAside(),
         onDig: CratePageMessage.RequestedDig(),
-        onUnfollow: (thread) => CratePageMessage.ToggledThread({ thread, stance: "auto", was: "more" }),
+        onUnfollow: (thread) => CratePageMessage.ToggledThread({ thread, stance: "auto" }),
       }),
       crate.sleeve === null ? nothingLeft(crate) : stage(crate, crate.sleeve),
       crate.sleeve !== null &&
@@ -621,8 +610,7 @@ export const CratePageNoDeps = Html.component({
         props: { open: model.tuning, direction: crate.direction },
         onEmit: {
           Closed: () => CratePageMessage.ClosedTune(),
-          Steered: ({ before, notice }) =>
-            CratePageMessage.Steered({ notice, before: { _tag: "Direction", direction: before } }),
+          Steered: ({ before, notice }) => CratePageMessage.Steered({ notice, before }),
         },
       }),
     ];

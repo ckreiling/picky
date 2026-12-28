@@ -144,8 +144,15 @@ export const setThread = implement(
   Effect.fnUntraced(function* ({ stance, thread }) {
     const listeners = yield* ListenerStore;
     const digger = yield* Digger;
-    yield* digger.retune(listeners.setStance(thread, stance), "always");
-    return { thread, stance };
+    const stanceNow = Effect.map(listeners.listener, (listener) => judgementOf(listener).stanceOf(thread));
+    // Pressing what is already chosen is no reason to dig.
+    if ((yield* stanceNow) === stance) return { thread, stance, before: stance };
+    // Read in the same step as the change, so nothing comes in between.
+    const before = yield* digger.retune(
+      Effect.tap(stanceNow, () => listeners.setStance(thread, stance)),
+      "always",
+    );
+    return { thread, stance, before };
   }),
 );
 
@@ -158,8 +165,15 @@ export const steerDig = implement(
         ? null
         : { text, scope, reading: readDirection(text), ...(votesLeft !== undefined && { votesLeft }) };
     const digger = yield* Digger;
-    yield* digger.retune(listeners.steer(direction), "always");
-    return { direction: (yield* listeners.listener).direction };
+    const directionNow = Effect.map(listeners.listener, (listener) => listener.direction);
+    return yield* digger.retune(
+      Effect.gen(function* () {
+        const before = yield* directionNow;
+        yield* listeners.steer(direction);
+        return { direction: yield* directionNow, before };
+      }),
+      "always",
+    );
   }),
 );
 

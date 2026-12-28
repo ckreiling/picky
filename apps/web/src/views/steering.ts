@@ -2,12 +2,11 @@ import type { Crate, Direction, Follow, ThreadRef } from "@picky/contracts";
 import { shortName } from "@picky/contracts";
 import type { Html } from "effect/ui/html";
 
-import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/icon.ts";
 import { briefText } from "./direction.ts";
 
-/** How many followed threads the panel lists. The rest are on the Taste page. */
-const MOST_LISTED = 3;
+/** How many followed threads the panel lists at once. The rest is one press away. */
+const MOST_LISTED = 2;
 
 const waitingText = (count: number) => (count === 0 ? "" : `${count} waiting`);
 
@@ -56,6 +55,12 @@ export const followAnswer = ({ here, waiting }: Follow, { sleeve }: Crate): Answ
   return { fits: false, text: "None in the crate yet" };
 };
 
+/** What the closed part of the list holds, without hiding that this record is on one of them. */
+const restText = (rest: ReadonlyArray<Follow>) => {
+  const here = rest.filter((follow) => follow.here).length;
+  return `${rest.length} more you follow${here === 0 ? "" : `, ${here} on this record`}`;
+};
+
 /** What the listener asked for, each request with its own answer, and the ways out. */
 export const steeringPanel = <M>(
   h: Html.H<M>,
@@ -76,9 +81,26 @@ export const steeringPanel = <M>(
   const answered = directionAnswer(crate);
   const quiet = quietText(direction);
   // Those on the record in view come first, so what is said about it is never hidden.
-  const listed = following.toSorted((a, b) => Number(b.here) - Number(a.here)).slice(0, MOST_LISTED);
+  const sorted = following.toSorted((a, b) => Number(b.here) - Number(a.here));
+  const rest = sorted.slice(MOST_LISTED);
   const verdict = ({ fits, text }: Answer) =>
     h.span.class(fits ? "answer fits" : "answer").children(fits && icon(h, "check"), h.span(text));
+
+  const followed = (follow: Follow) =>
+    h.li
+      .key(follow.thread.id)
+      .class("follow")
+      .children(
+        h.span
+          .class("follow-name")
+          .children("Following ", h.strong.attr("dir", "auto").children(follow.thread.name)),
+        h.button
+          .class("link")
+          .attrs({ type: "button", "aria-label": `Stop following ${follow.thread.name}` })
+          .on("click", options.onUnfollow(follow.thread))
+          .children("Stop"),
+        verdict(followAnswer(follow, crate)),
+      );
 
   /** The way to what was asked for, when the record on top is something else. */
   const onward = () =>
@@ -130,35 +152,20 @@ export const steeringPanel = <M>(
             quiet !== "" && h.p.key("quiet").children(quiet),
             isSeeking(direction) && onward(),
           ),
-      listed.length > 0 &&
+      following.length > 0 &&
         h.div
           .key("following")
           .class("request")
           .children(
-            h.ul.children(
-              listed.map((follow) =>
-                h.li
-                  .key(follow.thread.id)
-                  .class("follow")
-                  .children(
-                    h.span
-                      .class("follow-name")
-                      .children("Following ", h.strong.attr("dir", "auto").children(follow.thread.name)),
-                    h.button
-                      .class("link")
-                      .attrs({ type: "button", "aria-label": `Stop following ${follow.thread.name}` })
-                      .on("click", options.onUnfollow(follow.thread))
-                      .children("Stop"),
-                    verdict(followAnswer(follow, crate)),
-                  ),
-              ),
-            ),
-            following.length > listed.length &&
-              h.a
+            h.ul.children(sorted.slice(0, MOST_LISTED).map(followed)),
+            rest.length > 0 &&
+              h.details
                 .key("rest")
-                .class("link")
-                .attr("href", AppRoute.Taste.href())
-                .children(`${following.length - listed.length} more you follow`),
+                .class("rest")
+                .children(
+                  h.summary.class("link").children(restText(rest)),
+                  h.ul.children(rest.map(followed)),
+                ),
             !isSeeking(direction) && onward(),
           ),
     );

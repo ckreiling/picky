@@ -313,23 +313,24 @@ describe("the pace of background work", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("gets its turn, however steadily the listener asks for more", () => {
+  it.effect("gets its turn, however much the listener asks for", () => {
     const { layer, sent } = scripted((_, count) => json({ ...release, id: count }));
     return Effect.gen(function* () {
-      const asking = yield* Effect.forkChild(
-        Effect.forEach(
-          Array.from({ length: 240 }, (_, index) => index + 1000),
-          (id) => Effect.andThen(lookUpMany(id, 1), Effect.sleep("1250 millis")),
-          { discard: true },
-        ),
-      );
-      yield* TestClock.adjust("45 seconds");
+      // More than Discogs allows, so there is always someone in the queue.
+      const asking = yield* Effect.forkChild(lookUpMany(1000, 1000));
+      yield* TestClock.adjust("5 seconds");
       const dig = yield* Effect.forkChild(
         lookUpMany(100, 2).pipe(Effect.provideService(InBackground, yield* Latch.make(false))),
       );
-      yield* TestClock.adjust("150 seconds");
+      const counts = Array.of<number>();
+      for (let second = 0; second < 240; second += 1) {
+        yield* TestClock.adjust("1 second");
+        counts.push(sent.length);
+      }
       yield* Fiber.join(dig);
-      assert.isAtMost(sent.length, 54 * 4);
+      counts.slice(60).forEach((count, second) => {
+        assert.isAtMost(count - (counts[second] ?? 0), 54);
+      });
       yield* Fiber.interrupt(asking);
     }).pipe(Effect.provide(layer));
   });

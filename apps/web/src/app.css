@@ -335,7 +335,7 @@ label.outlined:has(:focus-visible) {
   flex: 1;
   max-width: 34px;
   height: 4px;
-  background: #b9b39f;
+  background: #8f8a78;
   border-radius: 2px;
 }
 
@@ -347,11 +347,11 @@ label.outlined:has(:focus-visible) {
 }
 
 .meter .like {
-  background: var(--orange);
+  background: #e8512a;
 }
 
 .meter .pass {
-  background: #8b877a;
+  background: #5f5b50;
 }
 
 .meter .now {
@@ -365,8 +365,9 @@ label.outlined:has(:focus-visible) {
   background: #d94a1e;
 }
 
+/* Set aside: lower than the rest. */
 .meter .later {
-  opacity: 0.5;
+  height: 2px;
 }
 
 .news {
@@ -441,6 +442,31 @@ label.outlined:has(:focus-visible) {
   flex: none;
 }
 
+/* The listener's own words can be long. All of them are on the Taste page. */
+.request-line strong,
+.request-reading,
+.follow-name,
+.onward p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.request-reading {
+  -webkit-line-clamp: 1;
+}
+
+.rest summary {
+  width: fit-content;
+  margin-top: 6px;
+  cursor: pointer;
+}
+
+.rest[open] summary {
+  margin-bottom: 6px;
+}
+
 .answer {
   display: inline-flex;
   gap: 5px;
@@ -490,7 +516,16 @@ label.outlined:has(:focus-visible) {
   grid-template-columns: 54% 41%;
   gap: 5%;
   align-items: start;
+  scroll-margin-top: 14px;
   margin: clamp(18px, 3.4vh, 40px) 0 clamp(22px, 4vh, 44px);
+}
+
+/* Beside the record, a long list of requests must not push the buttons out of the window. */
+@media (width > 800px) {
+  .steering {
+    max-height: max(120px, calc(100svh - 470px));
+    overflow-y: auto;
+  }
 }
 
 /*
@@ -1177,6 +1212,20 @@ label.outlined:has(:focus-visible) {
  */
 .toast {
   min-height: 24px;
+}
+
+/* What gets the focus stops above it. */
+:root:has(.shown) {
+  scroll-padding-bottom: calc(var(--overlay, 46px) + 30px);
+}
+
+.shown > p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shown > .link {
+  flex: none;
 }
 
 .shown {
@@ -1911,11 +1960,11 @@ dialog::backdrop {
 @media (width <= 800px), (height <= 620px) {
   /* What gets the focus stops above them, and so does the end of the page. */
   :root:has(.dock) {
-    scroll-padding-bottom: calc(var(--dock, 122px) + 26px);
+    scroll-padding-bottom: calc(var(--overlay, 122px) + 26px);
   }
 
   .crate:has(.dock) {
-    padding-bottom: calc(var(--dock, 122px) + 14px);
+    padding-bottom: calc(var(--overlay, 122px) + 14px);
   }
 
   .dock,

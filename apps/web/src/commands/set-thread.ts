@@ -10,4 +10,6 @@ export class SetThread extends UiRpc.CommandService<SetThread>()("taste/SetThrea
   client: Api,
   tag: "setThread",
   invalidates: () => [ListenerTag],
+  // In the order they were pressed, so the last one is also the one that Undo takes back.
+  mode: "queue",
 }) {}

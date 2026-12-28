@@ -8,7 +8,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 import { CastVote } from "../src/commands/cast-vote.ts";
 import { Refresh } from "../src/commands/refresh.ts";
 import { SetThread } from "../src/commands/set-thread.ts";
-import { DockHeight } from "../src/ui/dock-height.ts";
+import { Overlay } from "../src/ui/overlay.ts";
 import { RecordShown } from "../src/ui/record-shown.ts";
 import { SwipeSleeve } from "../src/ui/swipe.ts";
 import { CratePage, CratePageNoDeps } from "../src/views/crate-page.ts";
@@ -39,7 +39,7 @@ const opened = Effect.gen(function* () {
     .loaded("crate", crateAt(0))
     .loaded("history", noVotes)
     .expectMount(swipe)
-    .expectMount(DockHeight({}))
+    .expectMount(Overlay({}))
     .mounted(RecordShown, keyAt(0));
 });
 
@@ -58,7 +58,7 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(0, { sleeve: { ...sleeve, release } }))
         .loaded("history", noVotes)
         .expectMount(swipe)
-        .expectMount(DockHeight({}))
+        .expectMount(Overlay({}))
         .mounted(RecordShown, keyAt(0));
       s.expect(Locator.text("Brasilian Skies")).toExist();
       s.expect(Locator.text("ブラジリアン・スカイズ")).toExist();
@@ -75,7 +75,7 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(0))
         .loaded("history", noVotes)
         .expectMount(swipe)
-        .expectMount(DockHeight({}))
+        .expectMount(Overlay({}))
         .mounted(RecordShown, keyAt(0));
       s.expect(heading("First")).toExist().expect(undo).toBeDisabled();
     }),
@@ -157,7 +157,7 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(2)).mounted(RecordShown, { albumKey: null });
       s.loaded("crate", crateAt(0))
         .expectMount(swipe)
-        .expectMount(DockHeight({}))
+        .expectMount(Overlay({}))
         .mounted(RecordShown, keyAt(0));
       s.expect(watch).toExist();
     }),
@@ -179,7 +179,7 @@ describe("CratePage, without a service", () => {
       )
         .loaded("history", noVotes)
         .expectMount(swipe)
-        .expectMount(DockHeight({}))
+        .expectMount(Overlay({}))
         .mounted(RecordShown, keyAt(0));
       s.expect(Locator.text("33 to go · 2 you asked for")).toExist();
       s.expect(Locator.text("+2")).toExist();
@@ -187,7 +187,7 @@ describe("CratePage, without a service", () => {
     }),
   );
 
-  it.effect("says what a thread is when it is turned down, and takes one change at a time", () =>
+  it.effect("says what a thread is when it is turned down, and takes back only the last change", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CratePageNoDeps, {});
       const [style, player] = crateAt(0).trails;
@@ -195,18 +195,20 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(0, { trails: [style, { ...player, stance: "pause" }] }))
         .loaded("history", noVotes)
         .expectMount(swipe)
-        .expectMount(DockHeight({}))
+        .expectMount(Overlay({}))
         .mounted(RecordShown, keyAt(0));
       const paused = button("Ada Null: Pause. Leave it to your votes again");
       s.expect(paused).toExist().expect(button("Follow Ada Null")).toBeAbsent();
-      s.click(button("More Dub"));
-      const count = s.pending.length;
-      // Until the page shows the first change, Undo would not know what the second one replaced.
-      s.keepPending(SetThread).click(paused);
-      assert.strictEqual(s.pending.length, count);
-      s.resolve(SetThread, { thread: style.thread, stance: "more" });
+      // Two quick changes: the page still shows the first state, and Undo goes back to the one between.
+      s.click(button("More Dub")).keepPending(SetThread).click(paused);
+      s.resolve(SetThread, { thread: style.thread, stance: "more", before: "auto" });
+      s.resolve(SetThread, { thread: player.thread, stance: "auto", before: "less" });
       s.loaded("crate", crateAt(0)).loaded("history", noVotes);
-      s.expect(button("Undo that change")).toBeEnabled();
+      s.click(button("Undo that change"));
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, { thread: player.thread, stance: "less" });
+      s.resolve(SetThread, { thread: player.thread, stance: "less", before: "auto" });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.expect(button("Undo that change")).toBeAbsent();
     }),
   );
 

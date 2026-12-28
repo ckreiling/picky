@@ -120,9 +120,9 @@ The page has three routes in the URL's hash: the crate, the likes and the taste.
 
 `Crate.steering` answers the direction and each followed thread apart, because a record can fit one and not the other. `Crate.ahead` has one entry for each waiting record, in order, and the bar at the top draws them.
 
-"Listen" and the votes are one dock. It stays at the bottom of a phone or a low window, and under the sleeve on a wide one, where it covers the lower part of the picture if the window is not high enough. At the bottom, `DockHeight` tells the CSS how high it is, so the end of the page and whatever has the focus stop above it.
+"Listen" and the votes are one dock. It stays at the bottom of a phone or a low window, and under the sleeve on a wide one, where it covers the lower part of the picture if the window is not high enough. At the bottom, `Overlay` tells the CSS how high it is, so the end of the page and whatever has the focus stop above it.
 
-A change of direction or of a thread waits for the one before it, until the page shows that one. Otherwise Undo would skip a step.
+The service answers a change of direction or of a thread with what it replaced, read in the same step, and the page keeps that for Undo. What the page shows can be older than the change before it.
 
 The page talks to the service only through the RPC client in `apps/web/src/services/api.ts`. Queries read, commands write, and each command names the queries it makes stale. The service sends a strict content security policy and refuses requests that another website makes.
 
