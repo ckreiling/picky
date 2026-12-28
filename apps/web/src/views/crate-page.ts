@@ -78,8 +78,8 @@ const CratePageMessage = UiSchema.TaggedEnum({
   TookBack: {},
   RequestedDig: {},
   LeftScreen: {},
-  Saved: { notice: Schema.String },
-  BroughtBack: { title: Schema.String, verdict: Verdict },
+  Saved: { notice: Schema.String, since: Schema.Int },
+  BroughtBack: { title: Schema.String, verdict: Verdict, since: Schema.Int },
   AskedTune: { text: Schema.NullOr(Schema.String), scope: DirectionScope },
   Changed,
   Refused,
@@ -164,6 +164,7 @@ export const CratePageNoDeps = Html.component({
     const crate = lastCrate($.queries.crate);
     // One decision at a time. Keys, buttons and swipes all wait for it.
     const isBusy = leaving !== null || $.model.undoing;
+    const since = $.model.changes.sent;
 
     /** Sends the record on top away and saves why. The page waits for both. */
     const leave = (exit: Exit) => {
@@ -185,7 +186,8 @@ export const CratePageNoDeps = Html.component({
           gone,
           SetAside.make({ albumKey }).pipe(
             Command.match({
-              onSuccess: () => CratePageMessage.Saved({ notice: `${title} waits at the back of the crate.` }),
+              onSuccess: () =>
+                CratePageMessage.Saved({ notice: `${title} waits at the back of the crate.`, since }),
               onFailure: failed,
             }),
             Command.afterRefetch("5 seconds"),
@@ -196,7 +198,7 @@ export const CratePageNoDeps = Html.component({
         gone,
         CastVote.make({ albumKey, verdict: exit }).pipe(
           Command.match({
-            onSuccess: () => CratePageMessage.Saved({ notice: `${verdictText[exit]} ${title}.` }),
+            onSuccess: () => CratePageMessage.Saved({ notice: `${verdictText[exit]} ${title}.`, since }),
             onFailure: failed,
           }),
           Command.afterRefetch("5 seconds"),
@@ -236,10 +238,17 @@ export const CratePageNoDeps = Html.component({
       RequestedUndo: () => {
         const last = latestVote($.queries.history);
         if (isBusy || last === undefined) return $.model;
-        return $.evolve({ undoing: true, problem: null, changes: said($.model.changes, "") }).run(
+        // The record comes back with the refetch, before the answer does.
+        return $.evolve({
+          undoing: true,
+          hasMoved: true,
+          problem: null,
+          changes: said($.model.changes, ""),
+        }).run(
           UndoVote.make({ voteId: last.voteId }).pipe(
             Command.match({
-              onSuccess: () => CratePageMessage.BroughtBack({ title: last.title, verdict: last.verdict }),
+              onSuccess: () =>
+                CratePageMessage.BroughtBack({ title: last.title, verdict: last.verdict, since }),
               onFailure: failed,
             }),
             Command.afterRefetch("5 seconds"),
@@ -273,15 +282,14 @@ export const CratePageNoDeps = Html.component({
         ),
       StartedDig: () => $.model,
       LeftScreen: () => depart({ gone: true }),
-      Saved: ({ notice }) => depart({ saved: true }, said($.model.changes, notice)),
-      BroughtBack: ({ title, verdict }) =>
+      Saved: ({ notice, since }) => depart({ saved: true }, said($.model.changes, notice, since)),
+      BroughtBack: ({ since, title, verdict }) =>
         $.evolve({
           undoing: false,
           watching: null,
           evidenceOpen: false,
           entrance: verdict,
-          hasMoved: true,
-          changes: said($.model.changes, `${shortName(title)} is back.`),
+          changes: said($.model.changes, `${shortName(title)} is back.`, since),
         }),
       Changed: (done) => $.evolve({ changes: answer($.model.changes, done) }),
       Refused: (refusal) => $.evolve(refuse($.model.changes, refusal)),

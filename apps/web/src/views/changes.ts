@@ -52,8 +52,12 @@ export const noChanges: Changes = {
   refusal: null,
 };
 
-/** Something else happened. There is no undo next to it. */
-export const said = (changes: Changes, notice: string): Changes => ({ ...changes, notice, before: null });
+/**
+ * Something else happened. There is no undo next to it. `since` is the last
+ * change sent when it began: a change made after that is newer and stays.
+ */
+export const said = (changes: Changes, notice: string, since = changes.sent): Changes =>
+  changes.sent > since ? changes : { ...changes, notice, before: null };
 
 export const openTune = (changes: Changes): Changes => ({
   ...changes,

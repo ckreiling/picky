@@ -234,6 +234,25 @@ describe("CratePage, without a service", () => {
     }),
   );
 
+  it.effect("keeps a change made after a vote next to Undo when the vote is answered late", () =>
+    Effect.gen(function* () {
+      const s = yield* opened;
+      const [style] = crateAt(0).trails;
+      assert(style !== undefined);
+      s.click(like)
+        .keepPending(CastVote)
+        .keepPending(HtmlCommand.WaitForAnimations)
+        .click(button("More Dub"));
+      s.keepPending(CastVote).keepPending(HtmlCommand.WaitForAnimations);
+      s.resolve(SetThread, { thread: style.thread, stance: "more", before: "auto" });
+      s.resolve(HtmlCommand.WaitForAnimations, { found: true });
+      s.resolve(CastVote, earlierVote);
+      s.loaded("crate", crateAt(1)).loaded("history", noVotes);
+      s.expectMount(swipe).mounted(RecordShown, keyAt(1));
+      s.expect(button("Undo that change")).toExist();
+    }),
+  );
+
   it.effect("tells digging, a failed dig and a finished crate apart", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CratePageNoDeps, {});

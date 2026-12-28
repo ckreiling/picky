@@ -20,6 +20,7 @@ import { SteerDig } from "../commands/steer-dig.ts";
 import { TasteQuery } from "../queries/taste-query.ts";
 import { failureText } from "../services/api.ts";
 import { icon } from "../ui/icon.ts";
+import { InView } from "../ui/in-view.ts";
 import { Overlay } from "../ui/overlay.ts";
 import {
   answer,
@@ -33,7 +34,6 @@ import {
   openTune,
   refuse,
   Refused,
-  said,
   send,
   undoOf,
 } from "./changes.ts";
@@ -52,7 +52,7 @@ const TastePageMessage = UiSchema.TaggedEnum({
   ToggledAll: {},
   OpenedTune: {},
   ClosedTune: {},
-  Noted: { notice: Schema.String },
+  CollectionChanged: { notice: Schema.String },
   AskedTune: { text: Schema.NullOr(Schema.String), scope: DirectionScope },
   Changed,
   Refused,
@@ -93,6 +93,12 @@ const stanceMeaning: Record<Stance, string> = {
   pause: "Paused. No records like this, until you change it.",
 };
 
+/** Only a style is tried elsewhere. Anything else that was once chosen to explore just ranks a little higher. */
+const meaningOf = ({ stance, thread }: Thread) =>
+  stance === "explore" && thread.kind !== "style"
+    ? "Exploring. Records like this come a little sooner, until you stop."
+    : stanceMeaning[stance];
+
 /**
  * The choices for a thread. Exploring tries a style in other countries, which
  * means nothing for a player or a label, so those only show it when it was chosen.
@@ -130,13 +136,15 @@ export const TastePageNoDeps = Html.component({
     all: Schema.Boolean,
     /** Whether a collection is being read or forgotten. */
     collecting: Schema.Boolean,
+    /** How that went. It shows next to the file picker, apart from the changes and their Undo. */
+    collected: Schema.NullOr(Schema.Struct({ text: Schema.String, isProblem: Schema.Boolean })),
     changes: Changes,
     problem: Schema.NullOr(Schema.String),
   }),
   message: TastePageMessage,
   queries: { taste: { query: TasteQuery, args: () => ({}) } },
 }).make({
-  init: () => ({ all: false, collecting: false, changes: noChanges, problem: null }),
+  init: () => ({ all: false, collecting: false, collected: null, changes: noChanges, problem: null }),
   update: ($, message) => {
     const change = (change: Change, notice: string | null, from: "page" | "dialog" = "page") => {
       const changes = send($.model.changes, from);
@@ -159,13 +167,13 @@ export const TastePageNoDeps = Html.component({
       ChoseFiles: ({ files: [file] }) =>
         file === undefined
           ? $.model
-          : $.evolve({ problem: null, collecting: true }).run(ReadExport.make({ file })),
+          : $.evolve({ collected: null, collecting: true }).run(ReadExport.make({ file })),
       ReadFile: ({ csv }) =>
         $.run(
           ImportCollection.make({ csv }).pipe(
             Command.match({
               onSuccess: ({ owned, skippedRows }) =>
-                TastePageMessage.Noted({
+                TastePageMessage.CollectionChanged({
                   notice: `Picky will skip the ${plural(owned, "record", "records")} you own.${
                     skippedRows === 0 ? "" : ` ${plural(skippedRows, "row", "rows")} could not be read.`
                   }`,
@@ -175,10 +183,11 @@ export const TastePageNoDeps = Html.component({
           ),
         ),
       RequestedForget: () =>
-        $.evolve({ problem: null, collecting: true }).run(
+        $.evolve({ collected: null, collecting: true }).run(
           ForgetCollection.make({}).pipe(
             Command.match({
-              onSuccess: () => TastePageMessage.Noted({ notice: "Your collection is forgotten." }),
+              onSuccess: () =>
+                TastePageMessage.CollectionChanged({ notice: "Your collection is forgotten." }),
               onFailure: failed,
             }),
           ),
@@ -187,11 +196,12 @@ export const TastePageNoDeps = Html.component({
       OpenedTune: () => $.evolve({ changes: openTune($.model.changes) }),
       ClosedTune: () => $.evolve({ changes: closeTune($.model.changes) }),
       AskedTune: (to) => change({ _tag: "Direction", to }, turnedText(to.text), "dialog"),
-      Noted: ({ notice }) => $.evolve({ collecting: false, changes: said($.model.changes, notice) }),
+      CollectionChanged: ({ notice }) =>
+        $.evolve({ collecting: false, collected: { text: notice, isProblem: false } }),
       Changed: (done) => $.evolve({ changes: answer($.model.changes, done) }),
       Refused: (refusal) => $.evolve(refuse($.model.changes, refusal)),
-      // What was changed before still stands, and so does its undo.
-      CollectionFailed: ({ reason }) => $.evolve({ collecting: false, problem: reason }),
+      CollectionFailed: ({ reason }) =>
+        $.evolve({ collecting: false, collected: { text: reason, isProblem: true } }),
     });
   },
   view: (h, model) => {
@@ -203,8 +213,7 @@ export const TastePageNoDeps = Html.component({
           h.div(
             h.p.class("mono").children(kindText[entry.thread.kind]),
             h.h3.attr("dir", "auto").children(entry.thread.name),
-            stanceMeaning[entry.stance] !== "" &&
-              h.p.key("means").class("thread-means").children(stanceMeaning[entry.stance]),
+            meaningOf(entry) !== "" && h.p.key("means").class("thread-means").children(meaningOf(entry)),
             reasons(entry) !== "" && h.p.key("why").class("thread-why").children(reasons(entry)),
           ),
           h.div
@@ -317,26 +326,36 @@ export const TastePageNoDeps = Html.component({
                 ? "Give Picky your Discogs collection export and it skips those records. The whole file goes to your own Picky service, which keeps only the artist, title, label and release id of each record."
                 : `Picky skips the ${plural(taste.owned, "record", "records")} from your export, and takes them as a hint of what you know.`,
             ),
-            h.div.class("panel-actions").children(
-              h.label.class("outlined").children(
-                model.collecting
-                  ? "One moment…"
-                  : taste.owned === 0
-                    ? "Choose the export (CSV)"
-                    : "Replace it",
-                h.input
-                  .class("visually-hidden")
-                  .attrs({ type: "file", accept: ".csv,text/csv" })
-                  .value("")
-                  .on("change", ({ files }) => TastePageMessage.ChoseFiles({ files: [...files] })),
+            model.collected !== null &&
+              h.p
+                .key("collected")
+                .class(model.collected.isProblem ? "collected problem" : "collected thread-means")
+                .attr("role", model.collected.isProblem ? "alert" : "status")
+                .onMount(InView({}).pipe(Mount.map(() => Component.noop)))
+                .children(model.collected.text),
+            h.div
+              .key("actions")
+              .class("panel-actions")
+              .children(
+                h.label.class("outlined").children(
+                  model.collecting
+                    ? "One moment…"
+                    : taste.owned === 0
+                      ? "Choose the export (CSV)"
+                      : "Replace it",
+                  h.input
+                    .class("visually-hidden")
+                    .attrs({ type: "file", accept: ".csv,text/csv" })
+                    .value("")
+                    .on("change", ({ files }) => TastePageMessage.ChoseFiles({ files: [...files] })),
+                ),
+                taste.owned > 0 &&
+                  h.button
+                    .class("link")
+                    .attr("type", "button")
+                    .on("click", TastePageMessage.RequestedForget())
+                    .children("Forget it"),
               ),
-              taste.owned > 0 &&
-                h.button
-                  .class("link")
-                  .attr("type", "button")
-                  .on("click", TastePageMessage.RequestedForget())
-                  .children("Forget it"),
-            ),
           ),
         TuneDialog(h, {
           key: `tune-${model.changes.opened}`,

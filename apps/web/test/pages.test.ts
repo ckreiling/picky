@@ -232,11 +232,15 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
       yield* play.click(button("Less"));
       yield* play.click(button("Undo that change"));
       yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
+      yield* play.click(button("Less"));
       const file = new File(["release_id,Artist,Title\n1,A,B"], "collection.csv", { type: "text/csv" });
       yield* play.change(HtmlLocator.label("Choose the export (CSV)"), { files: [file] });
-      yield* play.expect(HtmlLocator.role("status")).toHaveText("Picky will skip the 1 record you own.");
+      yield* play.expect(Locator.text("Picky will skip the 1 record you own.")).toExist();
       yield* play.click(button("Forget it"));
-      yield* play.expect(HtmlLocator.role("status")).toHaveText("Your collection is forgotten.");
+      yield* play.expect(Locator.text("Your collection is forgotten.")).toExist();
+      // That leaves the last change and its undo alone.
+      yield* play.click(button("Undo that change"));
+      yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
     }),
   );
 });

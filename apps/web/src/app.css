@@ -1517,6 +1517,11 @@ label.outlined:has(:focus-visible) {
   color: var(--ink);
 }
 
+/* The file picker below it stays in sight too, to try again. */
+.collected {
+  scroll-margin-bottom: 64px;
+}
+
 .thread > .outlined {
   flex: none;
 }
