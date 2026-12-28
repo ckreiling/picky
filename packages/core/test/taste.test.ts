@@ -154,6 +154,37 @@ describe("a direction in plain words", () => {
   });
 });
 
+describe("many followed threads", () => {
+  it("take turns, and the newest is always looked for", () => {
+    const stances = ["Dub", "Modal", "Samba", "Folk", "Cumbia"].map((name) => ({
+      thread: { id: `style:${name.toLowerCase()}`, kind: "style" as const, name },
+      stance: "more" as const,
+    }));
+    const searched = [0, 1].map((digs) => {
+      const following = listener({ stances, digs });
+      return planDig(following, judgementOf(following)).flatMap(({ lane, thread }) =>
+        lane === "asked" && thread !== undefined ? [thread.name] : [],
+      );
+    });
+    assert.deepStrictEqual(searched, [
+      ["Dub", "Modal", "Samba"],
+      ["Dub", "Folk", "Cumbia"],
+    ]);
+  });
+
+  it("do so when they are explored as well", () => {
+    const stances = ["Dub", "Modal", "Samba"].map((name) => ({
+      thread: { id: `style:${name.toLowerCase()}`, kind: "style" as const, name },
+      stance: "explore" as const,
+    }));
+    const explored = [0, 1].flatMap((digs) => {
+      const exploring = listener({ stances, digs });
+      return planDig(exploring, judgementOf(exploring)).map(({ thread }) => thread?.name);
+    });
+    assert.includeMembers(explored, ["Dub", "Modal", "Samba"]);
+  });
+});
+
 describe("a style with a refusal in its name", () => {
   it("is asked for, and can still be refused", () => {
     for (const text of ["No Wave from Japan", "no-wave, japanese"]) {

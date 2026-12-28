@@ -6,8 +6,11 @@ import { readDirection } from "./direction.ts";
 import { implement } from "./implement.ts";
 import { CrateStore, Digger, ListenerStore, PickyAgent, ReleaseCatalog, ServiceInfo } from "./ports.ts";
 import { judgementOf, threadsFor, trailsOf } from "./taste.ts";
+import { isOn } from "./threads.ts";
 
 const DEFAULT_SEARCH_LIMIT = 5;
+/** How many earlier directions to offer again. */
+const MOST_EARLIER = 5;
 
 export const openCrate = implement(
   Contracts.openCrate,
@@ -33,11 +36,18 @@ export const openCrate = implement(
           ? null
           : { artist: next.release.artist, title: next.release.title, coverUrl: next.release.coverUrl },
       steering: {
-        following: listener.stances.filter(({ stance }) => stance === "more").map(({ thread }) => thread),
+        following: listener.stances
+          .filter(({ stance }) => stance === "more")
+          .map(({ thread }) => ({
+            thread,
+            here: crate.sleeve !== null && isOn(crate.sleeve.release, thread),
+            waiting: behind.filter(({ release }) => isOn(release, thread)).length,
+          })),
         currentFits: current !== undefined && judgement.answers(current),
         nextFits: next !== undefined && judgement.answers(next),
         waiting: behind.filter((sleeve) => judgement.answers(sleeve)).length,
       },
+      ahead: behind.map((sleeve) => (sleeve.isAside ? "later" : judgement.fits(sleeve) ? "asked" : "open")),
       direction: listener.direction,
       dig: yield* digger.status,
     };
@@ -119,6 +129,9 @@ export const readTaste = implement(
       mode,
       threads: threadsFor(listener),
       direction: listener.direction,
+      earlier: (yield* listeners.earlierDirections)
+        .filter(({ text }) => text.toLowerCase() !== listener.direction?.text.toLowerCase())
+        .slice(0, MOST_EARLIER),
       owned: listener.owned.length,
       liked: count("like"),
       passed: count("pass"),
@@ -131,8 +144,15 @@ export const setThread = implement(
   Effect.fnUntraced(function* ({ stance, thread }) {
     const listeners = yield* ListenerStore;
     const digger = yield* Digger;
-    yield* digger.retune(listeners.setStance(thread, stance), "always");
-    return { thread, stance };
+    const stanceNow = Effect.map(listeners.listener, (listener) => judgementOf(listener).stanceOf(thread));
+    // Pressing what is already chosen is no reason to dig.
+    if ((yield* stanceNow) === stance) return { thread, stance, before: stance };
+    // Read in the same step as the change, so nothing comes in between.
+    const before = yield* digger.retune(
+      Effect.tap(stanceNow, () => listeners.setStance(thread, stance)),
+      "always",
+    );
+    return { thread, stance, before };
   }),
 );
 
@@ -145,8 +165,23 @@ export const steerDig = implement(
         ? null
         : { text, scope, reading: readDirection(text), ...(votesLeft !== undefined && { votesLeft }) };
     const digger = yield* Digger;
-    yield* digger.retune(listeners.steer(direction), "always");
-    return { direction: (yield* listeners.listener).direction };
+    const directionNow = Effect.map(listeners.listener, (listener) => listener.direction);
+    const current = yield* directionNow;
+    // The same words again, with nothing used of the votes they last for: a second press, not a wish.
+    const isSame =
+      current?.text === (text ?? undefined) &&
+      (current === null ||
+        (current.scope === scope &&
+          current.votesLeft === (scope === "lasting" ? null : (votesLeft ?? Contracts.CRATE_VOTES))));
+    if (isSame) return { direction: current, before: current };
+    return yield* digger.retune(
+      Effect.gen(function* () {
+        const before = yield* directionNow;
+        yield* listeners.steer(direction);
+        return { direction: yield* directionNow, before };
+      }),
+      "always",
+    );
   }),
 );
 

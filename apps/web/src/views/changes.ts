@@ -1,0 +1,176 @@
+import { Direction, type setThread, type steerDig, Stance, ThreadRef } from "@picky/contracts";
+import { Schema } from "effect";
+import { Command } from "effect/ui";
+
+import { SetThread } from "../commands/set-thread.ts";
+import { SteerDig } from "../commands/steer-dig.ts";
+import { failureText } from "../services/api.ts";
+
+/** How a request was before the listener changed it, so that one press puts it back. */
+const Before = Schema.Union([
+  Schema.TaggedStruct("Direction", { direction: Schema.NullOr(Direction) }),
+  Schema.TaggedStruct("Thread", { thread: ThreadRef, stance: Stance }),
+]);
+type Before = typeof Before.Type;
+
+/** What the listener asks for: another direction, or more or less of a thread. */
+export type Change =
+  | { readonly _tag: "Direction"; readonly to: typeof steerDig.input.Type }
+  | { readonly _tag: "Thread"; readonly thread: ThreadRef; readonly stance: Stance };
+
+/**
+ * The changes of taste a page sends, with what it says about the last one. One
+ * page owns all of them, also those from its dialog, so that a late answer
+ * never takes the place of a newer one.
+ */
+export const Changes = Schema.Struct({
+  /** Each change has a number. This is the last one sent. */
+  sent: Schema.Int,
+  /** The newest one that changed something and was answered. */
+  heard: Schema.Int,
+  /** What just happened, and what Undo next to it goes back to. They only change together. */
+  notice: Schema.String,
+  before: Schema.NullOr(Before),
+  /** Whether the dialog is open, and how often it was opened, so that each time it starts empty. */
+  tuning: Schema.Boolean,
+  opened: Schema.Int,
+  /** The change that the open dialog waits for. */
+  submitted: Schema.NullOr(Schema.Int),
+  /** Why the dialog's change was refused. */
+  refusal: Schema.NullOr(Schema.String),
+});
+export type Changes = typeof Changes.Type;
+
+export const noChanges: Changes = {
+  sent: 0,
+  heard: 0,
+  notice: "",
+  before: null,
+  tuning: false,
+  opened: 0,
+  submitted: null,
+  refusal: null,
+};
+
+/**
+ * Something else happened. There is no undo next to it. `since` is the last
+ * change sent when it began: a change made after that is newer and stays.
+ */
+export const said = (changes: Changes, notice: string, since = changes.sent): Changes =>
+  changes.sent > since ? changes : { ...changes, notice, before: null };
+
+export const openTune = (changes: Changes): Changes => ({
+  ...changes,
+  tuning: true,
+  opened: changes.opened + 1,
+  submitted: null,
+  refusal: null,
+});
+
+export const closeTune = (changes: Changes): Changes => ({
+  ...changes,
+  tuning: false,
+  submitted: null,
+  refusal: null,
+});
+
+export const send = (changes: Changes, from: "page" | "dialog" = "page"): Changes => {
+  const sent = changes.sent + 1;
+  return { ...changes, sent, ...(from === "dialog" && { submitted: sent, refusal: null }) };
+};
+
+/** A change that was made. `before` is `undefined` when everything already was like that. */
+export const Changed = {
+  at: Schema.Int,
+  notice: Schema.String,
+  before: Schema.UndefinedOr(Schema.NullOr(Before)),
+};
+
+export const answer = (
+  changes: Changes,
+  {
+    at,
+    before,
+    notice,
+  }: { readonly at: number; readonly notice: string; readonly before: Before | null | undefined },
+): Changes => {
+  const next = at === changes.submitted ? closeTune(changes) : changes;
+  if (at < next.heard) return next;
+  // Nothing changed, so what the last change says still holds.
+  if (before === undefined) return next.before === null ? { ...next, notice } : next;
+  return { ...next, heard: at, notice, before };
+};
+
+export const Refused = { at: Schema.Int, reason: Schema.String };
+
+/** The dialog says itself why its change was refused. The page says it for all others. */
+export const refuse = (
+  changes: Changes,
+  { at, reason }: { readonly at: number; readonly reason: string },
+): { readonly changes: Changes; readonly problem: string | null } =>
+  at === changes.submitted
+    ? { changes: { ...changes, submitted: null, refusal: reason }, problem: null }
+    : { changes, problem: reason };
+
+const replacedStance = ({ before, stance, thread }: typeof setThread.output.Type): Before | undefined =>
+  before === stance ? undefined : { _tag: "Thread", thread, stance: before };
+
+const replacedDirection = ({ before, direction }: typeof steerDig.output.Type): Before | undefined =>
+  before?.text === direction?.text &&
+  before?.scope === direction?.scope &&
+  before?.votesLeft === direction?.votesLeft
+    ? undefined
+    : { _tag: "Direction", direction: before };
+
+/**
+ * The call to the service for the change that was sent last. The service says
+ * what it replaced, because the page may not have seen the change before it.
+ * Without a notice it is an undo, which leaves nothing to take back.
+ */
+export const callFor = <M, N>(
+  { sent: at }: Changes,
+  change: Change,
+  notice: string | null,
+  on: {
+    readonly changed: (answer: {
+      readonly at: number;
+      readonly notice: string;
+      readonly before: Before | null | undefined;
+    }) => M;
+    readonly refused: (refusal: { readonly at: number; readonly reason: string }) => N;
+  },
+) => {
+  const changed = (before: Before | undefined) =>
+    on.changed({
+      at,
+      notice: notice ?? "Back to how it was.",
+      before: notice === null ? null : before,
+    });
+  const onFailure = (error: { readonly _tag: string; readonly message: string }) =>
+    on.refused({ at, reason: failureText(error) });
+  return change._tag === "Thread"
+    ? SetThread.make({ thread: change.thread, stance: change.stance }).pipe(
+        Command.match({ onSuccess: (done) => changed(replacedStance(done)), onFailure }),
+      )
+    : SteerDig.make(change.to).pipe(
+        Command.match({ onSuccess: (done) => changed(replacedDirection(done)), onFailure }),
+      );
+};
+
+export const everywhere: Change = { _tag: "Direction", to: { text: null, scope: "crate" } };
+
+/** What puts back what was there before, a direction with the votes it had left. */
+export const undoOf = (before: Before): Change => {
+  if (before._tag === "Thread") return before;
+  const { direction } = before;
+  return direction === null
+    ? everywhere
+    : {
+        _tag: "Direction",
+        to: {
+          text: direction.text,
+          scope: direction.scope,
+          ...(direction.votesLeft !== null && { votesLeft: direction.votesLeft }),
+        },
+      };
+};

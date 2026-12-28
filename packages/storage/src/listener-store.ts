@@ -5,6 +5,7 @@ import {
   type Direction,
   DirectionScope,
   DirectionText,
+  EarlierDirection,
   Reading,
   Release,
   type Stance,
@@ -15,11 +16,13 @@ import {
   VoteId,
 } from "@picky/contracts";
 import { ListenerStore, nameIdOf, type OwnedRecord, readDirection, settleStances } from "@picky/core";
-import { DateTime, Effect, Layer, Schema } from "effect";
+import { Array, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 
 import { Origin, SleeveRow } from "./crate-store.ts";
 import { decodeRows, storageFailed } from "./failure.ts";
+
+const MOST_EARLIER = 40;
 
 const JudgedRow = Schema.Struct({
   voteId: VoteId,
@@ -232,7 +235,27 @@ const makeListenerStore = Effect.gen(function* () {
     storageFailed("read the last dig"),
   );
 
-  return ListenerStore.of({ listener, setStance, steer, replaceOwned, logDig, lastDig });
+  // SQLite takes the other columns from the row with the highest id of each group.
+  const earlierDirections = sql`
+    SELECT text, scope, max(direction_id) AS latest FROM directions
+    GROUP BY text ORDER BY latest DESC LIMIT ${MOST_EARLIER}
+  `.pipe(
+    Effect.flatMap(decodeRows(EarlierDirection)),
+    // SQLite only knows the capitals of ASCII.
+    Effect.map((rows) => Array.dedupeWith(rows, (a, b) => a.text.toLowerCase() === b.text.toLowerCase())),
+    storageFailed("read your earlier directions"),
+    Effect.withSpan("ListenerStore.earlierDirections"),
+  );
+
+  return ListenerStore.of({
+    listener,
+    setStance,
+    steer,
+    earlierDirections,
+    replaceOwned,
+    logDig,
+    lastDig,
+  });
 });
 
 /** What the listener said, over whichever SQLite client is provided. */

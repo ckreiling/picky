@@ -79,17 +79,17 @@ These rules hold:
 - **The front record stays.** Votes, digs and changes of taste sort only the records behind it. The listener can put it at the back without a vote; such a record stays last whatever is asked next, and does not count when Picky decides whether the crate runs low.
 - **A note says what is true now.** Sorting the crate writes the notes of the waiting records again, so a record from the first dig that fits a new direction says so, and stops saying so once the direction is cleared. The front record's note changes only when it is about something the listener asked for, or should be. `origin` keeps how each record was found. Notes that the agent wrote are kept as they are.
 - **Variety comes before more of the same.** A shared musician or label counts for more than a shared style. A record by a leader the listener already has counts for less, one dig adds at most one of those, and a search for a musician skips that leader's own records in any spelling.
-- **What was asked comes first.** A dig searches for the direction and the followed threads before anything else, and puts each find in the crate at once.
+- **What was asked comes first.** A dig searches for the direction and the followed threads before anything else, and puts each find in the crate at once. It searches at most three followed threads: the newest one always, and the others in turn.
 - **Artists and labels go by id when it is known.** Two of them can have one name. Search results, collections and records stored by older versions only have names, so those are matched by name, and `settleStances` gives an older choice its id once a liked record shows which one was meant.
 - **Every pick keeps its origin.** Undoing a like takes out the waiting picks whose note relies on it, in the same transaction. A record that ever had a vote is hidden instead of deleted.
-- **A dig has a budget.** It makes at most 22 release lookups, four at a time. `pace.ts` keeps all requests to Discogs, retries included, to 54 in any minute, and answers are cached: a release for an hour, a page of search results for ten minutes.
+- **A dig has a budget.** It makes at most 22 release lookups, four at a time. `pace.ts` keeps all requests to Discogs, retries included, to 54 in any minute, and answers are cached: a release for an hour, a page of search results for ten minutes. The part of a dig that nobody waits for runs with `InBackground` set, and leaves 18 of those 54 free. So the next tune or follow finds something in seconds, even right after a big dig. `InBackground` is a latch: once someone does wait, because they asked for a dig, liked something or have nothing left to judge, the running dig stops holding back.
 - **A dig never adds what the listener just ruled out.** An undo, a stance, a direction or an import goes through `Digger.retune`. The running dig is cut short, adds nothing more and starts over with the new taste. Votes go through `Digger.follow`, so none lands in the middle of such a change.
 - **A dig that is due is not forgotten.** What is left to do is kept as state, so a caller who leaves or a failure cannot lose it. Each new like gets one dig as long as nothing in the crate follows from a like.
 - **A failing catalog is left alone.** Picky waits 45 seconds, then longer each time, up to 30 minutes. Changes of taste sort the crate at once and dig after the wait. Only "Dig now" and `picky dig` skip it. A dig that found nothing new waits 5 minutes first, and a change of taste ends that wait. The page says when Picky will try again.
 
 `ReleaseCatalog` is the port for finding releases. In live mode Discogs searches by fact and Pinecone, if there is a catalog, by meaning. Discogs stands in when Pinecone fails, and the dig reports that. Every release is looked up in Discogs before it goes in the crate, so only Discogs is required.
 
-`ListenerStore` holds what the listener said: thread stances, the direction and the records they own. It is in the same database as the crate.
+`ListenerStore` holds what the listener said: thread stances, the direction and the records they own. Directions are kept after they end, so the listener can go back to one. It is in the same database as the crate.
 
 ## The agent
 
@@ -112,15 +112,21 @@ Discovery is kept for a minute. A connector that seems to be missing is looked u
 
 Every request has a time limit, at most two retries and no redirects, and only failures that may pass are retried. Paid requests are handled by the agent library, with at most one retry. No request carries an `Authorization` header from Picky.
 
-Only public catalog data is read: search and single releases from Discogs, and metadata search in Pinecone. Search text goes to both, and it can name artists, labels and styles you like. In live mode the agent sends OpenCode your messages and what its tools return, which can include your taste and titles you like or own. Nothing else about you leaves the machine.
+Only public catalog data is read: search and single releases from Discogs, and metadata search in Pinecone. Search text goes to both, and it can name artists, labels and styles you like. In live mode the agent sends OpenCode your messages and what its tools return, which can include your taste and titles you like or own, but not directions you gave before the current one. Nothing else about you leaves the machine.
 
 ## The web app
 
 The page has three routes in the URL's hash: the crate, the likes and the taste. It asks for the crate every second while a dig runs, and every 15 seconds otherwise.
 
+`Crate.steering` answers the direction and each followed thread apart, because a record can fit one and not the other. `Crate.ahead` has one entry for each waiting record, in order, and the bar at the top draws them.
+
+"Listen" and the votes are one dock. It stays at the bottom of a phone or a low window, and under the sleeve on a wide one, where it covers the lower part of the picture if the window is not high enough. At the bottom, `Overlay` tells the CSS how high it is, so the end of the page and whatever has the focus stop above it.
+
+The service answers a change of direction or of a thread with what it replaced, read in the same step, and the page keeps that for Undo. What the page shows can be older than the change before it. `views/changes.ts` numbers the changes, also those from the dialog, so a late answer never takes the place of a newer one.
+
 The page talks to the service only through the RPC client in `apps/web/src/services/api.ts`. Queries read, commands write, and each command names the queries it makes stale. The service sends a strict content security policy and refuses requests that another website makes.
 
-Videos play in a frame from `youtube-nocookie.com`, which loads only after you press "Watch here". Covers come from Discogs' image host. The policy allows no other host.
+Videos play in a frame from `youtube-nocookie.com`, which loads only after you press "Listen". Covers come from Discogs' image host. The policy allows no other host.
 
 `ui/player.ts` speaks the message protocol of YouTube's player without loading its script. It tells a dead video, a sign-in that YouTube wants first, and a player that does not answer apart. YouTube reports the second with the same error number as the first, and only the `auth` code in the next message tells them apart.
 

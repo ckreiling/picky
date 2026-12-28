@@ -2,6 +2,7 @@ import {
   AlbumKey,
   type Crate,
   type Direction,
+  type EarlierDirection,
   type Like,
   PickyRpcs,
   ReleaseId,
@@ -61,6 +62,7 @@ export const crateAt = (position: number, changes: Partial<Crate> = {}): Crate =
   trails: trailsAt("auto"),
   next: null,
   steering: { following: [], currentFits: false, nextFits: false, waiting: 0 },
+  ahead: sleeves.slice(position + 1).map(() => "open" as const),
   remaining: sleeves.length - position,
   total: sleeves.length,
   direction: null,
@@ -75,6 +77,7 @@ export const FakeService = Layer.effect(
     const votes: Array<Vote> = [];
     let stance: Stance = "auto";
     let direction: Direction | null = null;
+    let earlier: ReadonlyArray<EarlierDirection> = [];
     let owned = 0;
     let aside = 0;
     const count = (verdict: Vote["verdict"]) => votes.filter((vote) => vote.verdict === verdict).length;
@@ -88,6 +91,7 @@ export const FakeService = Layer.effect(
       mode: "live",
       threads: [thread()],
       direction,
+      earlier: earlier.filter(({ text }) => text !== direction?.text),
       owned,
       liked: count("like"),
       passed: count("pass"),
@@ -104,7 +108,7 @@ export const FakeService = Layer.effect(
                 trails: trailsAt(stance),
                 next: next === undefined ? null : { artist: next.artist, title: next.title, coverUrl: null },
                 steering: {
-                  following: stance === "more" ? [dub] : [],
+                  following: stance === "more" ? [{ thread: dub, here: position === 0, waiting: 0 }] : [],
                   // Only the second record is what a direction asks for.
                   currentFits: position === 1,
                   nextFits: position === 0,
@@ -141,11 +145,16 @@ export const FakeService = Layer.effect(
           readTaste: () => Effect.sync(taste),
           setThread: (change) =>
             Effect.sync(() => {
+              const before = stance;
               ({ stance } = change);
-              return change;
+              return { ...change, before };
             }),
           steerDig: ({ scope, text, votesLeft }) =>
             Effect.sync(() => {
+              const before = direction;
+              if (text !== null) {
+                earlier = [{ text, scope }, ...earlier.filter((other) => other.text !== text)];
+              }
               direction =
                 text === null
                   ? null
@@ -162,7 +171,7 @@ export const FakeService = Layer.effect(
                       },
                       votesLeft: scope === "crate" ? (votesLeft ?? 12) : null,
                     };
-              return { direction };
+              return { direction, before };
             }),
           digNow: () => Effect.succeed({ remaining: 0, report: null }),
           importCollection: ({ csv }) =>

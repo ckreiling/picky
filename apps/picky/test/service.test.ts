@@ -258,8 +258,20 @@ describe("digging in live mode", () => {
 
       const soundtrack = trails.find(({ thread }) => thread.id === "style:soundtrack")?.thread;
       assert(soundtrack !== undefined);
-      yield* client.steerDig({ text: null, scope: "crate" });
-      yield* client.setThread({ thread: soundtrack, stance: "pause" });
+      // Each change says what it replaced, however quickly it follows the last.
+      const steered = yield* client.steerDig({ text: "Italian soundtracks", scope: "crate" });
+      assert.deepInclude(steered.before, { votesLeft: 11 });
+      const again = yield* client.steerDig({ text: "Italian soundtracks", scope: "crate" });
+      assert.deepStrictEqual(again.before, again.direction);
+      const cleared = yield* client.steerDig({ text: null, scope: "crate" });
+      assert.deepInclude(cleared.before, { text: "Italian soundtracks", votesLeft: 12 });
+      const stances = yield* Effect.forEach(["more", "pause", "pause"] as const, (stance) =>
+        client.setThread({ thread: soundtrack, stance }),
+      );
+      assert.deepStrictEqual(
+        stances.map(({ before }) => before),
+        ["auto", "more", "pause"],
+      );
       yield* client.castVote({ albumKey: asked.albumKey, verdict: "pass" });
       const { sleeve: other } = yield* client.openCrate({});
       assert(other !== null);

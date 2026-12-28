@@ -211,6 +211,23 @@ export const Trail = Schema.Struct({
 });
 export type Trail = typeof Trail.Type;
 
+/** A thread the listener follows, and what the crate has of it. */
+export const Follow = Schema.Struct({
+  thread: ThreadRef,
+  /** Whether the record on top is on it. */
+  here: Schema.Boolean,
+  /** How many records behind the one on top are on it. */
+  waiting: Schema.Int,
+});
+export type Follow = typeof Follow.Type;
+
+/**
+ * A record behind the one on top: `asked` when it answers the direction or is on
+ * a followed thread, `later` when they put it at the back, and `open` otherwise.
+ */
+export const Ahead = Schema.Literals(["asked", "open", "later"]);
+export type Ahead = typeof Ahead.Type;
+
 export const Crate = Schema.Struct({
   mode: Mode,
   /** The next unreviewed sleeve, or `null` when the crate is finished or empty. */
@@ -223,13 +240,18 @@ export const Crate = Schema.Struct({
   ),
   /** How the crate answers the direction and the threads the listener asked for more of. */
   steering: Schema.Struct({
-    following: Schema.Array(ThreadRef),
-    /** Whether the record on top fits. It may have been there before the listener asked. */
+    following: Schema.Array(Follow),
+    /**
+     * Whether the record on top answers the direction, or a followed thread when
+     * no direction looks for something. It may have been there before the listener asked.
+     */
     currentFits: Schema.Boolean,
     nextFits: Schema.Boolean,
     /** How many records behind the one on top fit. */
     waiting: Schema.Int,
   }),
+  /** The records behind the one on top, in the order they come up. */
+  ahead: Schema.Array(Ahead),
   remaining: Schema.Int,
   total: Schema.Int,
   direction: Schema.NullOr(Direction),
@@ -249,10 +271,16 @@ export const Thread = Schema.Struct({
 });
 export type Thread = typeof Thread.Type;
 
+/** A direction that no longer applies, in the listener's words. */
+export const EarlierDirection = Schema.Struct({ text: DirectionText, scope: DirectionScope });
+export type EarlierDirection = typeof EarlierDirection.Type;
+
 export const Taste = Schema.Struct({
   mode: Mode,
   threads: Schema.Array(Thread),
   direction: Schema.NullOr(Direction),
+  /** Directions the listener gave before this one, newest first, so they can go back to one. */
+  earlier: Schema.Array(EarlierDirection),
   /** How many records the listener told Picky they own. */
   owned: Schema.Int,
   liked: Schema.Int,

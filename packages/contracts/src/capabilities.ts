@@ -144,7 +144,12 @@ export const setThread = defineContract("setThread", {
   readOnly: false,
   surfaces: ["rpc"],
   input: Schema.Struct({ thread: ThreadRef, stance: Stance }),
-  output: Schema.Struct({ thread: ThreadRef, stance: Stance }),
+  output: Schema.Struct({
+    thread: ThreadRef,
+    stance: Stance,
+    /** What it was until then, to go back to. */
+    before: Stance,
+  }),
   failure: StorageFailed,
 });
 
@@ -158,7 +163,11 @@ export const steerDig = defineContract("steerDig", {
     /** Puts an earlier direction back with the votes it had left. */
     votesLeft: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: CRATE_VOTES }))),
   }),
-  output: Schema.Struct({ direction: Schema.NullOr(Direction) }),
+  output: Schema.Struct({
+    direction: Schema.NullOr(Direction),
+    /** What it was until then, to go back to. */
+    before: Schema.NullOr(Direction),
+  }),
   failure: StorageFailed,
 });
 

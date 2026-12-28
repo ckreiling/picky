@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ReleaseId } from "@picky/contracts";
-import { type CatalogQuery, ReleaseCatalog } from "@picky/core";
-import { Effect, Fiber, Layer, Redacted } from "effect";
+import { type CatalogQuery, InBackground, ReleaseCatalog } from "@picky/core";
+import { Effect, Fiber, Latch, Layer, Redacted } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 
@@ -261,6 +261,77 @@ describe("the pace of requests", () => {
       yield* TestClock.adjust("1 minute");
       yield* Fiber.join(many);
       assert.strictEqual(sent.length, 100);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+const lookUpMany = (from: number, length: number) =>
+  Effect.flatMap(ReleaseCatalog, (catalog) =>
+    Effect.forEach(
+      Array.from({ length }, (_, index) => ReleaseId.make(from + index)),
+      (id) => catalog.lookUp(id),
+      { concurrency: 4 },
+    ),
+  );
+
+describe("the pace of background work", () => {
+  it.effect("leaves requests for what the listener asks, which does not wait behind it", () => {
+    const { layer, sent } = scripted((_, count) => json({ ...release, id: count }));
+    return Effect.gen(function* () {
+      const dig = yield* Effect.forkChild(
+        lookUpMany(100, 60).pipe(Effect.provideService(InBackground, yield* Latch.make(false))),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual(sent.length, 36);
+      // While the dig waits for its next turn, a request gets all of its own at once.
+      yield* lookUpMany(1000, 18);
+      assert.strictEqual(sent.length, 54);
+      yield* TestClock.adjust("3 minutes");
+      yield* Fiber.join(dig);
+      assert.strictEqual(sent.length, 78);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("hurries what someone starts to wait for, whoever asked for it first", () => {
+    const { layer, sent } = scripted((_, count) => json({ ...release, id: count }));
+    return Effect.gen(function* () {
+      const catalog = yield* ReleaseCatalog;
+      const wanted = yield* Latch.make(false);
+      const dig = yield* Effect.forkChild(
+        lookUpMany(100, 50).pipe(Effect.provideService(InBackground, wanted)),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual(sent.length, 36);
+      // The next one of the dig is already in the queue. The listener opens the same record.
+      yield* catalog.lookUp(ReleaseId.make(136));
+      assert.strictEqual(sent.length, 37);
+      // Now the listener waits for the whole dig, which was planned in the background.
+      yield* wanted.open;
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(dig);
+      assert.strictEqual(sent.length, 50);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("gets its turn, however much the listener asks for", () => {
+    const { layer, sent } = scripted((_, count) => json({ ...release, id: count }));
+    return Effect.gen(function* () {
+      // More than Discogs allows, so there is always someone in the queue.
+      const asking = yield* Effect.forkChild(lookUpMany(1000, 1000));
+      yield* TestClock.adjust("5 seconds");
+      const dig = yield* Effect.forkChild(
+        lookUpMany(100, 2).pipe(Effect.provideService(InBackground, yield* Latch.make(false))),
+      );
+      const counts = Array.of<number>();
+      for (let second = 0; second < 240; second += 1) {
+        yield* TestClock.adjust("1 second");
+        counts.push(sent.length);
+      }
+      yield* Fiber.join(dig);
+      counts.slice(60).forEach((count, second) => {
+        assert.isAtMost(count - (counts[second] ?? 0), 54);
+      });
+      yield* Fiber.interrupt(asking);
     }).pipe(Effect.provide(layer));
   });
 });

@@ -5,11 +5,18 @@ import { BunServices } from "@effect/platform-bun";
 import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vitest";
 import { UpstreamUnavailable } from "@picky/contracts";
-import { Capabilities, type CrateStore, type Digger, fixtureSleeves, PickyAgent } from "@picky/core";
+import {
+  Capabilities,
+  type CrateStore,
+  type Digger,
+  fixtureSleeves,
+  ListenerStore,
+  PickyAgent,
+} from "@picky/core";
 import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option, Scope } from "effect";
 
 import { type AgentModel, layerAgent, layerDisabledAgent, makeScriptedModel } from "../src/index.ts";
-import { toAgentTool } from "../src/tools.ts";
+import { readCurrentTaste, toAgentTool } from "../src/tools.ts";
 import { layerWorld } from "./world.ts";
 
 const [first] = fixtureSleeves;
@@ -231,6 +238,19 @@ describe("PickyAgent", () => {
       const agent = yield* PickyAgent;
       assert.strictEqual((yield* Effect.flip(agent.ask("Hi", "request-0001")))._tag, "InferenceDisabled");
     }).pipe(Effect.provide(layerDisabledAgent("any-model"))),
+  );
+});
+
+describe("readCurrentTaste", () => {
+  it.effect("keeps directions the listener left behind from the model", () =>
+    Effect.gen(function* () {
+      const listeners = yield* ListenerStore;
+      const left = Effect.succeed([{ text: "something private", scope: "lasting" as const }]);
+      const read = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(Effect.provideService(ListenerStore, { ...listeners, earlierDirections: left }));
+      assert.strictEqual((yield* read(Capabilities.readTaste.run({}))).earlier.length, 1);
+      assert.deepStrictEqual((yield* read(readCurrentTaste.run({}))).earlier, []);
+    }).pipe(Effect.provide(World)),
   );
 });
 

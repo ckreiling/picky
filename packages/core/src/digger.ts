@@ -15,6 +15,7 @@ import {
   Deferred,
   Duration,
   Effect,
+  Latch,
   Layer,
   Queue,
   Ref,
@@ -34,7 +35,15 @@ import {
 } from "./crate-order.ts";
 import { writeNote } from "./notes.ts";
 import { describeQuery, planDig, type SearchPath } from "./plan.ts";
-import { CrateStore, Digger, type Finds, ListenerStore, type Pick, ReleaseCatalog } from "./ports.ts";
+import {
+  CrateStore,
+  Digger,
+  type Finds,
+  InBackground,
+  ListenerStore,
+  type Pick,
+  ReleaseCatalog,
+} from "./ports.ts";
 import { judgementOf, knownAlbums, type Listener } from "./taste.ts";
 
 /** Picky aims for this many records nobody has judged. */
@@ -103,6 +112,13 @@ const make = Effect.gen(function* () {
   const wake = Ref.set(isNews, true).pipe(Effect.andThen(Queue.offer(wakeUps, undefined)), Effect.asVoid);
   const turn = yield* Semaphore.make(1);
   const digging = yield* Ref.make(false);
+  /** Open while someone waits for all of the running dig. It may start in the background and become urgent. */
+  const wanted = yield* Latch.make(false);
+  /** How many callers wait for a dig to end, or for their turn to dig. */
+  const callers = yield* Ref.make(0);
+  const hurry = Ref.get(digging).pipe(
+    Effect.flatMap((isDigging) => (isDigging ? Effect.asVoid(wanted.open) : Effect.void)),
+  );
   /** Held while a vote or a change of taste is made, and while a dig adds records. Taken after `turn`. */
   const change = yield* Semaphore.make(1);
   /** Goes up with each change of taste. A dig that was planned under an earlier one adds nothing. */
@@ -136,6 +152,11 @@ const make = Effect.gen(function* () {
   const isLikeUnanswered = Effect.fnUntraced(function* (listener: Listener) {
     const like = unansweredLike(listener);
     return like !== undefined && like !== (yield* Ref.get(answered));
+  });
+
+  /** Whether someone looks forward to all of a dig: they just liked something, or have nothing left to judge. */
+  const isLookedForward = Effect.fnUntraced(function* (listener: Listener) {
+    return countFresh(listener) === 0 || (yield* isLikeUnanswered(listener));
   });
 
   /**
@@ -290,9 +311,9 @@ const make = Effect.gen(function* () {
 
   /**
    * One attempt. `null` means there was no need, and `"outdated"` that the taste
-   * changed on the way. `wanted` digs even when the crate is full enough.
+   * changed on the way. `isForced` digs even when the crate is full enough.
    */
-  const attempt = Effect.fnUntraced(function* (wanted: boolean) {
+  const attempt = Effect.fnUntraced(function* (isForced: boolean) {
     const { force, listener, overtakenBy, planned } = yield* change.withPermit(
       Effect.gen(function* () {
         // This looks at everything up to now, so it answers every wake-up up to now.
@@ -300,8 +321,12 @@ const make = Effect.gen(function* () {
         yield* Ref.set(isNews, false);
         const listener = yield* listeners.listener;
         const isAsked = yield* Ref.getAndSet(asked, false);
-        if (wanted || isAsked) yield* Ref.set(isUrgent, true);
-        const force = wanted || isAsked || (yield* Ref.get(owed)) || (yield* isLikeUnanswered(listener));
+        if (isForced || isAsked) yield* Ref.set(isUrgent, true);
+        const force = isForced || isAsked || (yield* isLikeUnanswered(listener)) || (yield* Ref.get(owed));
+        // Asked again each time: what made the last attempt urgent may be undone by now.
+        const isAwaited =
+          (yield* Ref.get(isUrgent)) || (yield* Ref.get(callers)) > 0 || (yield* isLookedForward(listener));
+        yield* isAwaited ? wanted.open : wanted.close;
         // Kept until a dig has ended, so one that is cut short is not forgotten.
         if (force) yield* Ref.set(owed, true);
         return {
@@ -362,7 +387,7 @@ const make = Effect.gen(function* () {
         paths.filter(({ lane }) => lane !== "asked"),
         goal,
         MOST_LOOKUPS,
-      );
+      ).pipe(Effect.provideService(InBackground, wanted));
     });
     yield* Effect.raceFirst(work, Deferred.await(overtakenBy));
     const { byMeaning, placed } = tally;
@@ -426,7 +451,9 @@ const make = Effect.gen(function* () {
         Effect.andThen(wake),
       ),
     ),
-    Effect.ensuring(Ref.set(isUrgent, false).pipe(Effect.andThen(Ref.set(digging, false)))),
+    Effect.ensuring(
+      Ref.set(isUrgent, false).pipe(Effect.andThen(Ref.set(digging, false)), Effect.andThen(wanted.close)),
+    ),
   );
 
   const work = Effect.gen(function* () {
@@ -498,10 +525,18 @@ const make = Effect.gen(function* () {
             Effect.catch((failure) => Effect.logWarning("The crate was not sorted after a vote", failure)),
             Effect.ensuring(wake),
           );
+          // What the running dig finds may be next now, or the dig that answers a like has to wait for it.
+          if (yield* Ref.get(digging)) {
+            yield* listeners.listener.pipe(
+              Effect.flatMap(isLookedForward),
+              Effect.flatMap((isAwaited) => (isAwaited ? hurry : Effect.void)),
+              Effect.ignore,
+            );
+          }
           return result;
         }).pipe(Effect.uninterruptible),
       ),
-    start: Ref.set(asked, true).pipe(Effect.andThen(wake)),
+    start: Ref.set(asked, true).pipe(Effect.andThen(hurry), Effect.andThen(wake)),
     retune: (work, dig, front) =>
       change.withPermit(
         Effect.gen(function* () {
@@ -518,7 +553,13 @@ const make = Effect.gen(function* () {
           return result;
         }).pipe(Effect.uninterruptible),
       ),
-    dig: Effect.fn("Digger.dig")((force: boolean) => turn.withPermit(digInTurn(force))),
+    dig: Effect.fn("Digger.dig")((force: boolean) =>
+      Effect.acquireUseRelease(
+        Ref.update(callers, (count) => count + 1),
+        () => Effect.andThen(hurry, turn.withPermit(digInTurn(force))),
+        () => Ref.update(callers, (count) => count - 1),
+      ),
+    ),
     place: Effect.fn("Digger.place")(function* (releaseId: ReleaseId, note: string) {
       const release = yield* catalog.lookUp(releaseId);
       const added = yield* change.withPermit(

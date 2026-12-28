@@ -10,15 +10,18 @@ import {
   UpstreamUnavailable,
 } from "@picky/contracts";
 import {
+  Capabilities,
   type CatalogQuery,
   CrateStore,
   Digger,
   DiggerLayer,
+  InBackground,
   ListenerStore,
   readDirection,
   ReleaseCatalog,
+  ServiceInfo,
 } from "@picky/core";
-import { Effect, Fiber, Latch, Layer } from "effect";
+import { DateTime, Effect, Fiber, Latch, Layer } from "effect";
 import { TestClock } from "effect/testing";
 
 import { layerCrateDatabase } from "../src/index.ts";
@@ -731,6 +734,48 @@ describe("Digger", () => {
     }),
   );
 
+  it.effect("answers a direction and a followed thread apart, and counts both as asked for", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        const crates = yield* CrateStore;
+        yield* settle;
+        yield* stock([
+          album(1, "Dub", "Label 1"),
+          album(2, "Fusion", "Label 2"),
+          album(3, "Soul", "Label 3"),
+          album(4, "Dub", "Label 4"),
+          album(5, "Folk", "Label 5"),
+        ]);
+        yield* digger.retune(listeners.setStance(fusion, "more"), "always");
+        yield* digger.retune(listeners.steer(dub), "always");
+        const crate = yield* Capabilities.openCrate.run({});
+        // The record on top answers the direction, and is not on the thread.
+        assert.isTrue(crate.steering.currentFits);
+        assert.strictEqual(crate.steering.waiting, 1);
+        assert.deepStrictEqual(crate.steering.following, [{ thread: fusion, here: false, waiting: 1 }]);
+        assert.deepStrictEqual(crate.ahead, ["asked", "asked", "open", "open"]);
+        assert.strictEqual(crate.next?.title, "Album 4");
+        yield* digger.follow(crates.setAside(albumKeyOf(album(1, "Dub", "Label 1").source)));
+        assert.deepStrictEqual((yield* Capabilities.openCrate.run({})).ahead, [
+          "asked",
+          "open",
+          "open",
+          "later",
+        ]);
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(ServiceInfo, {
+          version: "test",
+          mode: "fixture",
+          startedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+        }),
+      );
+    }),
+  );
+
   it.effect("puts what was asked for right behind the held record before the rest of the dig is done", () =>
     Effect.gen(function* () {
       const { gate, layer, state } = yield* makeWorld;
@@ -749,6 +794,97 @@ describe("Digger", () => {
         assert.strictEqual(next?.release.title, "Album 20");
         assert.strictEqual(next?.lane, "asked");
         yield* gate.open;
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("leaves room for the listener's next request in the part of a dig nobody waits for", () =>
+    Effect.gen(function* () {
+      const { layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const digger = yield* Digger;
+        const listeners = yield* ListenerStore;
+        yield* stock(Array.from({ length: 8 }, (_, index) => album(index + 1, "Soul", `Label ${index}`)));
+        yield* settle;
+        const seen = { asked: Array.of<boolean>(), rest: Array.of<boolean>() };
+        state.onSearch = (query) =>
+          InBackground.pipe(
+            Effect.map((wanted) =>
+              (query.styles?.includes("Dub") === true ? seen.asked : seen.rest).push(
+                wanted !== null && !wanted.isOpen(),
+              ),
+            ),
+          );
+        yield* digger.retune(listeners.steer(dub), "always");
+        yield* settle;
+        assert.isNotEmpty(seen.asked);
+        assert.isNotEmpty(seen.rest);
+        assert.notInclude(seen.asked, true);
+        assert.notInclude(seen.rest, false);
+        // Someone who presses "Dig now" waits for all of it.
+        seen.rest = [];
+        yield* digger.dig(true);
+        assert.isNotEmpty(seen.rest);
+        assert.notInclude(seen.rest, true);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("does not hurry for a like that was taken back", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const crate = yield* CrateStore;
+        const digger = yield* Digger;
+        yield* settle;
+        const start = Array.from({ length: 8 }, (_, index) => album(index + 1, "Soul", `Label ${index}`));
+        const [first] = start;
+        assert.isDefined(first);
+        yield* stock(start);
+        const isHurried = Array.of<boolean>();
+        state.onSearch = () =>
+          InBackground.pipe(Effect.map((wanted) => isHurried.push(wanted === null || wanted.isOpen())));
+        yield* gate.close;
+        const vote = yield* digger.follow(crate.castVote(albumKeyOf(first.source), "like"));
+        yield* settle;
+        assert.isNotEmpty(isHurried);
+        assert.notInclude(isHurried, false);
+        isHurried.length = 0;
+        yield* digger.retune(crate.undoVote(vote.voteId), "always", "unread");
+        yield* settle;
+        assert.isNotEmpty(isHurried);
+        assert.notInclude(isHurried, true);
+        yield* gate.open;
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("gets on with a dig it began by itself, once the listener waits for one", () =>
+    Effect.gen(function* () {
+      const { gate, layer, state } = yield* makeWorld;
+      yield* Effect.gen(function* () {
+        const crate = yield* CrateStore;
+        const digger = yield* Digger;
+        yield* settle;
+        const start = Array.from({ length: 4 }, (_, index) => album(index + 1, "Soul", `Label ${index}`));
+        const waits = Array.of<Latch.Latch | null>();
+        const isUnwanted = () => waits.every((wanted) => wanted?.isOpen() === false);
+        state.onSearch = () => InBackground.pipe(Effect.map((wanted) => waits.push(wanted)));
+        yield* gate.close;
+        yield* stock(start);
+        // Few are left, so Picky looks for more on its own.
+        const [first] = start;
+        assert.isDefined(first);
+        yield* digger.follow(crate.castVote(albumKeyOf(first.source), "pass"));
+        yield* TestClock.adjust("10 minutes");
+        assert.isTrue((yield* digger.status).digging);
+        assert.isNotEmpty(waits);
+        assert.isTrue(isUnwanted());
+        const asked = yield* Effect.forkChild(digger.dig(true));
+        yield* settle;
+        assert.isFalse(isUnwanted());
+        yield* gate.open;
+        yield* Fiber.join(asked);
       }).pipe(Effect.provide(layer));
     }),
   );

@@ -7,6 +7,9 @@ import { Locator, TestHost } from "effect/ui/testing";
 
 import { CastVote } from "../src/commands/cast-vote.ts";
 import { Refresh } from "../src/commands/refresh.ts";
+import { SteerDig } from "../src/commands/steer-dig.ts";
+import { SetThread } from "../src/commands/set-thread.ts";
+import { Overlay } from "../src/ui/overlay.ts";
 import { RecordShown } from "../src/ui/record-shown.ts";
 import { SwipeSleeve } from "../src/ui/swipe.ts";
 import { CratePage, CratePageNoDeps } from "../src/views/crate-page.ts";
@@ -37,6 +40,7 @@ const opened = Effect.gen(function* () {
     .loaded("crate", crateAt(0))
     .loaded("history", noVotes)
     .expectMount(swipe)
+    .expectMount(Overlay({}))
     .mounted(RecordShown, keyAt(0));
 });
 
@@ -55,6 +59,7 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(0, { sleeve: { ...sleeve, release } }))
         .loaded("history", noVotes)
         .expectMount(swipe)
+        .expectMount(Overlay({}))
         .mounted(RecordShown, keyAt(0));
       s.expect(Locator.text("Brasilian Skies")).toExist();
       s.expect(Locator.text("ブラジリアン・スカイズ")).toExist();
@@ -71,6 +76,7 @@ describe("CratePage, without a service", () => {
       s.loaded("crate", crateAt(0))
         .loaded("history", noVotes)
         .expectMount(swipe)
+        .expectMount(Overlay({}))
         .mounted(RecordShown, keyAt(0));
       s.expect(heading("First")).toExist().expect(undo).toBeDisabled();
     }),
@@ -87,13 +93,13 @@ describe("CratePage, without a service", () => {
       assert.strictEqual(s.pending.length, count);
 
       // The crate has moved on, but the sleeve is still flying out.
-      s.keepPending(CastVote).keepPending(HtmlCommand.WaitForAnimations).click(button("Watch here"));
+      s.keepPending(CastVote).keepPending(HtmlCommand.WaitForAnimations).click(button("Listen 2 videos"));
       s.resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
       s.expect(heading("First")).toExist();
       s.resolve(HtmlCommand.WaitForAnimations, { found: true });
       s.expect(heading("Second")).toExist().expectMount(swipe).mounted(RecordShown, keyAt(1));
       s.expect(HtmlLocator.role("status")).toHaveText("Liked First.");
-      s.expect(button("Watch here")).toExist();
+      s.expect(button("Listen 2 videos")).toExist();
     }),
   );
 
@@ -139,7 +145,7 @@ describe("CratePage, without a service", () => {
   it.effect("does not play the next record because the last one was playing", () =>
     Effect.gen(function* () {
       const s = yield* opened;
-      const watch = button("Watch here");
+      const watch = button("Listen 2 videos");
       s.click(watch);
       // Another tab voted, so a refresh brings another record.
       s.loaded("crate", crateAt(1)).expectMount(swipe).mounted(RecordShown, keyAt(1));
@@ -150,8 +156,100 @@ describe("CratePage, without a service", () => {
       // Nor must an empty crate in between.
       s.click(watch).expect(watch).toBeAbsent();
       s.loaded("crate", crateAt(2)).mounted(RecordShown, { albumKey: null });
-      s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
+      s.loaded("crate", crateAt(0))
+        .expectMount(swipe)
+        .expectMount(Overlay({}))
+        .mounted(RecordShown, keyAt(0));
       s.expect(watch).toExist();
+    }),
+  );
+
+  it.effect("counts what waits and what was asked for, and says how to hear a record without a video", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CratePageNoDeps, {});
+      const { sleeve } = crateAt(0);
+      assert(sleeve !== null);
+      const silent = { ...sleeve, release: { ...sleeve.release, videos: [] } };
+      s.loaded(
+        "crate",
+        crateAt(0, {
+          sleeve: silent,
+          ahead: ["asked", "asked", ...Array.from({ length: 30 }, () => "open" as const)],
+          remaining: 33,
+        }),
+      )
+        .loaded("history", noVotes)
+        .expectMount(swipe)
+        .expectMount(Overlay({}))
+        .mounted(RecordShown, keyAt(0));
+      s.expect(Locator.text("33 to go · 2 you asked for")).toExist();
+      s.expect(Locator.text("+2")).toExist();
+      s.expect(HtmlLocator.role("link", { name: "Search YouTube ↗" })).toExist();
+    }),
+  );
+
+  it.effect("says what a thread is when it is turned down, and takes back only the last change", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CratePageNoDeps, {});
+      const [style, player] = crateAt(0).trails;
+      assert(style !== undefined && player !== undefined);
+      s.loaded("crate", crateAt(0, { trails: [style, { ...player, stance: "pause" }] }))
+        .loaded("history", noVotes)
+        .expectMount(swipe)
+        .expectMount(Overlay({}))
+        .mounted(RecordShown, keyAt(0));
+      const paused = button("Ada Null: Pause. Leave it to your votes again");
+      s.expect(paused).toExist().expect(button("Follow Ada Null")).toBeAbsent();
+      // Two quick changes: the page still shows the first state, and Undo goes back to the one between.
+      s.click(button("More Dub")).keepPending(SetThread).click(paused);
+      s.resolve(SetThread, { thread: style.thread, stance: "more", before: "auto" });
+      s.resolve(SetThread, { thread: player.thread, stance: "auto", before: "less" });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.click(button("Undo that change"));
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, { thread: player.thread, stance: "less" });
+      s.resolve(SetThread, { thread: player.thread, stance: "less", before: "auto" });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.expect(button("Undo that change")).toBeAbsent();
+    }),
+  );
+
+  it.effect("keeps the newest change next to Undo when an older one is answered late", () =>
+    Effect.gen(function* () {
+      const s = yield* opened;
+      const [style] = crateAt(0).trails;
+      assert(style !== undefined);
+      const reading = { search: "", styles: [], countries: [], years: null, avoid: ["Disco"], deep: false };
+      const direction = { text: "no disco", scope: "lasting", votesLeft: null, reading } as const;
+      s.loaded("crate", crateAt(0, { direction }));
+      s.click(button("More Dub")).keepPending(SetThread).click(button("Clear"));
+      s.keepPending(SetThread).resolve(SteerDig, { direction: null, before: direction });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.resolve(SetThread, { thread: style.thread, stance: "more", before: "auto" });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.expect(HtmlLocator.role("status")).toHaveText("Back to a little of everything.");
+      s.click(button("Undo that change"));
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, { text: "no disco", scope: "lasting" });
+      s.resolve(SteerDig, { direction, before: null });
+      s.loaded("crate", crateAt(0, { direction })).loaded("history", noVotes);
+    }),
+  );
+
+  it.effect("keeps a change made after a vote next to Undo when the vote is answered late", () =>
+    Effect.gen(function* () {
+      const s = yield* opened;
+      const [style] = crateAt(0).trails;
+      assert(style !== undefined);
+      s.click(like)
+        .keepPending(CastVote)
+        .keepPending(HtmlCommand.WaitForAnimations)
+        .click(button("More Dub"));
+      s.keepPending(CastVote).keepPending(HtmlCommand.WaitForAnimations);
+      s.resolve(SetThread, { thread: style.thread, stance: "more", before: "auto" });
+      s.resolve(HtmlCommand.WaitForAnimations, { found: true });
+      s.resolve(CastVote, earlierVote);
+      s.loaded("crate", crateAt(1)).loaded("history", noVotes);
+      s.expectMount(swipe).mounted(RecordShown, keyAt(1));
+      s.expect(button("Undo that change")).toExist();
     }),
   );
 
@@ -201,11 +299,11 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         const play = yield* HtmlPlay.make(CratePage, {});
         yield* play.expect(heading("First")).toExist();
         yield* play.expect(HtmlLocator.role("combobox")).toBeAbsent();
-        yield* play.click(button("Watch here"));
+        yield* play.click(button("Listen 2 videos"));
         yield* play.expect(Locator.text("1 / 2 · 1:01 · Side A")).toExist();
         yield* play.click(button("Try the next video"));
         yield* play.press("Escape");
-        yield* play.expect(button("Watch here")).toExist();
+        yield* play.expect(button("Listen 2 videos")).toExist();
       }),
     );
 
@@ -214,9 +312,7 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         const play = yield* HtmlPlay.make(CratePage, {});
         yield* play.click(button("Tune the dig"));
         yield* play.click(button("Japanese fusion"));
-        const understood = Locator.text("Looking for Soundtrack · Italy. Leaving out Disco", {
-          exact: false,
-        });
+        const understood = Locator.text("Soundtrack · Italy · no Disco · for 12 more records");
         yield* play.expect(understood).toExist();
         yield* play.click(button("Clear"));
         yield* play.expect(understood).toBeAbsent();
@@ -228,7 +324,7 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         const play = yield* HtmlPlay.make(CratePage, {});
         yield* play.click(button("Tune the dig"));
         yield* play.click(button("Dub & roots"));
-        yield* play.expect(Locator.text("Next: Second by Null Island.", { exact: false })).toExist();
+        yield* play.expect(Locator.text("Not this record · 1 waiting")).toExist();
         yield* play.click(button("Undo that change"));
         yield* play.expect(HtmlLocator.role("status")).toHaveText("Back to how it was.");
         yield* play.expect(button("Clear")).toBeAbsent();
@@ -238,12 +334,31 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         yield* play.click(button("Skip to it"));
         yield* play.expect(heading("Second")).toExist();
         yield* play.expect(HtmlLocator.role("status")).toHaveText("First waits at the back of the crate.");
-        yield* play.expect(Locator.text("This record fits.")).toExist();
+        yield* play.expect(Locator.text("This record fits")).toExist();
 
         // Clearing by mistake is taken back too, with the votes the direction had left.
         yield* play.click(button("Clear"));
         yield* play.click(button("Undo that change"));
-        yield* play.expect(Locator.text("For 12 more records", { exact: false })).toExist();
+        yield* play.expect(Locator.text("for 12 more records", { exact: false })).toExist();
+      }),
+    );
+
+    it.effect("answers the direction and each followed thread apart, and stops one", () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(CratePage, {});
+        yield* play.click(button("More Dub"));
+        yield* play.click(button("Tune the dig"));
+        yield* play.click(button("Dub & roots"));
+        // The first record is on the followed thread and is not what the direction asks for.
+        yield* play.expect(Locator.text("Not this record · 1 waiting")).toExist();
+        yield* play.expect(Locator.text("On this record")).toExist();
+        yield* play.click(button("Skip to it"));
+        yield* play.expect(heading("Second")).toExist();
+        yield* play.expect(Locator.text("This record fits")).toExist();
+        yield* play.expect(Locator.text("None in the crate yet")).toExist();
+        yield* play.click(button("Stop following Dub"));
+        yield* play.expect(Locator.text("None in the crate yet")).toBeAbsent();
+        yield* play.expect(Locator.text("This record fits")).toExist();
       }),
     );
 

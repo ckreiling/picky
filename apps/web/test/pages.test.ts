@@ -4,11 +4,14 @@ import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import { ForgetCollection } from "../src/commands/forget-collection.ts";
+import { InView } from "../src/ui/in-view.ts";
+import { Overlay } from "../src/ui/overlay.ts";
 import { readReport, WatchPlayer } from "../src/ui/player.ts";
 import { readingText } from "../src/views/direction.ts";
 import { LikesPage } from "../src/views/likes-page.ts";
 import { VideoPanel, VideoPanelEvents } from "../src/views/listen.ts";
-import { TastePage } from "../src/views/taste-page.ts";
+import { TastePage, TastePageNoDeps } from "../src/views/taste-page.ts";
 import { Api } from "../src/services/api.ts";
 import { FakeService, sleeveOf } from "./fixtures.ts";
 
@@ -22,7 +25,7 @@ const panel = (broken: ReadonlyArray<string>, ids?: ReadonlyArray<string>) =>
       release: videos === undefined ? release : { ...release, videos },
       broken,
     });
-    s.resolve(HtmlCommand.Focus, { found: true });
+    s.resolve(HtmlCommand.Focus, { found: true }).mounted(InView, undefined);
     return s;
   });
 
@@ -155,6 +158,30 @@ describe("VideoPanel, after a video was heard", () => {
   );
 });
 
+describe("TastePage, without a service", () => {
+  it.effect("does one thing with the collection at a time", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TastePageNoDeps, {});
+      const taste = {
+        mode: "fixture",
+        threads: [],
+        direction: null,
+        earlier: [],
+        liked: 0,
+        passed: 0,
+      } as const;
+      s.loaded("taste", { ...taste, owned: 3 }).expectMount(Overlay({}));
+      const file = new File(["release_id,Artist,Title\n1,A,B"], "collection.csv", { type: "text/csv" });
+      s.click(button("Forget it")).keepPending(ForgetCollection);
+      s.expect(button("Forget it")).toBeDisabled();
+      s.change(HtmlLocator.label("One moment…"), { files: [file] });
+      assert.strictEqual(s.pending.length, 1);
+      s.resolve(ForgetCollection, { forgotten: 3 }).loaded("taste", { ...taste, owned: 0 });
+      s.expectMount(InView({})).expect(HtmlLocator.label("Choose the export (CSV)")).toExist();
+    }),
+  );
+});
+
 describe("readReport", () => {
   it("understands what YouTube's player says, and nothing else", () => {
     assert.deepStrictEqual(read({ event: "onError", info: 150 }), { state: undefined, refusal: "failed" });
@@ -190,10 +217,31 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
       const play = yield* HtmlPlay.make(LikesPage, {});
       yield* play.click(button("First by Null Island"));
       yield* play.expect(Locator.text("A note about First.")).toExist();
-      yield* play.click(button("Watch here"));
+      yield* play.click(button("Listen 2 videos"));
       yield* play.expect(Locator.text("1 / 2 · 1:01 · Side A")).toExist();
       yield* play.click(button("Close"));
       yield* play.expect(Locator.text("A note about First.")).toBeAbsent();
+    }),
+  );
+
+  it.effect("lists what was asked for apart from the votes, and goes back to an earlier direction", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(TastePage, {});
+      yield* play.expect(Locator.text("Nothing in particular yet.", { exact: false })).toExist();
+      yield* play.click(button("More"));
+      yield* play.expect(Locator.text("Nothing in particular yet.", { exact: false })).toBeAbsent();
+      yield* play.expect(Locator.text("Following. Digs look for more, until you stop.")).toExist();
+
+      yield* play.click(button("Tune the dig"));
+      yield* play.click(button("Brazilian records"));
+      const now = HtmlLocator.role("heading", { name: "“Brazilian samba, bossa nova and MPB”" });
+      yield* play.expect(now).toExist();
+      yield* play.click(button("Clear it"));
+      yield* play.expect(now).toBeAbsent();
+      yield* play.click(button("Brazilian samba, bossa nova and MPB"));
+      yield* play.expect(now).toExist();
+      yield* play.click(button("Undo that change"));
+      yield* play.expect(now).toBeAbsent();
     }),
   );
 
@@ -203,11 +251,22 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
       yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
       yield* play.click(button("Less"));
       yield* play.expect(button("Less")).toHaveAttribute("aria-pressed", "true");
+      yield* play.click(button("Undo that change"));
+      yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
+      // Choosing what already is chosen says nothing new, and keeps the undo of the last change.
+      yield* play.click(button("Less"));
+      yield* play.click(button("Less"));
+      yield* play.click(button("Undo that change"));
+      yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
+      yield* play.click(button("Less"));
       const file = new File(["release_id,Artist,Title\n1,A,B"], "collection.csv", { type: "text/csv" });
       yield* play.change(HtmlLocator.label("Choose the export (CSV)"), { files: [file] });
-      yield* play.expect(HtmlLocator.role("status")).toHaveText("Picky will skip the 1 record you own.");
+      yield* play.expect(Locator.text("Picky will skip the 1 record you own.")).toExist();
       yield* play.click(button("Forget it"));
-      yield* play.expect(HtmlLocator.role("status")).toHaveText("Your collection is forgotten.");
+      yield* play.expect(Locator.text("Your collection is forgotten.")).toExist();
+      // That leaves the last change and its undo alone.
+      yield* play.click(button("Undo that change"));
+      yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
     }),
   );
 });

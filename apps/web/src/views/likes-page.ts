@@ -8,7 +8,7 @@ import { LikesQuery } from "../queries/likes-query.ts";
 import { AppRoute } from "../routes.ts";
 import { modal } from "./dialog.ts";
 import { evidenceList, pressingOf } from "./facts.ts";
-import { listenLinks, VideoPanel, WatchButton } from "./listen.ts";
+import { discogsLink, listenButton, VideoPanel, WatchButton } from "./listen.ts";
 import { cover } from "./sleeve.ts";
 import { firstSize, spellings } from "../ui/names.ts";
 
@@ -64,12 +64,18 @@ export const LikesPageNoDeps = Html.component({
         h.h2.key("title").class(firstSize(release.title)).children(spellings(h, release.title)),
         h.p.key("artist").class("artist").children(spellings(h, release.artist)),
         h.p.key("spec").class("mono spec").children(pressingOf(release)),
-        listenLinks(h, {
-          release,
-          playing: model.watching,
-          onOpen: LikesPageMessage.OpenedVideo(),
-          onClose: LikesPageMessage.ClosedVideo(),
-        }),
+        h.div
+          .key("listen")
+          .class("listen-row")
+          .children(
+            listenButton(h, {
+              release,
+              playing: model.watching,
+              onOpen: LikesPageMessage.OpenedVideo(),
+              onClose: LikesPageMessage.ClosedVideo(),
+            }),
+            discogsLink(h, release),
+          ),
         h.p.key("note").children(note),
         evidenceList(h, sleeve),
       ];
