@@ -20,6 +20,7 @@ import {
   isIdentified,
   isOn,
   isVarious,
+  leadersOf,
   type Named,
   nameIdOf,
   nameKeyOf,
@@ -186,8 +187,10 @@ export interface Judgement {
   named(release: Release): Named | undefined;
   /** The first thread of the release that the listener asked for more of. */
   followed(release: Release): ThreadRef | undefined;
-  /** Whether a waiting record answers something the listener asked for. */
+  /** Whether a waiting record answers something the listener asked for, or is on a thread they follow. */
   fits(sleeve: Waiting): boolean;
+  /** Whether it answers the direction. Without one that looks for something, following is what counts. */
+  answers(sleeve: Waiting): boolean;
   readonly stanceOf: (thread: ThreadRef) => Stance;
   /** The thread as the listener's choices know it, for a record that only has a name. */
   readonly settled: (thread: ThreadRef) => ThreadRef;
@@ -260,15 +263,21 @@ export const judgementOf = (listener: Listener): Judgement => {
     return !isUnwanted(release) && (hasFacts(release) || named(release) !== undefined);
   };
 
+  const isDirected = ({ origin, release }: Waiting) =>
+    isAsked(release) ||
+    // Words that name no style or place can only be answered by the search for them.
+    (listener.direction !== null && origin?.direction === listener.direction.text);
+
   return {
     isAsked,
     followed,
-    fits: ({ origin, release }) =>
-      !isUnwanted(release) &&
-      (isAsked(release) ||
-        followed(release) !== undefined ||
-        // Words that name no style or place can only be answered by the search for them.
-        (listener.direction !== null && origin?.direction === listener.direction.text)),
+    fits: (sleeve) =>
+      !isUnwanted(sleeve.release) && (isDirected(sleeve) || followed(sleeve.release) !== undefined),
+    answers: (sleeve) =>
+      !isUnwanted(sleeve.release) &&
+      (reading === undefined || reading.search === ""
+        ? followed(sleeve.release) !== undefined
+        : isDirected(sleeve)),
     named,
     stanceOf,
     settled: (thread) =>
@@ -349,7 +358,7 @@ export const trailsOf = (
   const likes = votes.filter(
     (vote) => vote.verdict === "like" && nameKeyOf(vote.release) !== nameKeyOf(release),
   );
-  const leaders = new Set(release.leaders.map(({ artistId }) => artistId));
+  const leaders = new Set(leadersOf(release).map(({ artistId }) => artistId));
   const isLedByAll = (liked: Release) => {
     const there = new Set(peopleOf(liked).map(({ artistId }) => artistId));
     return leaders.size > 0 && [...leaders].every((artistId) => there.has(artistId));

@@ -50,7 +50,7 @@ const describeMeaning = ({ meaning }: DigReport) => {
   if (meaning === null) return "";
   if (meaning.problem !== null) return `\nDiscogs stood in for the search by meaning. ${meaning.problem}`;
   return meaning.looked === 0
-    ? "\nThis dig had no use for the search by meaning."
+    ? "\nThe search by meaning brought nothing to this dig."
     : `\nBy meaning, in Pinecone: ${meaning.looked} of them, ${meaning.added} added.`;
 };
 

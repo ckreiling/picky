@@ -29,9 +29,14 @@ export const isPlayer = ({ role }: Credit) => playedIn(role).length > 0;
 /** The first instrument of a credit, such as "drums", without its detail in brackets. */
 export const instrumentOf = ({ role }: Credit) => (playedIn(role)[0] ?? role).toLowerCase();
 
-const VARIOUS = /^(?:various|unknown artist|no artist)$/i;
+const NOBODY =
+  /^(?:various(?: artists)?|unknown(?: artists?)?|no artist|anonymous|uncredited|traditional|trad\.?)$/i;
 
-export const isVarious = ({ artist }: Pick<Release, "artist">) => VARIOUS.test(artist);
+/** Whether a name is the catalog's way to say that there is none. It has an id too, shared by thousands. */
+const isNobody = (name: string) => NOBODY.test(name.trim());
+
+/** Whether no artist is named on the cover, as on a compilation. */
+export const isVarious = ({ artist }: Pick<Release, "artist">) => isNobody(artist);
 
 /** Someone on a record: a player in the credits, or an artist whose name is on the cover. */
 export interface Person {
@@ -76,14 +81,17 @@ const remembered = <A>(work: (release: Release) => A) => {
   };
 };
 
+/** The artists whose names are on the cover, without the catalog's words for nobody. */
+export const leadersOf = remembered((release) => release.leaders.filter(({ name }) => !isNobody(name)));
+
 /** Everyone who plays on a record, each once. */
 export const peopleOf = remembered((release): ReadonlyArray<Person> => {
   const people = new Map<number, Person>();
-  for (const { artistId, name } of isVarious(release) ? [] : release.leaders) {
+  for (const { artistId, name } of isVarious(release) ? [] : leadersOf(release)) {
     people.set(artistId, { artistId, name, leads: true, credit: null });
   }
   for (const credit of release.credits) {
-    if (!isPlayer(credit)) continue;
+    if (!isPlayer(credit) || isNobody(credit.name)) continue;
     const { artistId, name } = credit;
     const known = people.get(artistId);
     if (known?.credit) continue;
@@ -147,8 +155,8 @@ export const nameIdOf = ({ id, kind, name }: ThreadRef) =>
   kind === "artist" || kind === "label" ? threadId(kind, name) : id;
 
 /** Whether a record says which artist or label of a name it is by or on. */
-export const isIdentified = ({ labelId, leaders }: Release, { kind }: ThreadRef) =>
-  kind === "artist" ? leaders.length > 0 : kind !== "label" || labelId !== undefined;
+export const isIdentified = (release: Release, { kind }: ThreadRef) =>
+  kind === "artist" ? leadersOf(release).length > 0 : kind !== "label" || release.labelId !== undefined;
 
 const thread = (kind: ThreadKind, name: string, id = threadId(kind, name)): ThreadRef => ({
   id,
@@ -181,7 +189,7 @@ export const threadsOf = remembered((release): ReadonlyArray<ThreadRef> => [
     : [
         identified(
           "artist",
-          release.leaders.map(({ artistId }) => artistId),
+          leadersOf(release).map(({ artistId }) => artistId),
           release.artist,
         ),
       ]),
@@ -208,8 +216,8 @@ export const isOn = (release: Release, thread: ThreadRef): boolean => {
   }
   const ids = idsOf(thread);
   if (thread.kind === "artist") {
-    if (ids !== undefined && release.leaders.length > 0) {
-      return ids.every((id) => release.leaders.some(({ artistId }) => artistId === id));
+    if (ids !== undefined && leadersOf(release).length > 0) {
+      return ids.every((id) => leadersOf(release).some(({ artistId }) => artistId === id));
     }
     return [release.artist, ...release.artist.split(", ")].some(
       (artist) => threadId("artist", artist) === nameIdOf(thread),
@@ -297,8 +305,8 @@ export const makeLeaderKeys = (artists: Iterable<string>) => {
 /** Whether two records are by the same leader. Ids decide when both have them. */
 export const isSameArtist = (a: Release, b: Release) => {
   if (isVarious(a) || isVarious(b)) return false;
-  if (a.leaders.length > 0 && b.leaders.length > 0) {
-    return a.leaders.some(({ artistId }) => b.leaders.some((other) => other.artistId === artistId));
+  if (leadersOf(a).length > 0 && leadersOf(b).length > 0) {
+    return leadersOf(a).some(({ artistId }) => leadersOf(b).some((other) => other.artistId === artistId));
   }
   const names = new Set(spelledAs(a.artist));
   return spelledAs(b.artist).some((name) => names.has(name));
@@ -307,10 +315,12 @@ export const isSameArtist = (a: Release, b: Release) => {
 /** The artists two records by the same leader have in common, and who else leads the first one. */
 export const sharedLeaders = (release: Release, other: Release) => {
   const isThere = ({ artistId }: Release["leaders"][number]) =>
-    other.leaders.some((leader) => leader.artistId === artistId);
+    leadersOf(other).some((leader) => leader.artistId === artistId);
   return {
-    shared: release.leaders.filter(isThere).map(({ name }) => name),
-    others: release.leaders.filter((leader) => other.leaders.length > 0 && !isThere(leader)),
+    shared: leadersOf(release)
+      .filter(isThere)
+      .map(({ name }) => name),
+    others: leadersOf(release).filter((leader) => leadersOf(other).length > 0 && !isThere(leader)),
   };
 };
 

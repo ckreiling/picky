@@ -30,7 +30,10 @@ export const answerText = ({ dig, direction, next, sleeve, steering }: Crate) =>
       ? `This record fits.${dig.digging ? " Digging for more like it…" : ""}`
       : `This record fits, and so ${waiting === 1 ? "does 1" : `do ${waiting}`} behind it.`;
   }
-  const held = "This one does not fit. It stays until you decide.";
+  const held =
+    direction !== null && direction.reading.search !== "" && following.length > 0
+      ? "This one does not fit your direction. It stays until you decide."
+      : "This one does not fit. It stays until you decide.";
   if (nextFits && next !== null) {
     return `${held} Next: ${shortName(next.title)} by ${shortName(next.artist)}.`;
   }

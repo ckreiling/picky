@@ -34,9 +34,9 @@ export const openCrate = implement(
           : { artist: next.release.artist, title: next.release.title, coverUrl: next.release.coverUrl },
       steering: {
         following: listener.stances.filter(({ stance }) => stance === "more").map(({ thread }) => thread),
-        currentFits: current !== undefined && judgement.fits(current),
-        nextFits: next !== undefined && judgement.fits(next),
-        waiting: behind.filter((sleeve) => judgement.fits(sleeve)).length,
+        currentFits: current !== undefined && judgement.answers(current),
+        nextFits: next !== undefined && judgement.answers(next),
+        waiting: behind.filter((sleeve) => judgement.answers(sleeve)).length,
       },
       direction: listener.direction,
       dig: yield* digger.status,

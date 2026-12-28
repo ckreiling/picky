@@ -87,7 +87,11 @@ const sentence = (...parts: ReadonlyArray<string>) => {
 
 const join = (...sentences: ReadonlyArray<string>) => sentences.filter((text) => text !== "").join(" ");
 
-const by = (release: Release) => (isVarious(release) ? "a compilation" : `a record by ${artistOf(release)}`);
+/** What to call a record that has no artist on its cover. */
+const unnamed = ({ artist }: Release) =>
+  /^various/i.test(artist) ? "a compilation" : "a record without a named artist";
+
+const by = (release: Release) => (isVarious(release) ? unnamed(release) : `a record by ${artistOf(release)}`);
 
 const quote = (text: string) => `“${text.length > 80 ? `${text.slice(0, 77).trimEnd()}…` : text}”`;
 
@@ -195,7 +199,7 @@ const tiesByPeople = (release: Release, likes: ReadonlyArray<Judged>): ReadonlyA
       text: isGroup
         ? `${NUMBERS[company.length] ?? company.length} players from ${seedTitle}, which you liked, are here too: ${list(names)}${
             company.length > 3 ? " among them" : ""
-          }. This time ${isVarious(release) ? "on a compilation" : `with ${artistOf(release)}`}.`
+          }. This time ${isVarious(release) ? `on ${unnamed(release)}` : `with ${artistOf(release)}`}.`
         : `${intro} ${roleHere(here, release)}`,
       rest: "",
       evidence: [
@@ -225,7 +229,7 @@ const tieByLabel = (release: Release, likes: ReadonlyArray<Judged>): ReadonlyArr
       kind: "label",
       about: `label:${label.toLowerCase()}`,
       strength: (isMajorLabel(label) ? 1.2 : 4) + Math.min(same.length - 1, 3) * 0.5,
-      text: `${text} This is ${isVarious(release) ? "a compilation" : `one by ${artistOf(release)}`} on the same label.`,
+      text: `${text} This is ${isVarious(release) ? unnamed(release) : `one by ${artistOf(release)}`} on the same label.`,
       rest: whoPlays(release),
       evidence: [...same.slice(0, 3).map(likedFact), `Same label: ${label}`],
       seeds: same.map(({ albumKey }) => albumKey),

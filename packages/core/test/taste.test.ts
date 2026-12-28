@@ -343,6 +343,11 @@ describe("a request for a name", () => {
     }
   });
 
+  it("finds a title that is a number, but not a year", () => {
+    assert.match(answerTo("21", release(1, { title: "21" })) ?? "", /This one is called 21\./);
+    assert.isUndefined(answerTo("the 70s", release(1, { title: "The 70s", year: 1999 })));
+  });
+
   it("finds a title with a style in it, before what is only in that style", () => {
     const theme = release(1, { title: "Copper Kettle Theme", styles: ["Jazz-Funk"] });
     assert.match(answerTo("Copper Kettle Theme", theme) ?? "", /This one is called Copper Kettle Theme\./);
@@ -461,6 +466,9 @@ describe("what an older version stored", () => {
       note: "none put out Seed.",
       voteId: VoteId.make(2),
     };
+    // What it was found for is told as it was, whether or not that is still asked for.
+    const asked = { ...sleeve(liked, { lane: "asked", direction: "dub" }), voteId: VoteId.make(1) };
+    assert.match(correctNotes([asked], listener({ votes }))[0]?.note ?? "", /^You asked for “dub”\./);
     const [note] = correctNotes([old], listener({ votes }));
     assert.match(note?.note ?? "", /^You liked Seed\. This one shares Dub/);
     assert.notMatch([note?.note, ...(note?.evidence ?? [])].join(" "), /none/);
@@ -506,6 +514,32 @@ describe("where a record was released", () => {
     const { note } = writeNote(release(1, { country: "Worldwide" }), foundBy(), told, judgementOf(told));
     assert.match(note, /1978 worldwide release/);
     assert.notMatch(note, /press/);
+  });
+});
+
+describe("credits for nobody in particular", () => {
+  it("connect nothing", () => {
+    const nobody = { credits: [player(355, "Unknown Artist")] };
+    const told = listener({ votes: [judged("like", release(1, { ...nobody, title: "Seed" }))] });
+    const next = release(2, { ...nobody, styles: ["Folk"] });
+    assert.isEmpty(peopleOf(next).filter(({ artistId }) => artistId === 355));
+    assert.notMatch(writeNote(next, foundBy(), told, judgementOf(told)).note, /Seed|Unknown/);
+  });
+});
+
+describe("a direction next to a thread that is followed", () => {
+  it("is not answered by the thread alone", () => {
+    const kite = release(1, { label: "Kite" });
+    const thread = threadsOf(kite).find(({ kind }) => kind === "label");
+    assert(thread !== undefined);
+    const stances = [{ thread, stance: "more" as const }];
+    const directed = judgementOf(listener({ stances, direction: direct("dub") }));
+    assert.isFalse(directed.answers(sleeve(kite)));
+    assert.isTrue(directed.answers(sleeve(release(2, { styles: ["Dub"] }))));
+    // It is still wanted, and leaving something out does not change what is looked for.
+    assert.isTrue(directed.fits(sleeve(kite)));
+    assert.isTrue(judgementOf(listener({ stances })).answers(sleeve(kite)));
+    assert.isTrue(judgementOf(listener({ stances, direction: direct("no dub") })).answers(sleeve(kite)));
   });
 });
 

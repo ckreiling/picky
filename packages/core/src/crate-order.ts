@@ -1,5 +1,6 @@
-import { type AlbumKey, type Lane, labelOf, type Release, type VoteId } from "@picky/contracts";
+import { type AlbumKey, CRATE_VOTES, type Lane, labelOf, type Release, type VoteId } from "@picky/contracts";
 
+import { readDirection } from "./direction.ts";
 import { handwritten } from "./fixture.ts";
 import { type Found, type Note, writeNote } from "./notes.ts";
 import type { SearchPath } from "./plan.ts";
@@ -73,16 +74,21 @@ export interface Dated extends Waiting {
   readonly voteId: VoteId;
 }
 
-/** Writes notes of liked records again, from what the listener had liked before each of them. */
+/** Writes notes of liked records again, from what the listener had liked and asked for by then. */
 export const correctNotes = (dated: ReadonlyArray<Dated>, listener: Listener): ReadonlyArray<Rewritten> =>
   dated.map((sleeve) => {
+    const found = foundOf(sleeve);
+    const { direction, lane: foundIn, thread } = found;
+    // What the listener asked for when it was found, whether or not they still do.
     const then: Listener = {
       ...listener,
       votes: listener.votes.filter(({ voteId }) => voteId < sleeve.voteId),
-      stances: [],
-      direction: null,
+      stances: thread === null ? [] : [{ thread, stance: foundIn === "side-step" ? "explore" : "more" }],
+      direction:
+        direction === null
+          ? null
+          : { text: direction, scope: "crate", reading: readDirection(direction), votesLeft: CRATE_VOTES },
     };
-    const found = foundOf(sleeve);
     const { evidence, lane, note } = writeNote(sleeve.release, found, then, judgementOf(then));
     return { albumKey: sleeve.albumKey, evidence, lane, note, found };
   });

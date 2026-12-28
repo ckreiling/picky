@@ -106,6 +106,9 @@ const recognise = (text: string) => {
   return { styles: unique(styles), countries: unique(countries), rest };
 };
 
+const DECADE = /(?:(?<part>early|mid|late)[\s-]+)?(?:the\s+)?(?:(?<century>19|20))?(?<tens>\d)0'?s\b/gi;
+const YEAR = /\b(?:19[2-9]\d|20[0-3]\d)\b(?!'?s)/g;
+
 const yearsIn = (text: string): Reading["years"] => {
   const spans: Array<{ from: number; to: number }> = [];
   const decade = (start: number, part: string | undefined) => {
@@ -115,9 +118,7 @@ const yearsIn = (text: string): Reading["years"] => {
     else spans.push({ from: start, to: start + 9 });
   };
   const words = text.toLowerCase();
-  for (const { groups } of words.matchAll(
-    /(?:(?<part>early|mid|late)[\s-]+)?(?:the\s+)?(?:(?<century>19|20))?(?<tens>\d)0'?s\b/g,
-  )) {
+  for (const { groups } of words.matchAll(DECADE)) {
     const tens = Number(groups?.["tens"]);
     const century = groups?.["century"] === undefined ? (tens <= 2 ? 20 : 19) : Number(groups["century"]);
     decade(century * 100 + tens * 10, groups?.["part"]);
@@ -126,7 +127,7 @@ const yearsIn = (text: string): Reading["years"] => {
     const found = new RegExp(`(?:(early|mid|late)[\\s-]+)?(?:the\\s+)?${word}\\b`).exec(words);
     if (found !== null) decade(start, found[1]);
   }
-  for (const [year] of words.matchAll(/\b(?:19[2-9]\d|20[0-3]\d)\b(?!'?s)/g)) {
+  for (const [year] of words.matchAll(YEAR)) {
     spans.push({ from: Number(year), to: Number(year) });
   }
   return spans.length === 0
@@ -147,11 +148,12 @@ export const wordsToFind = (text: string) => wordsOf(text).filter((word) => !FIL
 const REFUSAL =
   /\b(?:no more|nothing|not so much|less|fewer|without|avoid|skip|except|not|no)\b(?<what>[^.,;!?]*?)(?=$|[.,;!?]|\b(?:but|more|just|only|please)\b)/gi;
 
-const TIME = /^(?:early|mid|late|\d{2,4}s?|s|fifties|sixties|seventies|eighties|nineties)$/;
+const DECADE_NAME = new RegExp(`\\b(?:${Object.keys(DECADES).join("|")})\\b`, "gi");
 
 /** Whether some words say more than styles, places and years, so that they may be a name. */
 export const mayBeName = (search: string) =>
-  wordsToFind(recognise(search).rest).some((word) => !TIME.test(word));
+  wordsToFind(recognise(search.replace(DECADE, " ").replace(DECADE_NAME, " ").replace(YEAR, " ")).rest)
+    .length > 0;
 
 /** Reads a direction. The search words leave out what the listener does not want. */
 export const readDirection = (text: string): Reading => {
