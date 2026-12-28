@@ -150,8 +150,10 @@ export const stylesFor = (phrases: ReadonlyArray<string>): ReadonlyArray<string>
 };
 
 export interface MoodGuess {
-  /** Below zero when more speaks against the moods than for them. */
+  /** What the tags say. Below zero when more speaks against the moods than for them. */
   readonly score: number;
+  /** Whether a word in the title fits. That is only a word, so it never counts in the score. */
+  readonly isTitled: boolean;
   /** What speaks for the moods, for the listener to weigh. */
   readonly hints: ReadonlyArray<MoodHint>;
   /** The moods that no tags speak for. */
@@ -189,9 +191,9 @@ export const guessMood = (
   const words = new Set(hints.flatMap((hint) => hint.words));
   const tags = new Set(hints.flatMap((hint) => hint.tags));
   const against = new Set(hints.flatMap(({ isAgainst, mood }) => (isAgainst ? [mood] : [])));
-  const score = words.size * TITLE + tags.size * TAG - against.size * AGAINST;
+  const score = tags.size * TAG - against.size * AGAINST;
   const spoken =
-    score < TITLE
+    score + words.size * TITLE < TITLE
       ? []
       : hints.filter(
           (hint) => hint.words.length * TITLE + hint.tags.length * TAG > (hint.isAgainst ? AGAINST : 0),
@@ -201,10 +203,18 @@ export const guessMood = (
   // Next to a word in the title, one tag is still only one tag.
   const moods = seen.length < 2 ? [] : leaning.map(({ phrase }) => phrase);
   const [word] = spoken.flatMap((hint) => hint.words);
+  // Every mood that is claimed needs a tag of its own among those that are named.
+  const named: Array<string> = [];
+  for (const hint of leaning) {
+    const [first] = hint.tags;
+    if (first !== undefined && !hint.tags.some((tag) => named.includes(tag))) named.push(first);
+  }
+  const told = [...named, ...seen.filter((tag) => !named.includes(tag))].slice(0, Math.max(2, named.length));
   return {
     score,
+    isTitled: word !== undefined,
     hints: [
-      ...(moods.length === 0 ? [] : [{ _tag: "Tags", moods, tags: seen.slice(0, 2) } as const]),
+      ...(moods.length === 0 ? [] : [{ _tag: "Tags", moods, tags: told } as const]),
       ...(word === undefined ? [] : [{ _tag: "Title", word: capital(word) } as const]),
     ],
     unknown: phrases.filter((phrase) => !moods.includes(phrase)),

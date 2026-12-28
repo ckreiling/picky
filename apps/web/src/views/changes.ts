@@ -26,6 +26,8 @@ export type Change =
 export const Changes = Schema.Struct({
   /** Each change has a number. This is the last one sent. */
   sent: Schema.Int,
+  /** How many of them were not answered yet. */
+  open: Schema.Int,
   /** The newest one that changed something and was answered. */
   heard: Schema.Int,
   /** What just happened, and what Undo next to it goes back to. They only change together. */
@@ -45,6 +47,7 @@ export type Changes = typeof Changes.Type;
 
 export const noChanges: Changes = {
   sent: 0,
+  open: 0,
   heard: 0,
   notice: "",
   before: null,
@@ -83,7 +86,12 @@ export const closeTune = (changes: Changes): Changes => ({
 
 export const send = (changes: Changes, from: "page" | "dialog" = "page"): Changes => {
   const sent = changes.sent + 1;
-  return { ...changes, sent, ...(from === "dialog" && { submitted: sent, refusal: null }) };
+  return {
+    ...changes,
+    sent,
+    open: changes.open + 1,
+    ...(from === "dialog" && { submitted: sent, refusal: null }),
+  };
 };
 
 /** A change that was made. `before` is `undefined` when everything already was like that. */
@@ -101,7 +109,8 @@ export const answer = (
     notice,
   }: { readonly at: number; readonly notice: string; readonly before: Before | null | undefined },
 ): Changes => {
-  const next = at === changes.submitted ? closeTune(changes) : changes;
+  const settled = { ...changes, open: changes.open - 1 };
+  const next = at === changes.submitted ? closeTune(settled) : settled;
   if (at < next.heard) return next;
   // Nothing changed, so what the last change says still holds.
   if (before === undefined) return next.before === null ? { ...next, notice, left: null } : next;
@@ -114,10 +123,13 @@ export const Refused = { at: Schema.Int, reason: Schema.String };
 export const refuse = (
   changes: Changes,
   { at, reason }: { readonly at: number; readonly reason: string },
-): { readonly changes: Changes; readonly problem: string | null } =>
-  at === changes.submitted
-    ? { changes: { ...changes, submitted: null, refusal: reason }, problem: null }
-    : { changes, problem: reason };
+): { readonly changes: Changes; readonly problem: string | null } => {
+  // Nobody knows what holds now, so what the change before it said, and its Undo, may not.
+  const settled = { ...changes, open: changes.open - 1, notice: "", before: null, left: null };
+  return at === changes.submitted
+    ? { changes: { ...settled, submitted: null, refusal: reason }, problem: null }
+    : { changes: settled, problem: reason };
+};
 
 const replacedStance = ({ before, stance, thread }: typeof setThread.output.Type): Before | undefined =>
   before === stance ? undefined : { _tag: "Thread", thread, stance: before };
@@ -130,7 +142,7 @@ const replacedDirection = ({ before, direction }: typeof steerDig.output.Type): 
     : { _tag: "Direction", direction: before };
 
 /** As long as a call may take. The page then has the new crate, or knows that it could not get it. */
-const UNTIL_SHOWN = "15 seconds";
+export const UNTIL_SHOWN = "15 seconds";
 
 /**
  * The call to the service for the change that was sent last. It is answered

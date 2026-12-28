@@ -1747,6 +1747,20 @@ dialog.wide {
   margin-top: 10px;
 }
 
+/* It is as high with a button in it as without, so nothing below it moves. */
+.since {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--dim);
+}
+
+/* A press that begins while a record leaves must not end as a vote on the next. */
+.dock[data-held] .actions button {
+  pointer-events: none;
+}
+
 .on-top-now {
   display: flex;
   gap: 12px;

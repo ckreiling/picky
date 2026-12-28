@@ -1111,6 +1111,25 @@ describe("a mood", () => {
     );
   });
 
+  it("names a tag for every mood that it claims", () => {
+    const both = release(1, { styles: ["Dub", "Soul", "Gospel", "Cool Jazz"] });
+    const mood = matchOf("warm, late at night, dub", both)?.mood;
+    const [hint] = mood?.hints ?? [];
+    assert(hint?._tag === "Tags");
+    assert.deepStrictEqual(hint.moods, ["warm", "late at night"]);
+    assert.include(hint.tags, "Cool Jazz");
+    assert.lengthOf(hint.tags, 2);
+  });
+
+  it("puts tags before any number of words in a title, which only break a tie", () => {
+    const { score } = judgementOf(listener({ direction: direct("late night dub") }));
+    const titled = score(release(1, { title: "Moon Night Dream", styles: ["Dub"] }));
+    assert.isAbove(score(release(2, { styles: ["Dub", "Ambient", "Cool Jazz"] })), titled + 1);
+    const plain = score(release(3, { styles: ["Dub"] }));
+    assert.isAbove(titled, plain);
+    assert.closeTo(titled, plain, 0.1);
+  });
+
   it("is known to be found by meaning, whichever search was first", () => {
     const both = matchOf(spiritual, release(1, { styles: ["Spiritual Jazz"] }), {
       lane: "asked",

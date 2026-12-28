@@ -25,7 +25,7 @@ export interface Verdict {
 
 /** Whether the mood is a guess or not even that. What the guess goes by is in the note. */
 export const moodAnswer = (match: Match) => {
-  if (match.facts.length === 0 || match.mood === null) return "";
+  if (match.mood === null) return "";
   return isMoodGuessed(match) ? "Mood: a guess" : "Mood: unknown";
 };
 
@@ -52,7 +52,7 @@ export const directionAnswer = (crate: Crate): Verdict | undefined => {
   if (sleeve !== null && match !== null) {
     return match.facts.length > 0
       ? { fits: "yes", text: `This record fits: ${match.facts.join(", ")}` }
-      : { fits: "guess", text: `This record may fit, a guess: ${guessText(match)}` };
+      : { fits: "guess", text: `This record may fit: ${guessText(match)}` };
   }
   const missing = answers.length > 0 ? "" : missingText(crate);
   return {

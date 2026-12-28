@@ -1,11 +1,5 @@
-import {
-  type AlbumKey,
-  type Answer,
-  type Crate,
-  isMoodGuessed,
-  type Match,
-  shortName,
-} from "@picky/contracts";
+import { type AlbumKey, Answer, type Crate, isMoodGuessed, type Match, shortName } from "@picky/contracts";
+import { Schema } from "effect";
 import type { Html } from "effect/ui/html";
 
 import { icon } from "../ui/icon.ts";
@@ -83,51 +77,76 @@ const factsText = (answers: ReadonlyArray<Answer>) => {
     : `In the catalog: ${shared.join(", ")}.`;
 };
 
-const isBy = (tag: string) => (answer: Answer) =>
-  isMoodGuessed(answer.match) && answer.match.mood?.hints[0]?._tag === tag;
+/** Which kind of guess at the mood a record has, by the best of its hints. */
+const guessOf = ({ match }: Answer) => (isMoodGuessed(match) ? match.mood?.hints[0]?._tag : undefined);
 
-const group = (key: string, title: string, says: string, of: ReadonlyArray<Answer>): Group => ({
-  key,
-  title,
-  says: key === "maybe" || key === "kept" ? says : `${factsText(of)} ${says}`.trim(),
-  answers: of,
-});
+const asksMood = (of: ReadonlyArray<Answer>) => of.some(({ match }) => match.mood !== null);
 
-/** The matches by how much is known. What holds for a whole group is said once, above it. */
+const facts = (of: ReadonlyArray<Answer>, says: string) => `${factsText(of)} ${says}`.trim();
+
+/**
+ * The matches by how much is known. What holds for a whole group is said once,
+ * above it. Whether a fact speaks for them and what the mood goes by are two
+ * questions, so each group answers both.
+ */
 export const groupsOf = ({
   answers,
   kept,
 }: Pick<Crate["steering"], "answers" | "kept">): ReadonlyArray<Group> => {
   const known = answers.filter(({ match }) => match.facts.length > 0);
-  const plain = known.filter(({ match }) => !isMoodGuessed(match));
-  const asksMood = plain.some(({ match }) => match.mood !== null);
-  return [
-    group(
-      "meaning",
-      "Fit, and close in meaning",
-      "The mood is a guess: a search by meaning found these entries closest to your words.",
-      known.filter(isBy("Meaning")),
-    ),
-    group(
-      "tags",
-      "Fit, with tags that lean your way",
-      "The mood is a guess, from what else each is tagged.",
-      known.filter(isBy("Tags")),
-    ),
-    group(
-      "facts",
-      asksMood ? "Fit, mood unknown" : "Fit",
-      asksMood ? "Nothing there says how they feel." : "",
-      plain,
-    ),
-    group(
-      "maybe",
-      "May fit",
-      "A guess: a search or a hint led here, but no tag says that they fit.",
-      answers.filter(({ match }) => match.facts.length === 0),
-    ),
-    group("kept", "At the back", "You put these off without a vote. They answer it too.", kept),
-  ].filter(({ answers: of }) => of.length > 0);
+  const loose = answers.filter(({ match }) => match.facts.length === 0);
+  const plain = known.filter((answer) => guessOf(answer) === undefined);
+  const rest = loose.filter((answer) => guessOf(answer) === undefined);
+  const near = known.filter((answer) => guessOf(answer) === "Meaning");
+  const tagged = known.filter((answer) => guessOf(answer) === "Tags");
+  const groups: ReadonlyArray<Group> = [
+    {
+      key: "meaning",
+      title: "Fit, and close in meaning",
+      says: facts(
+        near,
+        "The mood is a guess: a search by meaning found these entries closest to your words.",
+      ),
+      answers: near,
+    },
+    {
+      key: "tags",
+      title: "Fit, with tags that lean your way",
+      says: facts(tagged, "The mood is a guess, from what else each is tagged."),
+      answers: tagged,
+    },
+    {
+      key: "facts",
+      title: asksMood(plain) ? "Fit, mood unknown" : "Fit",
+      says: facts(plain, asksMood(plain) ? "Nothing there says how they feel." : ""),
+      answers: plain,
+    },
+    {
+      key: "maybe-meaning",
+      title: "May fit, close in meaning",
+      says: "A guess: a search by meaning found these entries closest to your words. No fact speaks for them.",
+      answers: loose.filter((answer) => guessOf(answer) === "Meaning"),
+    },
+    {
+      key: "maybe-tags",
+      title: "May fit, by their tags",
+      says: "A guess at the mood, from two or more tags that often go with it.",
+      answers: loose.filter((answer) => guessOf(answer) === "Tags"),
+    },
+    {
+      key: "maybe",
+      title: asksMood(rest) ? "May fit, mood unknown" : "May fit",
+      says: "No fact speaks for these. Each says what led to it.",
+      answers: rest,
+    },
+    {
+      key: "kept",
+      title: "At the back",
+      says: "You put these off without a vote.",
+      answers: kept,
+    },
+  ];
+  return groups.filter(({ answers: of }) => of.length > 0);
 };
 
 /** What tells one from the others in its group. */
@@ -136,6 +155,8 @@ const captionOf = ({ country, match, year }: Answer, shared: ReadonlyArray<strin
     country,
     year,
     ...match.facts.filter((fact) => !shared.includes(fact) && fact !== country && fact !== `${year}`),
+    // Where nothing was said above it, it says itself what led to it.
+    match.facts.length === 0 && !isMoodGuessed(match) ? guessText(match) : null,
   ]);
 
 /** The covers of a few that wait, one behind the other. */
@@ -149,17 +170,44 @@ const stack = <M>(h: Html.H<M>, answers: ReadonlyArray<Answer>) =>
         .map((answer) => h.span.key(answer.albumKey).class("thumb").children(cover(h, answer))),
     );
 
+/** The matches at one moment, with what was asked for then. */
+export const Wall = Schema.Struct({
+  text: Schema.NullOr(Schema.String),
+  answers: Schema.Array(Answer),
+  kept: Schema.Array(Answer),
+});
+export type Wall = typeof Wall.Type;
+
+export const wallOf = ({ direction, steering: { answers, kept } }: Crate): Wall => ({
+  text: direction?.text ?? null,
+  answers,
+  kept,
+});
+
+/** What the crate has by now that the open wall does not show yet. */
+const sinceThen = (wall: Wall, crate: Crate) => {
+  const before = new Map([...wall.answers, ...wall.kept].map((answer) => [answer.albumKey, guessOf(answer)]));
+  const now = matchesOf(crate);
+  const fresh = now.filter(({ albumKey }) => !before.has(albumKey)).length;
+  if (fresh > 0) return `Show ${fresh} more just found`;
+  // The search by meaning is slower, and often comes close to one that is here already.
+  const isBetter = now.some(
+    (answer) => guessOf(answer) !== undefined && before.get(answer.albumKey) !== guessOf(answer),
+  );
+  return isBetter ? "Sort again, more is known now" : "";
+};
+
 /**
- * Every match as a wall of covers. It shows the ones that were there when it
- * was opened, in their places, so nothing moves under a finger while a dig
- * adds more. Those are one press away.
+ * Every match as a wall of covers. It stays as it was when it was opened, so
+ * nothing moves under a finger while a dig adds more or learns more about one.
+ * That is one press away, in a line that is always there.
  */
 export const matchesDialog = <M>(
   h: Html.H<M>,
   crate: Crate,
   options: {
-    /** The matches in view, or `null` when it is closed. */
-    readonly shown: ReadonlyArray<AlbumKey> | null;
+    /** `null` when it is closed. */
+    readonly wall: Wall | null;
     readonly isBusy: boolean;
     readonly onClose: M;
     readonly onShowAll: M;
@@ -167,21 +215,15 @@ export const matchesDialog = <M>(
     readonly onJump: (record: { readonly albumKey: AlbumKey }) => M;
   },
 ) => {
-  const { direction, sleeve, steering } = crate;
-  const { shown } = options;
-  const all = matchesOf(crate);
-  const placeOf = new Map((shown ?? []).map((albumKey, place) => [albumKey, place]));
-  const inPlace = (answers: ReadonlyArray<Answer>) =>
-    answers
-      .filter(({ albumKey }) => placeOf.has(albumKey))
-      .toSorted((a, b) => (placeOf.get(a.albumKey) ?? 0) - (placeOf.get(b.albumKey) ?? 0));
-  const fresh = all.filter(({ albumKey }) => !placeOf.has(albumKey)).length;
-  const groups = groupsOf({ answers: inPlace(steering.answers), kept: inPlace(steering.kept) });
+  const { dig, direction, sleeve, steering } = crate;
+  const { wall } = options;
+  const here = new Set(matchesOf(crate).map(({ albumKey }) => albumKey));
   const tile = (shared: ReadonlyArray<string>) => (answer: Answer) =>
     h.li.key(answer.albumKey).children(
       h.button
         .attrs({ type: "button", "aria-label": `Bring up ${answer.title} by ${answer.artist}` })
-        .disabled(options.isBusy)
+        // One that was judged or is on top by now keeps its place, so the others do too.
+        .disabled(options.isBusy || !here.has(answer.albumKey))
         .on("click", options.onJump(answer))
         .children(
           cover(h, answer),
@@ -190,14 +232,12 @@ export const matchesDialog = <M>(
           h.span.class("tile-facts").children(captionOf(answer, shared)),
         ),
     );
-  return modal(h, {
-    open: shown !== null,
-    label: "Matches",
-    size: "wide",
-    onClose: options.onClose,
-    children: shown !== null && [
-      h.h2.key("title").children(matchCount(all.length - fresh)),
-      direction !== null && h.p.key("asked").attr("dir", "auto").children(`“${direction.text}”`),
+  const content = (shown: Wall) => {
+    const count = shown.answers.length + shown.kept.length;
+    const more = sinceThen(shown, crate);
+    return [
+      h.h2.key("title").children(matchCount(count)),
+      shown.text !== null && h.p.key("asked").attr("dir", "auto").children(`“${shown.text}”`),
       sleeve !== null &&
         h.p
           .key("top")
@@ -210,15 +250,22 @@ export const matchesDialog = <M>(
               ". Pick another and this one goes to the back, without a vote.",
             ),
           ),
-      fresh > 0 &&
-        h.button
-          .key("fresh")
-          .class("outlined primary")
-          .attr("type", "button")
-          .on("click", options.onShowAll)
-          .children(`Show ${fresh} more just found`),
-      all.length === 0 && h.p.key("none").children("Nothing in the crate fits any more."),
-      ...groups.map(({ answers, key, says, title }) =>
+      h.div
+        .key("since")
+        .class("since")
+        .children(
+          more === ""
+            ? h.span
+                .key("none")
+                .children(dig.digging ? "The dig goes on. What it finds shows up here." : "These are all.")
+            : h.button
+                .key("more")
+                .class("outlined primary")
+                .attr("type", "button")
+                .on("click", options.onShowAll)
+                .children(more),
+        ),
+      ...groupsOf(shown).map(({ answers, key, says, title }) =>
         h.section
           .key(key)
           .class("match-group")
@@ -235,16 +282,21 @@ export const matchesDialog = <M>(
         h.p
           .key("meaning")
           .children("No search by meaning is set up, so a mood can only be guessed from tags."),
-    ],
+    ];
+  };
+  return modal(h, {
+    open: wall !== null,
+    label: "Matches",
+    size: "wide",
+    onClose: options.onClose,
+    children: wall !== null && content(wall),
   });
 };
 
 /** The way into the wall of matches, with how much of it is a guess. */
 export const browseButton = <M>(h: Html.H<M>, crate: Crate, onOpen: M) => {
   const all = matchesOf(crate);
-  const guessed = crate.steering.answers.filter(
-    ({ match }) => match.facts.length > 0 && isMoodGuessed(match),
-  ).length;
+  const guessed = all.filter(({ match }) => isMoodGuessed(match)).length;
   return h.button
     .key("browse")
     .class("browse")

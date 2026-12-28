@@ -91,10 +91,21 @@ const addSetAsideAndMeaning = Effect.gen(function* () {
   yield* sql`ALTER TABLE digs ADD COLUMN meaning TEXT CHECK (meaning IS NULL OR json_valid(meaning))`;
 });
 
+const correctMoodNotes = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // These notes took a word in a title for a mood. The next start writes them again.
+  yield* sql`
+    UPDATE sleeves SET is_dated = 1
+    WHERE evidence LIKE '%A guess at the mood:%'
+      OR note LIKE '%The mood is a guess:%' OR note LIKE '%Nothing in the catalog says%'
+  `;
+});
+
 export const migrations = {
   "0001_create_crate_and_votes": createCrateAndVotes,
   "0002_add_taste_and_digs": addTasteAndDigs,
   "0003_add_set_aside_and_meaning": addSetAsideAndMeaning,
+  "0004_correct_mood_notes": correctMoodNotes,
 };
 
 export const SCHEMA_VERSION = Object.keys(migrations).length;

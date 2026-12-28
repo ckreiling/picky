@@ -14,6 +14,7 @@ import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { CastVote } from "../src/commands/cast-vote.ts";
+import { DigNow } from "../src/commands/dig-now.ts";
 import { Refresh } from "../src/commands/refresh.ts";
 import { SteerDig } from "../src/commands/steer-dig.ts";
 import { SetAside } from "../src/commands/set-aside.ts";
@@ -58,6 +59,9 @@ const dubAnswer = (id: number, title: string, hints: ReadonlyArray<MoodHint>): A
     byMeaning: hints.some(({ _tag }) => _tag === "Meaning"),
   },
 });
+
+/** One that no fact speaks for. */
+const without = (answer: Answer): Answer => ({ ...answer, match: { ...answer.match, facts: [] } });
 
 const lateNight = {
   text: "late night dub",
@@ -171,6 +175,10 @@ describe("CratePage, without a service", () => {
       s.click(like).resolve(HtmlCommand.WaitForAnimations, { found: true }).fail(CastVote, refusal);
       s.expect(HtmlLocator.role("alert")).toHaveText(refusal.message);
       s.expect(heading("First")).toExist().resolve(Refresh, undefined);
+      // Until it has looked again, the record on screen may be the wrong one.
+      s.click(like);
+      assert.deepStrictEqual(s.pending, []);
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes).subscription("CaughtUp", { _tag: "CaughtUp" });
       // The next try goes through.
       s.click(like).resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
       s.resolve(HtmlCommand.WaitForAnimations, { found: true });
@@ -346,78 +354,183 @@ describe("CratePage, without a service", () => {
     }),
   );
 
-  it.effect("leads nowhere while the page still shows what was there before a change", () =>
-    Effect.gen(function* () {
+  describe("while the page still shows what was there before a change", () => {
+    const following = Effect.gen(function* () {
       const [style] = crateAt(0).trails;
       assert(style !== undefined);
-      const before = {
+      const steering = {
         ...crateAt(0).steering,
         following: [{ thread: style.thread, here: false, waiting: 1 }],
         nextFits: true,
         waiting: 1,
       };
       const next = { albumKey: keyAt(1).albumKey, artist: "Null Island", title: "Second", coverUrl: null };
-      const s = yield* openedWith({ steering: before, next });
-      const stale = button("Skip to it: Second");
+      const s = yield* openedWith({ steering, next });
+      const before = crateAt(0, { steering, next });
       s.expect(stale).toBeEnabled();
-      s.click(button("Stop following Dub"));
-      s.expect(stale).toBeDisabled();
-      s.resolve(SetThread, { thread: style.thread, stance: "auto", before: "more" });
-      // The service has answered, but the crate it left behind is not here yet.
-      s.expect(stale).toBeDisabled().expect(HtmlLocator.role("status")).toHaveText("");
-      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
-      s.expect(stale).toBeAbsent().expect(button("Undo that change")).toBeEnabled();
+      s.click(button("Stop following Dub")).expect(stale).toBeDisabled();
+      return { s, before, stopped: { thread: style.thread, stance: "auto", before: "more" } as const };
+    });
+    const stale = button("Skip to it: Second");
+    const said = HtmlLocator.role("status");
+    const caughtUp = { _tag: "CaughtUp" } as const;
+
+    it.effect("leads nowhere, and says so only with the new crate", () =>
+      Effect.gen(function* () {
+        const { s, stopped } = yield* following;
+        s.resolve(SetThread, stopped);
+        s.expect(stale).toBeDisabled().expect(said).toHaveText("");
+        s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+        s.expect(stale).toBeAbsent().expect(button("Undo that change")).toBeEnabled();
+      }),
+    );
+
+    it.effect("nor when the new crate takes too long", () =>
+      Effect.gen(function* () {
+        const { s, before, stopped } = yield* following;
+        s.resolve(SetThread, stopped).loaded("crate", before, { waiting: true }).waitExpired(SetThread);
+        s.expect(stale).toBeDisabled().expect(said).toHaveText("");
+        s.fireDocument("keydown", { key: "ArrowRight" });
+        assert.deepStrictEqual(s.pending, []);
+        s.loaded("crate", crateAt(0)).loaded("history", noVotes).subscription("CaughtUp", caughtUp);
+        s.expect(stale).toBeAbsent().expect(said).toHaveText("Dub is back to following your votes.");
+      }),
+    );
+
+    it.effect("nor when it cannot be read", () =>
+      Effect.gen(function* () {
+        const { s, stopped } = yield* following;
+        const failure = new StorageFailed({ operation: "read the crate" });
+        s.resolve(SetThread, stopped).loadFailed("crate", failure).loaded("history", noVotes);
+        s.expect(stale).toBeDisabled().expect(said).toHaveText("");
+        s.loaded("crate", crateAt(0)).subscription("CaughtUp", caughtUp);
+        s.expect(stale).toBeAbsent();
+      }),
+    );
+
+    it.effect("nor when the change failed, which may have been made all the same", () =>
+      Effect.gen(function* () {
+        const { s } = yield* following;
+        s.fail(SetThread, new StorageFailed({ operation: "save that" }));
+        s.expect(stale).toBeDisabled().expect(HtmlLocator.role("alert")).toHaveCount(1);
+        s.loaded("crate", crateAt(0)).loaded("history", noVotes).subscription("CaughtUp", caughtUp);
+        s.expect(stale).toBeAbsent();
+      }),
+    );
+  });
+
+  it.effect("does not send a record away that another tab brought back already", () =>
+    Effect.gen(function* () {
+      const s = yield* openedWith({});
+      s.click(button("Not now"))
+        .resolve(SetAside, keyAt(0))
+        .loaded("crate", crateAt(1, { remaining: 2 }))
+        .loaded("history", noVotes)
+        .resolve(HtmlCommand.WaitForAnimations, { found: true })
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(1));
+      s.expect(button("Go back to it")).toBeEnabled();
+      s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
+      s.expect(button("Go back to it")).toBeAbsent();
     }),
   );
 
-  it.effect("shows the matches as covers, by how much is known, and keeps their places", () =>
+  it.effect("keeps waiting for a move when a dig is refused meanwhile", () =>
     Effect.gen(function* () {
       const { steering } = crateAt(0);
+      const answers = [dubAnswer(8, "Plain", [])];
+      const s = yield* openedWith({ direction: lateNight, steering: { ...steering, answers } });
+      s.click(button("Skip to it: Plain"))
+        .keepPending(SetAside)
+        .keepPending(HtmlCommand.WaitForAnimations)
+        .click(button("Dig now"));
+      s.keepPending(SetAside)
+        .keepPending(HtmlCommand.WaitForAnimations)
+        .fail(DigNow, new StorageFailed({ operation: "dig" }));
+      s.expect(button("Skip to it: Plain")).toBeDisabled();
+      s.keepPending(SetAside)
+        .keepPending(HtmlCommand.WaitForAnimations)
+        .fireDocument("keydown", { key: "ArrowRight" });
+      assert.strictEqual(s.pending.length, 2);
+      s.resolve(SetAside, keyAt(0))
+        .loaded("crate", crateAt(1))
+        .loaded("history", noVotes)
+        .resolve(HtmlCommand.WaitForAnimations, { found: true })
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(1));
+    }),
+  );
+
+  it.effect("shows the matches as covers, by how much is known, and moves none until asked", () =>
+    Effect.gen(function* () {
+      const { steering } = crateAt(0);
+      const tags: MoodHint = { _tag: "Tags", moods: ["late night"], tags: ["Ambient", "Ballad"] };
       const near = dubAnswer(30, "Afterglow", [{ _tag: "Meaning" }]);
-      const tagged = dubAnswer(31, "Lean", [
-        { _tag: "Tags", moods: ["late night"], tags: ["Ambient", "Ballad"] },
-      ]);
+      const tagged = dubAnswer(31, "Lean", [tags]);
       const plain = dubAnswer(32, "Plain", []);
-      const loose: Answer = {
-        ...dubAnswer(33, "Loose", []),
-        match: { facts: [], found: "a search for “piano” found it", mood: null, byMeaning: false },
-      };
-      const kept = [dubAnswer(34, "Later", [])];
+      const loose = [
+        without(dubAnswer(36, "Drift", [tags])),
+        without(dubAnswer(33, "Night Ferry", [{ _tag: "Title", word: "Night" }])),
+      ];
+      const kept = [dubAnswer(34, "Later", [{ _tag: "Meaning" }])];
       const withAnswers = (answers: ReadonlyArray<Answer>) =>
         crateAt(0, { direction: lateNight, steering: { ...steering, answers, kept } });
       const s = yield* openedWith({
         direction: lateNight,
-        steering: { ...steering, answers: [plain, near, tagged, loose], kept },
+        steering: { ...steering, answers: [plain, near, tagged, ...loose], kept },
       });
-      s.expect(Locator.text("2 to go · 3 fit, 1 may fit")).toExist();
-      s.click(Locator.text("See 5 matches"));
+      s.expect(Locator.text("2 to go · 3 fit, 2 may fit")).toExist();
+      // It counts the same records that it opens.
+      s.expect(Locator.text("4 with a guess at the mood")).toExist();
+      s.click(Locator.text("See 6 matches"));
+      const names = Locator.inside(HtmlLocator.role("listitem"), Locator.tag("strong"));
+      const expectOrder = (titles: ReadonlyArray<string>) =>
+        assert.deepStrictEqual(
+          s.all(Locator.inside(HtmlLocator.role("dialog", { name: "Matches" }), names)).map(Locator.textOf),
+          titles,
+        );
+      const before = ["Afterglow", "Lean", "Plain", "Drift", "Night Ferry", "Later"];
+      expectOrder(before);
       for (const name of [
         "Fit, and close in meaning",
         "Fit, with tags that lean your way",
         "Fit, mood unknown",
-        "May fit",
+        "May fit, by their tags",
+        "May fit, mood unknown",
         "At the back",
       ]) {
         s.expect(HtmlLocator.role("region", { name })).toExist();
       }
 
-      // A dig finds more. Nothing moves until the listener asks for it.
+      // The slower search finds one that is here already, and one more. Nothing moves yet.
+      const promoted = dubAnswer(32, "Plain", [{ _tag: "Meaning" }]);
+      s.loaded("crate", withAnswers([promoted, near, tagged, ...loose]));
+      expectOrder(before);
+      s.expect(button("Sort again, more is known now")).toExist();
       const late = dubAnswer(35, "Newcomer", [{ _tag: "Meaning" }]);
-      s.loaded("crate", withAnswers([late, plain, near, tagged, loose]));
-      s.expect(button("Bring up Newcomer by Null Island")).toBeAbsent();
+      s.loaded("crate", withAnswers([late, promoted, near, tagged]));
+      expectOrder(before);
+      // One that is gone keeps its place, and leads nowhere.
+      s.expect(button("Bring up Drift by Null Island")).toBeDisabled();
       s.click(button("Show 1 more just found"));
-      s.expect(button("Bring up Newcomer by Null Island")).toExist();
+      expectOrder(["Newcomer", "Plain", "Afterglow", "Lean", "Later"]);
 
-      // The arrow keys belong to the wall now, not to the record behind it.
+      const { sleeve } = crateAt(1);
+      assert(sleeve !== null);
+      const afterglow = {
+        ...sleeve,
+        albumKey: near.albumKey,
+        release: { ...sleeve.release, title: near.title },
+      };
       s.click(button("Bring up Afterglow by Null Island"))
         .resolve(SetAside.make({ ...keyAt(0), next: near.albumKey }), keyAt(0))
-        .loaded("crate", crateAt(1, { direction: lateNight }))
+        .loaded("crate", crateAt(1, { direction: lateNight, sleeve: afterglow }))
         .loaded("history", noVotes)
         .resolve(HtmlCommand.WaitForAnimations, { found: true })
         .expectMount(swipe)
-        .mounted(RecordShown, keyAt(1));
+        .mounted(RecordShown, { albumKey: near.albumKey });
       s.expect(HtmlLocator.role("dialog", { name: "Matches" })).toBeAbsent();
-      s.expect(button("Show Second, the record on top")).toExist();
+      s.expect(button("Show Afterglow, the record on top")).toExist();
     }),
   );
 
@@ -514,6 +627,21 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         yield* play.expect(understood).toExist();
         yield* play.click(button("Clear"));
         yield* play.expect(understood).toBeAbsent();
+      }),
+    );
+
+    it.effect("leaves the arrow keys to the wall of matches while it is open", () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(CratePage, {});
+        yield* play.click(button("Tune the dig"));
+        yield* play.click(button("Dub & roots"));
+        yield* play.click(Locator.text("See 1 match"));
+        yield* play.press("ArrowRight");
+        yield* play.expectIgnored();
+        yield* play.expect(button("Bring up Second by Null Island")).toExist();
+        yield* play.click(button("Close"));
+        yield* play.expect(heading("First")).toExist();
+        yield* play.expect(undo).toBeDisabled();
       }),
     );
 
