@@ -1,5 +1,6 @@
 import { type AlbumKey, labelOf, type Lane, type Release, type ThreadRef } from "@picky/contracts";
 
+import { mayBeName } from "./direction.ts";
 import type { Judged, Judgement, Listener } from "./taste.ts";
 import {
   decadeOf,
@@ -48,6 +49,8 @@ export interface SearchPath {
   readonly thread?: ThreadRef;
   /** It looks for what the listener's direction says. */
   readonly isDirection?: boolean;
+  /** It takes the direction for the name of something, so only a record with that name counts. */
+  readonly isName?: boolean;
 }
 
 /** Where a pick came from. Kept with it, so a pick can be explained and taken back later. */
@@ -244,6 +247,17 @@ const directionPaths = ({ digs, direction }: Listener): ReadonlyArray<SearchPath
   const known = styles.length > 0 || countries.length > 0 || years !== null;
   const places = countries.length === 0 ? [undefined] : countries;
   return [
+    // As a name. "Copper Kettle Theme" has a style in it, but it is a title.
+    ...(!known || mayBeName(search)
+      ? [
+          {
+            lane: "asked",
+            isDirection: true,
+            isName: true,
+            query: { text: search, depth: "wanted", limit: WIDTH },
+          } as const,
+        ]
+      : []),
     // By meaning, held to the facts it named.
     ...places.slice(0, 2).map((country): SearchPath => ({
       lane: "asked",

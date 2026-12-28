@@ -21,6 +21,7 @@ import {
   type Person,
   playerIdOf,
   playersOf,
+  sharedLeaders,
   stylesOf,
   weightOf,
 } from "./threads.ts";
@@ -238,15 +239,19 @@ const apart = (release: Release, liked: Release) => {
 
 const tieByArtist = (release: Release, liked: Judged): Tie => {
   const gap = apart(release, liked.release);
+  // Two may lead a record together. Only the one who is on both connects them.
+  const { others, shared } = sharedLeaders(release, liked.release);
+  const isJoint = others.length > 0 && shared.length > 0;
+  const who = isJoint ? list(shared) : artistOf(release);
   return {
     kind: "artist",
     about: `artist:${artistOf(release).toLowerCase()}`,
     strength: SAME_ARTIST,
-    text: `You liked ${titleOf(liked.release)}. This is another one by ${artistOf(release)}${
-      gap === "" ? "" : `, pressed ${gap}`
-    }.`,
+    text: `You liked ${titleOf(liked.release)}. This is another one by ${who}${
+      isJoint ? `, here with ${list(others.map(({ name }) => name))}` : ""
+    }${gap === "" ? "" : `, pressed ${gap}`}.`,
     rest: join(sentence(filedUnder(release)), whoPlays(release)),
-    evidence: [likedFact(liked), `Same artist: ${release.artist}`],
+    evidence: [likedFact(liked), `Same artist: ${isJoint ? list(shared) : release.artist}`],
     seeds: [liked.albumKey],
   };
 };
@@ -592,12 +597,13 @@ export const writeNote = (
       : say("close", fromTie(tie));
   }
   if (lane === "asked") {
+    const what = direction === null ? (thread?.name ?? query) : quote(direction);
     return say(
       "asked",
       plain(
         "earlier",
         join(
-          `Found earlier, when you asked for ${direction === null ? (thread?.name ?? query) : quote(direction)}.`,
+          `Found earlier, when you asked for ${what === "" ? "something else" : what}.`,
           sentence(pressing(release), filedUnder(release)),
           whoPlays(release),
         ),
@@ -625,29 +631,26 @@ export const writeNote = (
       seeds: [seed.albumKey],
     });
   }
+  const hasLikes = listener.votes.some(({ verdict }) => verdict === "like");
   if (lane === "wildcard") {
     return say(
       "wildcard",
       plain(
         "wildcard",
         join(
-          choose(release, [
-            "Nothing you have liked points here, and that is the idea.",
-            "A wildcard, to see if the door is open.",
-            "Far from your likes on purpose.",
-          ]),
+          hasLikes
+            ? choose(release, [
+                "Nothing you have liked points here, and that is the idea.",
+                "A wildcard, to see if the door is open.",
+                "Far from your likes on purpose.",
+              ])
+            : "A wildcard, to see if the door is open.",
           sentence(pressing(release), filedUnder(release)),
           whoPlays(release),
         ),
-        ["A wildcard: none of your likes led here"],
+        [hasLikes ? "A wildcard: none of your likes led here" : "A wildcard: nothing you said led here"],
       ),
     );
   }
-  return say(
-    "start",
-    opening(
-      release,
-      listener.votes.some(({ verdict }) => verdict === "like"),
-    ),
-  );
+  return say("start", opening(release, hasLikes));
 };

@@ -1,5 +1,6 @@
-import { type AlbumKey, type Lane, type Release } from "@picky/contracts";
+import { type AlbumKey, type Lane, labelOf, type Release } from "@picky/contracts";
 
+import { handwritten } from "./fixture.ts";
 import { type Found, type Note, writeNote } from "./notes.ts";
 import type { SearchPath } from "./plan.ts";
 import { type Judgement, knownAlbums, type Listener, ownedAlbums, type Waiting } from "./taste.ts";
@@ -14,9 +15,23 @@ const RECENT = 3;
 
 const isSurprise = (lane: Lane) => lane === "wildcard" || lane === "side-step";
 
-/** What is known about how a waiting record was found. Older versions did not write it down. */
-export const foundOf = ({ evidence, lane, note, origin }: Waiting): Found =>
-  origin ?? {
+const isNoLabel = (label: string) => labelOf({ label }) === null;
+
+const NAMED_LABEL = /^label: (?<label>.*)$/;
+
+/** Leaves out a search for the catalog's word for no label, which older versions made. */
+const withoutNoLabel = (query: string) =>
+  query
+    .split(", ")
+    .filter((fact) => {
+      const label = NAMED_LABEL.exec(fact)?.groups?.["label"];
+      return label === undefined || !isNoLabel(label);
+    })
+    .join(", ");
+
+/** What is known about how a waiting record was found, also when an older version stored it. */
+export const foundOf = ({ evidence, lane, note, origin, release }: Waiting): Found => {
+  const found = origin ?? {
     lane,
     query: "",
     seeds: [],
@@ -25,6 +40,15 @@ export const foundOf = ({ evidence, lane, note, origin }: Waiting): Found =>
     own: { note, evidence },
     byMeaning: false,
   };
+  const { own, query, thread } = found;
+  return {
+    ...found,
+    query: withoutNoLabel(query),
+    thread: thread?.kind === "label" && isNoLabel(thread.name) ? null : thread,
+    // The agent's notes are about a request. The others on invented records come with Picky.
+    own: release.source._tag === "Fixture" && found.lane === "start" ? handwritten(release) : own,
+  };
+};
 
 /** Whether the listener asked for this very artist. Then one more by them is the point, not a repetition. */
 const isAskedArtist = (release: Release, judgement: Judgement) =>
@@ -197,6 +221,7 @@ export const chooseCandidates = (
   const lines = finds.map(({ path, releases }) =>
     releases
       .filter((release) => isAlbum(release) && !judgement.isUnwanted(release))
+      .filter((release) => path.isName !== true || judgement.named(release) !== undefined)
       // Looking for a musician elsewhere means on someone else's record.
       .filter(
         (release) => path.lane === "asked" || path.query.credit === undefined || !isMoreOfTheSame(release),

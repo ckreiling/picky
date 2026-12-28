@@ -117,6 +117,10 @@ const idsOf = ({ id }: ThreadRef) => IDS.exec(id)?.groups?.["ids"]?.split("+").m
 export const nameIdOf = ({ id, kind, name }: ThreadRef) =>
   kind === "artist" || kind === "label" ? threadId(kind, name) : id;
 
+/** Whether a record says which artist or label of a name it is by or on. */
+export const isIdentified = ({ labelId, leaders }: Release, { kind }: ThreadRef) =>
+  kind === "artist" ? leaders.length > 0 : kind !== "label" || labelId !== undefined;
+
 const thread = (kind: ThreadKind, name: string, id = threadId(kind, name)): ThreadRef => ({
   id,
   kind,
@@ -269,6 +273,16 @@ export const isSameArtist = (a: Release, b: Release) => {
   }
   const names = new Set(spelledAs(a.artist));
   return spelledAs(b.artist).some((name) => names.has(name));
+};
+
+/** The artists two records by the same leader have in common, and who else leads the first one. */
+export const sharedLeaders = (release: Release, other: Release) => {
+  const isThere = ({ artistId }: Release["leaders"][number]) =>
+    other.leaders.some((leader) => leader.artistId === artistId);
+  return {
+    shared: release.leaders.filter(isThere).map(({ name }) => name),
+    others: release.leaders.filter((leader) => other.leaders.length > 0 && !isThere(leader)),
+  };
 };
 
 /** Labels so large that sharing one says little about two records. */

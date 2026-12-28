@@ -13,10 +13,11 @@ import type {
 } from "@picky/contracts";
 import { albumKeyOf, labelOf } from "@picky/contracts";
 
-import { wordsToFind } from "./direction.ts";
+import { mayBeName, wordsToFind } from "./direction.ts";
 import type { Origin } from "./plan.ts";
 import {
   instrumentOf,
+  isIdentified,
   isOn,
   isVarious,
   type Named,
@@ -96,7 +97,9 @@ const ownedThreads = ({ artist, label: written }: OwnedRecord): ReadonlyArray<Th
  */
 const identify = (votes: ReadonlyArray<Judged>) => {
   const known = new Map<string, ThreadRef | null>();
-  for (const { release } of votes) {
+  for (const { release, verdict } of votes) {
+    // A pass on someone says nothing about who was meant before.
+    if (verdict !== "like") continue;
     for (const thread of threadsOf(release)) {
       const name = nameIdOf(thread);
       if (name === thread.id) continue;
@@ -186,6 +189,8 @@ export interface Judgement {
   /** Whether a waiting record answers something the listener asked for. */
   fits(sleeve: Waiting): boolean;
   readonly stanceOf: (thread: ThreadRef) => Stance;
+  /** The thread as the listener's choices know it, for a record that only has a name. */
+  readonly settled: (thread: ThreadRef) => ThreadRef;
 }
 
 const inYears = (release: Release, years: { readonly from: number; readonly to: number } | null) =>
@@ -194,20 +199,31 @@ const inYears = (release: Release, years: { readonly from: number; readonly to: 
 /** Turns what is known about the listener into rules for ranking. */
 export const judgementOf = (listener: Listener): Judgement => {
   const tallies = tally(listener);
-  const stances = new Map(listener.stances.map(({ stance, thread }) => [thread.id, stance]));
+  const stances = new Map(listener.stances.map((spoken) => [spoken.thread.id, spoken]));
   const reading = listener.direction?.reading;
   const avoided = new Set(reading?.avoid.map((name) => name.toLowerCase()));
   const identified = identify(listener.votes);
-  const stanceOf = (thread: ThreadRef) => lookIn(stances, identified(thread)) ?? "auto";
-  // Words that name no style, place or year can still be the name of something.
-  const sought =
-    reading !== undefined &&
-    reading.styles.length === 0 &&
-    reading.countries.length === 0 &&
-    reading.years === null
-      ? wordsToFind(reading.search)
-      : [];
-  const named = (release: Release) => whereNamed(release, sought);
+  const spokenOf = (thread: ThreadRef) =>
+    lookIn(stances, identified(thread)) ??
+    // Only the name is known, so the newest choice about that name is the best guess.
+    listener.stances.find((spoken) => nameIdOf(spoken.thread) === thread.id);
+  const stanceOf = (thread: ThreadRef) => spokenOf(thread)?.stance ?? "auto";
+  // The words can also be the name of something.
+  const sought = wordsToFind(reading?.search ?? "");
+  const isMaybeName = mayBeName(reading?.search ?? "");
+  const hasFacts = (release: Release) => {
+    if (reading === undefined) return false;
+    const { countries, styles, years } = reading;
+    if (styles.length === 0 && countries.length === 0 && years === null) return false;
+    return (
+      (styles.length === 0 || stylesOf(release).some((style) => styles.includes(style))) &&
+      (countries.length === 0 || (release.country !== null && countries.includes(release.country))) &&
+      inYears(release, years)
+    );
+  };
+  // "Dub" is a style before it is a word in a title.
+  const named = (release: Release) =>
+    isMaybeName || !hasFacts(release) ? whereNamed(release, sought) : undefined;
 
   const leaning = (thread: ThreadRef) => {
     const { liked = 0, owned = 0, passed = 0 } = lookIn(tallies, identified(thread)) ?? {};
@@ -224,20 +240,26 @@ export const judgementOf = (listener: Listener): Judgement => {
   const wanted = listener.stances.filter(({ stance }) => stance === "more").map(({ thread }) => thread);
   const followed = (release: Release) => wanted.find((thread) => isOn(release, thread));
 
+  const paused = listener.stances.filter(({ stance }) => stance === "pause").map(({ thread }) => thread);
+  /** Known threads that are welcome, among them perhaps one with the name of a paused one. */
+  const welcome = [
+    ...spoken.filter((thread) => !paused.includes(thread)),
+    ...listener.votes
+      .filter(({ verdict }) => verdict === "like")
+      .flatMap(({ release }) => threadsOf(release)),
+  ].filter((thread) => nameIdOf(thread) !== thread.id);
+  /** Two have the name, one is paused, and the release does not say which it is. Its full record will. */
+  const isUnclear = (release: Release, thread: ThreadRef) =>
+    !isIdentified(release, thread) &&
+    welcome.some((other) => other.id !== thread.id && nameIdOf(other) === nameIdOf(thread));
+
   const isUnwanted = (release: Release) =>
-    spoken.some((thread) => stances.get(thread.id) === "pause" && isOn(release, thread)) ||
+    paused.some((thread) => isOn(release, thread) && !isUnclear(release, thread)) ||
     [...stylesOf(release), release.country ?? ""].some((name) => avoided.has(name.toLowerCase()));
 
   const isAsked = (release: Release) => {
     // "Fusion, no disco" is not answered by a record that is both.
-    if (reading === undefined || isUnwanted(release)) return false;
-    const { countries, styles, years } = reading;
-    if (styles.length === 0 && countries.length === 0 && years === null) return named(release) !== undefined;
-    return (
-      (styles.length === 0 || stylesOf(release).some((style) => styles.includes(style))) &&
-      (countries.length === 0 || (release.country !== null && countries.includes(release.country))) &&
-      inYears(release, years)
-    );
+    return !isUnwanted(release) && (hasFacts(release) || named(release) !== undefined);
   };
 
   return {
@@ -251,6 +273,8 @@ export const judgementOf = (listener: Listener): Judgement => {
         (listener.direction !== null && origin?.direction === listener.direction.text)),
     named,
     stanceOf,
+    settled: (thread) =>
+      nameIdOf(thread) === thread.id ? (spokenOf(thread)?.thread ?? identified(thread)) : thread,
     isUnwanted,
     score: (release) => {
       const byKind = new Map<ThreadKind, Array<number>>();
@@ -269,7 +293,7 @@ export const judgementOf = (listener: Listener): Judgement => {
       if (!isAsked(release)) return taste;
       // "Fusion that crosses into dub" is better served by a record that is both.
       const matched = stylesOf(release).filter((style) => reading?.styles.includes(style)).length;
-      return taste + 4 + Math.max(0, matched - 1) * 0.7;
+      return taste + (named(release) === undefined ? 4 : 6) + Math.max(0, matched - 1) * 0.7;
     },
   };
 };
@@ -322,17 +346,22 @@ const creditFor = (release: Release, thread: ThreadRef) =>
 export const trailsOf = (
   release: Release,
   { votes }: Listener,
-  { stanceOf }: Judgement,
+  { settled, stanceOf }: Judgement,
 ): ReadonlyArray<Trail> => {
   const likes = votes.filter(
     (vote) => vote.verdict === "like" && nameKeyOf(vote.release) !== nameKeyOf(release),
   );
   const leaders = new Set(release.leaders.map(({ artistId }) => artistId));
+  const isLedByAll = (liked: Release) => {
+    const there = new Set(peopleOf(liked).map(({ artistId }) => artistId));
+    return leaders.size > 0 && [...leaders].every((artistId) => there.has(artistId));
+  };
   const isShared = (liked: Release, thread: ThreadRef) =>
     isOn(liked, thread) ||
     // The artist of this record can be a player on another one.
-    (thread.kind === "artist" && peopleOf(liked).some(({ artistId }) => leaders.has(artistId)));
+    (thread.kind === "artist" && isLedByAll(liked));
   return threadsOf(release)
+    .map(settled)
     .map((thread) => {
       const credit = creditFor(release, thread);
       const liked = likes.filter((like) => isShared(like.release, thread)).map((like) => like.release.title);

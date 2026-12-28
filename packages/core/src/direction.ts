@@ -103,7 +103,7 @@ const recognise = (text: string) => {
     if (country === undefined) styles.push(...(names.get(phrase) ?? []));
     else countries.push(country);
   }
-  return { styles: unique(styles), countries: unique(countries) };
+  return { styles: unique(styles), countries: unique(countries), rest };
 };
 
 const yearsIn = (text: string): Reading["years"] => {
@@ -146,6 +146,12 @@ export const wordsToFind = (text: string) => wordsOf(text).filter((word) => !FIL
 
 const REFUSAL =
   /\b(?:no more|nothing|not so much|less|fewer|without|avoid|skip|except|not|no)\b(?<what>[^.,;!?]*?)(?=$|[.,;!?]|\b(?:but|more|just|only|please)\b)/gi;
+
+const TIME = /^(?:early|mid|late|\d{2,4}s?|s|fifties|sixties|seventies|eighties|nineties)$/;
+
+/** Whether some words say more than styles, places and years, so that they may be a name. */
+export const mayBeName = (search: string) =>
+  wordsToFind(recognise(search).rest).some((word) => !TIME.test(word));
 
 /** Reads a direction. The search words leave out what the listener does not want. */
 export const readDirection = (text: string): Reading => {

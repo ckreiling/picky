@@ -1,8 +1,10 @@
 import { albumKeyOf, type Credit, type Release, ReleaseId, ReleaseNotFound } from "@picky/contracts";
 import { Array, Effect, Layer, Order } from "effect";
 
+import { wordsToFind } from "./direction.ts";
 import type { CatalogQuery } from "./plan.ts";
 import { type Pick, ReleaseCatalog } from "./ports.ts";
+import { wordsOf } from "./threads.ts";
 
 // Invented records for offline development, tests and CI. No artist, label or
 // catalog number here refers to a real one.
@@ -230,12 +232,14 @@ export const fixturePicks: ReadonlyArray<Pick> = records.map(({ evidence, note, 
   },
 }));
 
+/** What is written by hand about an invented record now. A stored one may be from an older version. */
+export const handwritten = ({ source: { releaseId } }: Release) =>
+  fixturePicks.find(({ sleeve }) => sleeve.release.source.releaseId === releaseId)?.origin.own ?? null;
+
 export const fixtureSleeves = fixturePicks.map(({ sleeve }) => sleeve);
 
-const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-
 const searchableWords = ({ artist, country, genres, label, styles, title, year }: Release) =>
-  new Set(words([artist, title, label, country, year, ...genres, ...styles].join(" ")));
+  new Set(wordsOf([artist, title, label, country, year, ...genres, ...styles].join(" ")));
 
 const fits = (release: Release, query: CatalogQuery) =>
   (query.styles === undefined || release.styles.some((style) => query.styles?.includes(style))) &&
@@ -252,7 +256,7 @@ const hasFacts = ({ artist, country, credit, label, styles, years }: CatalogQuer
 
 /** The releases with the most words of the text, best first. Deterministic and offline. */
 const rank = (releases: ReadonlyArray<Release>, text: string) => {
-  const wanted = words(text);
+  const wanted = wordsToFind(text);
   return Array.sortWith(
     releases.map((release) => {
       const known = searchableWords(release);
@@ -290,7 +294,7 @@ export const FixtureCatalog = Layer.succeed(
             query.text,
           )
             // A record without the words is no answer to them.
-            .filter(({ score }) => hasFacts(query) || (score > 0 && score === words(query.text).length))
+            .filter(({ score }) => hasFacts(query) || (score > 0 && score === wordsToFind(query.text).length))
             .slice(0, query.limit),
         ),
       ),
