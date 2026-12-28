@@ -259,8 +259,12 @@ describe("digging in live mode", () => {
       const soundtrack = trails.find(({ thread }) => thread.id === "style:soundtrack")?.thread;
       assert(soundtrack !== undefined);
       // Each change says what it replaced, however quickly it follows the last.
+      const steered = yield* client.steerDig({ text: "Italian soundtracks", scope: "crate" });
+      assert.deepInclude(steered.before, { votesLeft: 11 });
+      const again = yield* client.steerDig({ text: "Italian soundtracks", scope: "crate" });
+      assert.deepStrictEqual(again.before, again.direction);
       const cleared = yield* client.steerDig({ text: null, scope: "crate" });
-      assert.deepInclude(cleared.before, { text: "Italian soundtracks", votesLeft: 11 });
+      assert.deepInclude(cleared.before, { text: "Italian soundtracks", votesLeft: 12 });
       const stances = yield* Effect.forEach(["more", "pause", "pause"] as const, (stance) =>
         client.setThread({ thread: soundtrack, stance }),
       );

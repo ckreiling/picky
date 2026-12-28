@@ -15,10 +15,11 @@ const isInSight = (title: Element) => {
  * column starts at the top of the page again. When that does not show what the
  * record is, or there are two columns, the record itself comes to the top.
  */
-const bringUp = (node: HTMLElement) =>
+const bringUp = (node: HTMLElement, hasMoved: boolean) =>
   Effect.sync(() => {
     const title = node.querySelector("h2");
-    if (globalThis.scrollY === 0 || title === null) return;
+    // A page that was just opened starts at its top.
+    if (title === null || (globalThis.scrollY === 0 && !hasMoved)) return;
     if (globalThis.matchMedia("(width <= 800px)").matches) globalThis.scrollTo({ top: 0 });
     if (!isInSight(title)) (node.closest(".stage") ?? node).scrollIntoView({ block: "start" });
   });
@@ -26,6 +27,6 @@ const bringUp = (node: HTMLElement) =>
 /** Reports which record came into view, or `null` for an empty crate. A vote in another tab does it too. */
 export const RecordShown = Mount.make(
   "RecordShown",
-  { args: { albumKey: Schema.NullOr(AlbumKey) } },
-  (node: HTMLElement, { albumKey }) => Effect.as(bringUp(node), { albumKey }),
+  { args: { albumKey: Schema.NullOr(AlbumKey), hasMoved: Schema.Boolean } },
+  (node: HTMLElement, { albumKey, hasMoved }) => Effect.as(bringUp(node, hasMoved), { albumKey }),
 );

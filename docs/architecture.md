@@ -122,7 +122,7 @@ The page has three routes in the URL's hash: the crate, the likes and the taste.
 
 "Listen" and the votes are one dock. It stays at the bottom of a phone or a low window, and under the sleeve on a wide one, where it covers the lower part of the picture if the window is not high enough. At the bottom, `Overlay` tells the CSS how high it is, so the end of the page and whatever has the focus stop above it.
 
-The service answers a change of direction or of a thread with what it replaced, read in the same step, and the page keeps that for Undo. What the page shows can be older than the change before it.
+The service answers a change of direction or of a thread with what it replaced, read in the same step, and the page keeps that for Undo. What the page shows can be older than the change before it. `views/changes.ts` numbers the changes, also those from the dialog, so a late answer never takes the place of a newer one.
 
 The page talks to the service only through the RPC client in `apps/web/src/services/api.ts`. Queries read, commands write, and each command names the queries it makes stale. The service sends a strict content security policy and refuses requests that another website makes.
 

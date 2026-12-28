@@ -227,6 +227,11 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
       yield* play.expect(button("Less")).toHaveAttribute("aria-pressed", "true");
       yield* play.click(button("Undo that change"));
       yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
+      // Choosing what already is chosen says nothing new, and keeps the undo of the last change.
+      yield* play.click(button("Less"));
+      yield* play.click(button("Less"));
+      yield* play.click(button("Undo that change"));
+      yield* play.expect(button("Auto")).toHaveAttribute("aria-pressed", "true");
       const file = new File(["release_id,Artist,Title\n1,A,B"], "collection.csv", { type: "text/csv" });
       yield* play.change(HtmlLocator.label("Choose the export (CSV)"), { files: [file] });
       yield* play.expect(HtmlLocator.role("status")).toHaveText("Picky will skip the 1 record you own.");

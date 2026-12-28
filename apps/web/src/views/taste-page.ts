@@ -1,5 +1,6 @@
 import {
   type Direction,
+  DirectionScope,
   EarlierDirection,
   Stance,
   type Taste,
@@ -20,9 +21,24 @@ import { TasteQuery } from "../queries/taste-query.ts";
 import { failureText } from "../services/api.ts";
 import { icon } from "../ui/icon.ts";
 import { Overlay } from "../ui/overlay.ts";
-import { Before, nextBefore, steeringTo, Undoable, undoDirection, undoThread } from "./before.ts";
+import {
+  answer,
+  callFor,
+  type Change,
+  Changed,
+  Changes,
+  closeTune,
+  everywhere,
+  noChanges,
+  openTune,
+  refuse,
+  Refused,
+  said,
+  send,
+  undoOf,
+} from "./changes.ts";
 import { lastingText, readingText } from "./direction.ts";
-import { joined, stanceNotice, stanceText, notice } from "./facts.ts";
+import { joined, notice, stanceNotice, stanceText, turnedText } from "./facts.ts";
 import { TuneDialog } from "./tune-dialog.ts";
 
 const TastePageMessage = UiSchema.TaggedEnum({
@@ -37,15 +53,17 @@ const TastePageMessage = UiSchema.TaggedEnum({
   OpenedTune: {},
   ClosedTune: {},
   Noted: { notice: Schema.String },
-  Changed: { notice: Schema.String, before: Undoable },
-  Failed: { reason: Schema.String },
+  AskedTune: { text: Schema.NullOr(Schema.String), scope: DirectionScope },
+  Changed,
+  Refused,
+  CollectionFailed: { reason: Schema.String },
 });
 
 const ReadExport = Command.make("taste/ReadExport", { args: { file: Schema.instanceOf(File) } }, ({ file }) =>
   HtmlFiles.readAsText(file).pipe(
     Effect.match({
       onSuccess: (csv) => TastePageMessage.ReadFile({ csv }),
-      onFailure: () => TastePageMessage.Failed({ reason: "That file could not be read." }),
+      onFailure: () => TastePageMessage.CollectionFailed({ reason: "That file could not be read." }),
     }),
   ),
 );
@@ -62,33 +80,7 @@ const kindText: Record<ThreadKind, string> = {
 };
 
 const failed = (error: { readonly _tag: string; readonly message: string }) =>
-  TastePageMessage.Failed({ reason: failureText(error) });
-
-const quiet = { problem: null, notice: "", before: null };
-/** Without a notice it is an undo, which leaves nothing to take back. */
-const setThread = (thread: ThreadRef, stance: Stance, notice?: string) =>
-  SetThread.make({ thread, stance }).pipe(
-    Command.match({
-      onSuccess: (change) =>
-        TastePageMessage.Changed({
-          notice: notice ?? "Back to how it was.",
-          before: notice === undefined ? null : undoThread(change),
-        }),
-      onFailure: failed,
-    }),
-  );
-
-const steer = (input: Parameters<typeof SteerDig.make>[0], notice?: string) =>
-  SteerDig.make(input).pipe(
-    Command.match({
-      onSuccess: (change) =>
-        TastePageMessage.Changed({
-          notice: notice ?? "Back to how it was.",
-          before: notice === undefined ? null : undoDirection(change),
-        }),
-      onFailure: failed,
-    }),
-  );
+  TastePageMessage.CollectionFailed({ reason: failureText(error) });
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -134,67 +126,73 @@ const askedText = (direction: Direction | null, chosen: ReadonlyArray<Thread>) =
 export const TastePageNoDeps = Html.component({
   name: "TastePage",
   model: Schema.Struct({
-    tuning: Schema.Boolean,
     /** Whether the whole list of what the votes say is open. */
     all: Schema.Boolean,
-    notice: Schema.String,
-    /** What the last change replaced, until the next one. */
-    before: Schema.NullOr(Before),
+    /** Whether a collection is being read or forgotten. */
+    collecting: Schema.Boolean,
+    changes: Changes,
     problem: Schema.NullOr(Schema.String),
   }),
   message: TastePageMessage,
   queries: { taste: { query: TasteQuery, args: () => ({}) } },
 }).make({
-  init: () => ({ tuning: false, all: false, notice: "", before: null, problem: null }),
-  update: {
-    ChoseStance: ($, { stance, thread }) =>
-      $.evolve({ problem: null }).run(setThread(thread, stance, stanceNotice(thread, stance))),
-    ChoseEarlier: ($, { earlier }) => $.evolve({ problem: null }).run(steer(earlier, "Turned that way.")),
-    ClearedDirection: ($) =>
-      $.evolve({ problem: null }).run(steer(steeringTo(null), "Back to a little of everything.")),
-    TookBack: ($) => {
-      const { before } = $.model;
-      if (before === null) return $.model;
-      return $.evolve(quiet).run(
-        before._tag === "Direction"
-          ? steer(steeringTo(before.direction))
-          : setThread(before.thread, before.stance),
+  init: () => ({ all: false, collecting: false, changes: noChanges, problem: null }),
+  update: ($, message) => {
+    const change = (change: Change, notice: string | null, from: "page" | "dialog" = "page") => {
+      const changes = send($.model.changes, from);
+      return $.evolve({ problem: null, changes }).run(
+        callFor(changes, change, notice, {
+          changed: TastePageMessage.Changed,
+          refused: TastePageMessage.Refused,
+        }),
       );
-    },
-    ChoseFiles: ($, { files: [file] }) =>
-      file === undefined
-        ? $.model
-        : $.evolve({ ...quiet, notice: "Reading your collection…" }).run(ReadExport.make({ file })),
-    ReadFile: ($, { csv }) =>
-      $.run(
-        ImportCollection.make({ csv }).pipe(
-          Command.match({
-            onSuccess: ({ owned, skippedRows }) =>
-              TastePageMessage.Noted({
-                notice: `Picky will skip the ${plural(owned, "record", "records")} you own.${
-                  skippedRows === 0 ? "" : ` ${plural(skippedRows, "row", "rows")} could not be read.`
-                }`,
-              }),
-            onFailure: failed,
-          }),
+    };
+    return TastePageMessage.match(message, {
+      ChoseStance: ({ stance, thread }) =>
+        change({ _tag: "Thread", thread, stance }, stanceNotice(thread, stance)),
+      ChoseEarlier: ({ earlier }) => change({ _tag: "Direction", to: earlier }, turnedText(earlier.text)),
+      ClearedDirection: () => change(everywhere, turnedText(null)),
+      TookBack: () => {
+        const { before } = $.model.changes;
+        return before === null ? $.model : change(undoOf(before), null);
+      },
+      ChoseFiles: ({ files: [file] }) =>
+        file === undefined
+          ? $.model
+          : $.evolve({ problem: null, collecting: true }).run(ReadExport.make({ file })),
+      ReadFile: ({ csv }) =>
+        $.run(
+          ImportCollection.make({ csv }).pipe(
+            Command.match({
+              onSuccess: ({ owned, skippedRows }) =>
+                TastePageMessage.Noted({
+                  notice: `Picky will skip the ${plural(owned, "record", "records")} you own.${
+                    skippedRows === 0 ? "" : ` ${plural(skippedRows, "row", "rows")} could not be read.`
+                  }`,
+                }),
+              onFailure: failed,
+            }),
+          ),
         ),
-      ),
-    RequestedForget: ($) =>
-      $.evolve(quiet).run(
-        ForgetCollection.make({}).pipe(
-          Command.match({
-            onSuccess: () => TastePageMessage.Noted({ notice: "Your collection is forgotten." }),
-            onFailure: failed,
-          }),
+      RequestedForget: () =>
+        $.evolve({ problem: null, collecting: true }).run(
+          ForgetCollection.make({}).pipe(
+            Command.match({
+              onSuccess: () => TastePageMessage.Noted({ notice: "Your collection is forgotten." }),
+              onFailure: failed,
+            }),
+          ),
         ),
-      ),
-    ToggledAll: ($) => $.evolve({ all: !$.model.all }),
-    OpenedTune: ($) => $.evolve({ tuning: true }),
-    ClosedTune: ($) => $.evolve({ tuning: false }),
-    Noted: ($, { notice }) => $.evolve({ notice, before: null }),
-    Changed: ($, { before, notice }) =>
-      $.evolve({ notice, before: nextBefore($.model.before, before), tuning: false }),
-    Failed: ($, { reason }) => $.evolve({ ...quiet, problem: reason }),
+      ToggledAll: () => $.evolve({ all: !$.model.all }),
+      OpenedTune: () => $.evolve({ changes: openTune($.model.changes) }),
+      ClosedTune: () => $.evolve({ changes: closeTune($.model.changes) }),
+      AskedTune: (to) => change({ _tag: "Direction", to }, turnedText(to.text), "dialog"),
+      Noted: ({ notice }) => $.evolve({ collecting: false, changes: said($.model.changes, notice) }),
+      Changed: (done) => $.evolve({ changes: answer($.model.changes, done) }),
+      Refused: (refusal) => $.evolve(refuse($.model.changes, refusal)),
+      // What was changed before still stands, and so does its undo.
+      CollectionFailed: ({ reason }) => $.evolve({ collecting: false, problem: reason }),
+    });
   },
   view: (h, model) => {
     const row = (entry: Thread) =>
@@ -321,7 +319,11 @@ export const TastePageNoDeps = Html.component({
             ),
             h.div.class("panel-actions").children(
               h.label.class("outlined").children(
-                taste.owned === 0 ? "Choose the export (CSV)" : "Replace it",
+                model.collecting
+                  ? "One moment…"
+                  : taste.owned === 0
+                    ? "Choose the export (CSV)"
+                    : "Replace it",
                 h.input
                   .class("visually-hidden")
                   .attrs({ type: "file", accept: ".csv,text/csv" })
@@ -337,11 +339,16 @@ export const TastePageNoDeps = Html.component({
             ),
           ),
         TuneDialog(h, {
-          key: "tune",
-          props: { open: model.tuning, direction: taste.direction },
+          key: `tune-${model.changes.opened}`,
+          props: {
+            open: model.changes.tuning,
+            direction: taste.direction,
+            busy: model.changes.submitted !== null,
+            problem: model.changes.refusal,
+          },
           onEmit: {
             Closed: () => TastePageMessage.ClosedTune(),
-            Steered: ({ before, notice }) => TastePageMessage.Changed({ notice, before }),
+            Asked: ({ scope, text }) => TastePageMessage.AskedTune({ text, scope }),
           },
         }),
       ];
@@ -372,11 +379,11 @@ export const TastePageNoDeps = Html.component({
         : page(taste),
       h.div
         .key("news")
-        .class(model.notice === "" ? "toast" : "toast shown")
+        .class(model.changes.notice === "" ? "toast" : "toast shown")
         .onMount(Overlay({}).pipe(Mount.map(() => Component.noop)))
         .children(
-          notice(h, model.notice),
-          model.before !== null &&
+          notice(h, model.changes.notice),
+          model.changes.before !== null &&
             h.button
               .key("back")
               .class("link")

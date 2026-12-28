@@ -1,7 +1,7 @@
 import {
   AlbumKey,
   Crate,
-  type Direction,
+  DirectionScope,
   type DigReport,
   type DigStatus,
   shortName,
@@ -32,8 +32,23 @@ import { icon } from "../ui/icon.ts";
 import { firstSize, spellings } from "../ui/names.ts";
 import { RecordShown } from "../ui/record-shown.ts";
 import { SwipeSleeve } from "../ui/swipe.ts";
-import { Before, nextBefore, steeringTo, Undoable, undoDirection, undoThread } from "./before.ts";
-import { evidenceList, laneText, pressingOf, stanceNotice, notice } from "./facts.ts";
+import {
+  answer,
+  callFor,
+  type Change,
+  Changed,
+  Changes,
+  closeTune,
+  everywhere,
+  noChanges,
+  openTune,
+  refuse,
+  Refused,
+  said,
+  send,
+  undoOf,
+} from "./changes.ts";
+import { evidenceList, laneText, notice, pressingOf, stanceNotice, turnedText } from "./facts.ts";
 import { discogsLink, listenButton, VideoPanel, WatchButton } from "./listen.ts";
 import { cover, vinyl } from "./sleeve.ts";
 import { steeringPanel } from "./steering.ts";
@@ -65,7 +80,9 @@ const CratePageMessage = UiSchema.TaggedEnum({
   LeftScreen: {},
   Saved: { notice: Schema.String },
   BroughtBack: { title: Schema.String, verdict: Verdict },
-  Steered: { notice: Schema.String, before: Undoable },
+  AskedTune: { text: Schema.NullOr(Schema.String), scope: DirectionScope },
+  Changed,
+  Refused,
   StartedDig: {},
   Failed: { reason: Schema.String, stale: Schema.Boolean },
 });
@@ -120,10 +137,9 @@ export const CratePageNoDeps = Html.component({
     /** Videos that turned out not to play here. Opening the player again skips them at once. */
     broken: Schema.Array(Schema.String),
     evidenceOpen: Schema.Boolean,
-    tuning: Schema.Boolean,
-    notice: Schema.String,
-    /** What the last change of direction or thread replaced, until the next record. */
-    before: Schema.NullOr(Before),
+    /** Whether a record left or came back since the page opened. Then the next one is brought into view. */
+    hasMoved: Schema.Boolean,
+    changes: Changes,
     problem: Schema.NullOr(Schema.String),
   }),
   message: CratePageMessage,
@@ -139,9 +155,8 @@ export const CratePageNoDeps = Html.component({
     watching: null,
     broken: [],
     evidenceOpen: false,
-    tuning: false,
-    notice: "",
-    before: null,
+    hasMoved: false,
+    changes: noChanges,
     problem: null,
   }),
   update: ($, message) => {
@@ -160,8 +175,7 @@ export const CratePageNoDeps = Html.component({
         leaving: { crate, exit, gone: false, saved: false },
         watching: null,
         problem: null,
-        notice: "",
-        before: null,
+        changes: said($.model.changes, ""),
       });
       const gone = HtmlCommand.waitForAnimations(RecordOnStage, () => CratePageMessage.LeftScreen());
       if (exit === "aside") {
@@ -190,42 +204,23 @@ export const CratePageNoDeps = Html.component({
       );
     };
 
-    /** Without a notice it is an undo, which leaves nothing to take back. */
-    const setThread = (thread: ThreadRef, stance: Stance, notice?: string) =>
-      $.evolve({ problem: null, before: notice === undefined ? null : $.model.before }).run(
-        SetThread.make({ thread, stance }).pipe(
-          Command.match({
-            onSuccess: (change) =>
-              CratePageMessage.Steered({
-                notice: notice ?? "Back to how it was.",
-                before: notice === undefined ? null : undoThread(change),
-              }),
-            onFailure: failed,
-          }),
-        ),
+    const change = (change: Change, notice: string | null, from: "page" | "dialog" = "page") => {
+      const changes = send($.model.changes, from);
+      return $.evolve({ problem: null, changes }).run(
+        callFor(changes, change, notice, {
+          changed: CratePageMessage.Changed,
+          refused: CratePageMessage.Refused,
+        }),
       );
-
-    const steer = (direction: Direction | null, notice?: string) =>
-      $.evolve({ problem: null, before: notice === undefined ? null : $.model.before }).run(
-        SteerDig.make(steeringTo(direction)).pipe(
-          Command.match({
-            onSuccess: (change) =>
-              CratePageMessage.Steered({
-                notice: notice ?? "Back to how it was.",
-                before: notice === undefined ? null : undoDirection(change),
-              }),
-            onFailure: failed,
-          }),
-        ),
-      );
+    };
 
     /** The next record comes up once the last one is both saved and out of sight. */
-    const depart = (done: { readonly gone?: true; readonly saved?: true }, notice = $.model.notice) => {
+    const depart = (done: { readonly gone?: true; readonly saved?: true }, changes = $.model.changes) => {
       if (leaving === null) return $.model;
       const next = { ...leaving, ...done };
       return next.gone && next.saved
-        ? $.evolve({ leaving: null, evidenceOpen: false, entrance: "next", notice })
-        : $.evolve({ leaving: next, notice });
+        ? $.evolve({ leaving: null, evidenceOpen: false, entrance: "next", hasMoved: true, changes })
+        : $.evolve({ leaving: next, changes });
     };
 
     const closeVideo = () =>
@@ -241,7 +236,7 @@ export const CratePageNoDeps = Html.component({
       RequestedUndo: () => {
         const last = latestVote($.queries.history);
         if (isBusy || last === undefined) return $.model;
-        return $.evolve({ undoing: true, problem: null, notice: "", before: null }).run(
+        return $.evolve({ undoing: true, problem: null, changes: said($.model.changes, "") }).run(
           UndoVote.make({ voteId: last.voteId }).pipe(
             Command.match({
               onSuccess: () => CratePageMessage.BroughtBack({ title: last.title, verdict: last.verdict }),
@@ -252,7 +247,8 @@ export const CratePageNoDeps = Html.component({
         );
       },
       ToggledEvidence: ({ open }) => $.evolve({ evidenceOpen: open }),
-      ToggledThread: ({ stance, thread }) => setThread(thread, stance, stanceNotice(thread, stance)),
+      ToggledThread: ({ stance, thread }) =>
+        change({ _tag: "Thread", thread, stance }, stanceNotice(thread, stance)),
       OpenedVideo: ({ albumKey }) => (leaving === null ? $.evolve({ watching: albumKey }) : $.model),
       // Coming back to a record later must not start its player again.
       CameUp: ({ albumKey }) =>
@@ -261,41 +257,38 @@ export const CratePageNoDeps = Html.component({
       FoundBroken: ({ youtubeId }) => $.evolve({ broken: [...$.model.broken, youtubeId] }),
       ForgotBroken: () => $.evolve({ broken: [] }),
       PressedEscape: () => ($.model.watching === null ? $.model : closeVideo()),
-      OpenedTune: () => $.evolve({ tuning: true }),
-      ClosedTune: () => $.evolve({ tuning: false }),
-      ClearedDirection: () => steer(null, "Back to a little of everything."),
+      OpenedTune: () => $.evolve({ changes: openTune($.model.changes) }),
+      ClosedTune: () => $.evolve({ changes: closeTune($.model.changes) }),
+      AskedTune: (to) => change({ _tag: "Direction", to }, turnedText(to.text), "dialog"),
+      ClearedDirection: () => change(everywhere, turnedText(null)),
       TookBack: () => {
-        const { before } = $.model;
-        if (before === null) return $.model;
-        return before._tag === "Direction"
-          ? steer(before.direction)
-          : setThread(before.thread, before.stance);
+        const { before } = $.model.changes;
+        return before === null ? $.model : change(undoOf(before), null);
       },
       RequestedDig: () =>
-        $.evolve({ problem: null, notice: "", before: null }).run(
+        $.evolve({ problem: null }).run(
           DigNow.make({ force: true, wait: false }).pipe(
             Command.match({ onSuccess: () => CratePageMessage.StartedDig(), onFailure: failed }),
           ),
         ),
       StartedDig: () => $.model,
       LeftScreen: () => depart({ gone: true }),
-      Saved: ({ notice }) => depart({ saved: true }, notice),
+      Saved: ({ notice }) => depart({ saved: true }, said($.model.changes, notice)),
       BroughtBack: ({ title, verdict }) =>
         $.evolve({
           undoing: false,
           watching: null,
           evidenceOpen: false,
           entrance: verdict,
-          notice: `${shortName(title)} is back.`,
+          hasMoved: true,
+          changes: said($.model.changes, `${shortName(title)} is back.`),
         }),
-      Steered: ({ before, notice }) =>
-        $.evolve({ notice, before: nextBefore($.model.before, before), tuning: false }),
+      Changed: (done) => $.evolve({ changes: answer($.model.changes, done) }),
+      Refused: (refusal) => $.evolve(refuse($.model.changes, refusal)),
       Failed: ({ reason, stale }) => {
         const next = $.evolve({
           leaving: null,
           undoing: false,
-          notice: "",
-          before: null,
           problem: reason,
         });
         return stale ? next.run(Refresh.make({}).pipe(Command.asNoop)) : next;
@@ -380,8 +373,8 @@ export const CratePageNoDeps = Html.component({
         crate.dig.digging &&
           crate.sleeve !== null &&
           h.span.key("digging").class("digging").children(h.i(), "Digging for more"),
-        notice(h, model.notice),
-        model.before !== null &&
+        notice(h, model.changes.notice),
+        model.changes.before !== null &&
           h.button
             .key("back")
             .class("link")
@@ -404,6 +397,7 @@ export const CratePageNoDeps = Html.component({
       const onToggle = (thread: ThreadRef, stance: Stance) =>
         CratePageMessage.ToggledThread({ thread, stance });
       return h.section
+        .key("stage")
         .class("stage")
         .attr("aria-label", "The record on top")
         .children(
@@ -485,7 +479,7 @@ export const CratePageNoDeps = Html.component({
             .class("details")
             .key(current.albumKey)
             .onMount(
-              RecordShown({ albumKey: current.albumKey }).pipe(
+              RecordShown({ albumKey: current.albumKey, hasMoved: model.hasMoved }).pipe(
                 Mount.map(({ albumKey }) => CratePageMessage.CameUp({ albumKey })),
               ),
             )
@@ -558,9 +552,10 @@ export const CratePageNoDeps = Html.component({
             ? "Dig to fill it."
             : "Restart the service to stock it.";
       return h.section
+        .key("empty")
         .class(`empty ${dig.digging ? "busy" : ""}`)
         .onMount(
-          RecordShown({ albumKey: null }).pipe(
+          RecordShown({ albumKey: null, hasMoved: false }).pipe(
             Mount.map(({ albumKey }) => CratePageMessage.CameUp({ albumKey })),
           ),
         )
@@ -583,6 +578,7 @@ export const CratePageNoDeps = Html.component({
         );
     };
 
+    // What comes and goes has a key, so that a video plays on when something appears above it.
     const page = (crate: Crate) => [
       top(crate),
       meter(crate),
@@ -597,20 +593,28 @@ export const CratePageNoDeps = Html.component({
       crate.sleeve === null ? nothingLeft(crate) : stage(crate, crate.sleeve),
       crate.sleeve !== null &&
         h.div
+          .key("hint")
           .class("hint")
           .attr("aria-hidden", "true")
           .children(h.span("←  Pass"), h.span("Drag the sleeve or use the arrow keys"), h.span("Like  →")),
       crate.next !== null &&
         crate.next.coverUrl !== null &&
         h.img
+          .key("preload")
           .class("preload")
           .attrs({ src: crate.next.coverUrl, alt: "", "aria-hidden": "true", referrerpolicy: "no-referrer" }),
       digLine(crate),
       TuneDialog(h, {
-        props: { open: model.tuning, direction: crate.direction },
+        key: `tune-${model.changes.opened}`,
+        props: {
+          open: model.changes.tuning,
+          direction: crate.direction,
+          busy: model.changes.submitted !== null,
+          problem: model.changes.refusal,
+        },
         onEmit: {
           Closed: () => CratePageMessage.ClosedTune(),
-          Steered: ({ before, notice }) => CratePageMessage.Steered({ notice, before }),
+          Asked: ({ scope, text }) => CratePageMessage.AskedTune({ text, scope }),
         },
       }),
     ];

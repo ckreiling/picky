@@ -166,6 +166,14 @@ export const steerDig = implement(
         : { text, scope, reading: readDirection(text), ...(votesLeft !== undefined && { votesLeft }) };
     const digger = yield* Digger;
     const directionNow = Effect.map(listeners.listener, (listener) => listener.direction);
+    const current = yield* directionNow;
+    // The same words again, with nothing used of the votes they last for: a second press, not a wish.
+    const isSame =
+      current?.text === (text ?? undefined) &&
+      (current === null ||
+        (current.scope === scope &&
+          current.votesLeft === (scope === "lasting" ? null : (votesLeft ?? Contracts.CRATE_VOTES))));
+    if (isSame) return { direction: current, before: current };
     return yield* digger.retune(
       Effect.gen(function* () {
         const before = yield* directionNow;

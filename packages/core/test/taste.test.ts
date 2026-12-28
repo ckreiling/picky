@@ -171,6 +171,18 @@ describe("many followed threads", () => {
       ["Dub", "Folk", "Cumbia"],
     ]);
   });
+
+  it("do so when they are explored as well", () => {
+    const stances = ["Dub", "Modal", "Samba"].map((name) => ({
+      thread: { id: `style:${name.toLowerCase()}`, kind: "style" as const, name },
+      stance: "explore" as const,
+    }));
+    const explored = [0, 1].flatMap((digs) => {
+      const exploring = listener({ stances, digs });
+      return planDig(exploring, judgementOf(exploring)).map(({ thread }) => thread?.name);
+    });
+    assert.includeMembers(explored, ["Dub", "Modal", "Samba"]);
+  });
 });
 
 describe("a style with a refusal in its name", () => {

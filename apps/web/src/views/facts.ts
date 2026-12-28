@@ -33,6 +33,10 @@ export const stanceText: Record<Stance, string> = {
   pause: "Pause",
 };
 
+/** What happens next, said once the listener chose a direction or cleared it. */
+export const turnedText = (text: string | null) =>
+  text === null ? "Back to a little of everything." : "Turned that way.";
+
 /** What happens next, said once the listener steered a thread. */
 export const stanceNotice = ({ name }: ThreadRef, stance: Stance) =>
   ({

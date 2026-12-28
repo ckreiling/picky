@@ -133,6 +133,7 @@ export const steeringPanel = <M>(
           );
 
   return h.section
+    .key("steering")
     .class("steering")
     .attr("aria-label", "What you asked for")
     .children(

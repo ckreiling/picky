@@ -7,6 +7,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 
 import { CastVote } from "../src/commands/cast-vote.ts";
 import { Refresh } from "../src/commands/refresh.ts";
+import { SteerDig } from "../src/commands/steer-dig.ts";
 import { SetThread } from "../src/commands/set-thread.ts";
 import { Overlay } from "../src/ui/overlay.ts";
 import { RecordShown } from "../src/ui/record-shown.ts";
@@ -209,6 +210,27 @@ describe("CratePage, without a service", () => {
       s.resolve(SetThread, { thread: player.thread, stance: "less", before: "auto" });
       s.loaded("crate", crateAt(0)).loaded("history", noVotes);
       s.expect(button("Undo that change")).toBeAbsent();
+    }),
+  );
+
+  it.effect("keeps the newest change next to Undo when an older one is answered late", () =>
+    Effect.gen(function* () {
+      const s = yield* opened;
+      const [style] = crateAt(0).trails;
+      assert(style !== undefined);
+      const reading = { search: "", styles: [], countries: [], years: null, avoid: ["Disco"], deep: false };
+      const direction = { text: "no disco", scope: "lasting", votesLeft: null, reading } as const;
+      s.loaded("crate", crateAt(0, { direction }));
+      s.click(button("More Dub")).keepPending(SetThread).click(button("Clear"));
+      s.keepPending(SetThread).resolve(SteerDig, { direction: null, before: direction });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.resolve(SetThread, { thread: style.thread, stance: "more", before: "auto" });
+      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
+      s.expect(HtmlLocator.role("status")).toHaveText("Back to a little of everything.");
+      s.click(button("Undo that change"));
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, { text: "no disco", scope: "lasting" });
+      s.resolve(SteerDig, { direction, before: null });
+      s.loaded("crate", crateAt(0, { direction })).loaded("history", noVotes);
     }),
   );
 
