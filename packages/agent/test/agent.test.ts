@@ -5,41 +5,17 @@ import { BunServices } from "@effect/platform-bun";
 import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vitest";
 import { UpstreamUnavailable } from "@picky/contracts";
-import {
-  Capabilities,
-  CrateStore,
-  FixtureCatalog,
-  fixtureSleeves,
-  PickyAgent,
-  ServiceInfo,
-} from "@picky/core";
-import { Context, DateTime, Effect, Exit, Fiber, FileSystem, Layer, Option, Scope } from "effect";
+import { Capabilities, type CrateStore, type Digger, fixtureSleeves, PickyAgent } from "@picky/core";
+import { Context, Effect, Exit, Fiber, FileSystem, Layer, Option, Scope } from "effect";
 
 import { type AgentModel, layerAgent, layerDisabledAgent, makeScriptedModel } from "../src/index.ts";
 import { toAgentTool } from "../src/tools.ts";
+import { layerWorld } from "./world.ts";
 
 const [first] = fixtureSleeves;
 assert(first !== undefined);
 
-/** Only reading is allowed here. A vote from the agent would end the test. */
-const readOnlyStore = CrateStore.of({
-  schemaVersion: 1,
-  current: Effect.succeed({ sleeve: first, remaining: 6, total: 6 }),
-  history: Effect.die("not expected"),
-  stock: () => Effect.die("not expected"),
-  castVote: () => Effect.die("not expected"),
-  undoVote: () => Effect.die("not expected"),
-});
-
-const World = Layer.mergeAll(
-  Layer.succeed(CrateStore, readOnlyStore),
-  FixtureCatalog,
-  Layer.succeed(ServiceInfo, {
-    version: "test",
-    mode: "fixture",
-    startedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-  }),
-);
+const World = layerWorld("fixture", first);
 
 const temporaryFile = Effect.gen(function* () {
   const files = yield* FileSystem.FileSystem;
@@ -261,7 +237,7 @@ describe("PickyAgent", () => {
 describe("toAgentTool", () => {
   it.effect("does not accept a capability that is not for the agent", () =>
     Effect.gen(function* () {
-      const services = yield* Effect.context<CrateStore>();
+      const services = yield* Effect.context<CrateStore | Digger>();
       // @ts-expect-error castVote does not list the agent surface.
       assert.isDefined(toAgentTool(Capabilities.castVote, services));
       // @ts-expect-error undoVote does not list the agent surface.

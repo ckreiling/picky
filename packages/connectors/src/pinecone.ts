@@ -1,8 +1,10 @@
 import { Release, UpstreamUnavailable } from "@picky/contracts";
+import type { CatalogQuery } from "@picky/core";
 import { Array, Effect, Redacted, Schema } from "effect";
 import { type HttpClient, HttpClientRequest } from "effect/http";
 
 import { call } from "./call.ts";
+import { plainName } from "./discogs.ts";
 import type { ConnectorGateway } from "./gateway.ts";
 
 /** The catalog to search. Its names are the owner's, so they come from settings. */
@@ -54,11 +56,11 @@ const positiveOrNull = (value: number | null | undefined) =>
 
 const toRelease = (match: Match) => ({
   source: { _tag: "Discogs", releaseId: Number(match._id), masterId: positiveOrNull(match.master_id) },
-  artist: match.artist,
+  artist: plainName(match.artist),
   title: match.title,
   year: positiveOrNull(match.year),
   country: match.country ?? null,
-  label: match.label ?? null,
+  label: match.label === null || match.label === undefined ? null : plainName(match.label),
   catalogNumber: match.catno ?? null,
   pressing: match.pressing ?? null,
   genres: match.genres ?? [],
@@ -71,6 +73,15 @@ const decodeRelease = Schema.decodeUnknownOption(Release);
 const unavailable = (reason: UpstreamUnavailable["reason"]) =>
   new UpstreamUnavailable({ upstream: "Pinecone", reason });
 
+/** Facts a match must have. Similar words alone do not hold a search to a year or a country. */
+export type CatalogFacts = Partial<Pick<CatalogQuery, "country" | "styles" | "years">>;
+
+const toFilter = ({ country, styles, years }: CatalogFacts) => ({
+  ...(styles !== undefined && styles.length > 0 && { styles: { $in: styles } }),
+  ...(country !== undefined && { country: { $eq: country } }),
+  ...(years !== undefined && { year: { $gte: years.from, $lte: years.to } }),
+});
+
 /** Searches the read-only catalog. Pinecone embeds the query; nothing is written. */
 export const searchDocuments =
   (
@@ -78,12 +89,17 @@ export const searchDocuments =
     gateway: ConnectorGateway["Service"],
     location: CatalogLocation | undefined,
   ) =>
-  (query: string, limit: number): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable> =>
+  (
+    query: string,
+    limit: number,
+    facts: CatalogFacts = {},
+  ): Effect.Effect<ReadonlyArray<Release>, UpstreamUnavailable> =>
     Effect.gen(function* () {
       if (location === undefined) return yield* unavailable("not-configured");
       const base = Redacted.value(yield* gateway.baseUrl("Pinecone"));
       const index = encodeURIComponent(location.index);
       const namespace = encodeURIComponent(location.namespace);
+      const filter = toFilter(facts);
       const request = HttpClientRequest.post(
         `${base}/indexes/${index}/namespaces/${namespace}/documents/search`,
       ).pipe(
@@ -92,6 +108,7 @@ export const searchDocuments =
           score_by: [{ type: "embed", field: "description", query }],
           top_k: limit,
           include_fields: FIELDS,
+          ...(Object.keys(filter).length > 0 && { filter }),
         }),
       );
       const { matches } = yield* call(http, request, Matches).pipe(

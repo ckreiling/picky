@@ -1,16 +1,18 @@
 import "./app.css";
 
 import { Effect, Layer } from "effect";
-import { BrowserHost } from "effect/ui/html";
+import { Router } from "effect/ui";
+import { BrowserHost, BrowserRouter } from "effect/ui/html";
 
+import { AppRoute } from "./routes.ts";
 import { Api } from "./services/api.ts";
-import { CratePage } from "./views/crate-page.ts";
+import { App } from "./views/app.ts";
 
 const Main = Layer.suspend(() => {
   const container = document.getElementById("app");
   return container === null
     ? Layer.effectDiscard(Effect.die("The page has no #app element"))
-    : BrowserHost.mount(CratePage, {}, container);
-}).pipe(Layer.provide(Api.layer));
+    : BrowserHost.mount(App, Router.props(AppRoute), container);
+}).pipe(Layer.provide([Api.layer, BrowserRouter.layerHash({ routes: AppRoute })]));
 
 Layer.launch(Main).pipe(Effect.runFork);

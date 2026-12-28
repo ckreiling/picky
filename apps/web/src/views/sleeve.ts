@@ -10,20 +10,26 @@ const colourOf = (text: string) =>
     7,
   ) % COLOURS;
 
-/** The sleeve with its record behind it. Without a cover image the title is the art. */
-export const sleeve = <M>(h: Html.H<M>, release: Release) =>
+/**
+ * The front of a sleeve. A drawn one lies under the photo, so a record without
+ * a photo, or with one that does not load, still has a cover.
+ */
+export const cover = <M>(h: Html.H<M>, release: Release) =>
   h.div
-    .class("artboard")
+    .class("cover")
     .attr("aria-hidden", "true")
     .children(
-      h.div.class("vinyl").children(h.div.class("vinyl-label").children("Picky")),
-      release.coverUrl === null
-        ? h.div
-            .class(`cover cover-drawn cover-${colourOf(release.artist + release.title)}`)
-            .children(
-              h.span.class("cover-artist").children(release.artist),
-              h.span.class("cover-title").children(release.title),
-              h.span.class("cover-number").children(release.catalogNumber ?? ""),
-            )
-        : h.img.class("cover").attrs({ src: release.coverUrl, alt: "", referrerpolicy: "no-referrer" }),
+      h.div
+        .class(`cover-drawn cover-${colourOf(release.artist + release.title)}`)
+        .children(
+          h.span.class("cover-artist").children(release.artist),
+          h.span.class("cover-title").children(release.title),
+        ),
+      release.coverUrl !== null &&
+        h.img
+          .key(release.coverUrl)
+          .attrs({ src: release.coverUrl, alt: "", referrerpolicy: "no-referrer", draggable: "false" }),
     );
+
+export const vinyl = <M>(h: Html.H<M>) =>
+  h.div.class("vinyl").attr("aria-hidden", "true").children(h.div.class("vinyl-label").children("PICKY"));

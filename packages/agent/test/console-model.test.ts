@@ -1,32 +1,18 @@
 import { BunServices } from "@effect/platform-bun";
 import { assert, describe, it } from "@effect/vitest";
 import { UpstreamUnavailable } from "@picky/contracts";
-import { CrateStore, FixtureCatalog, PickyAgent, ServiceInfo } from "@picky/core";
-import { DateTime, Effect, FileSystem, Layer, Logger, Redacted } from "effect";
+import { PickyAgent } from "@picky/core";
+import { Effect, FileSystem, Layer, Logger, Redacted } from "effect";
 import { SecureRandom } from "effect/crypto";
 
 import { gatewayFetch } from "../src/gateway-fetch.ts";
 import { askOnce, CONSOLE_MODEL, layerAgent, makeConsoleModel } from "../src/index.ts";
 import { logModelError } from "../src/model-error.ts";
+import { layerWorld } from "./world.ts";
 
 const BASE_URL = "http://sprite.internal/v1/gateway/synthetic/inference/openai/v1";
 
-const World = Layer.mergeAll(
-  Layer.succeed(CrateStore, {
-    schemaVersion: 1,
-    current: Effect.succeed({ sleeve: null, remaining: 0, total: 0 }),
-    history: Effect.die("not expected"),
-    stock: () => Effect.die("not expected"),
-    castVote: () => Effect.die("not expected"),
-    undoVote: () => Effect.die("not expected"),
-  }),
-  FixtureCatalog,
-  Layer.succeed(ServiceInfo, {
-    version: "test",
-    mode: "live",
-    startedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-  }),
-);
+const World = layerWorld("live", null);
 
 const events = (...chunks: ReadonlyArray<object>) =>
   new Response(

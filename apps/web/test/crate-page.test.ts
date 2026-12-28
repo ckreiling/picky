@@ -1,171 +1,156 @@
 import { assert, describe, it, layer } from "@effect/vitest";
-import {
-  AlbumKey,
-  type Crate,
-  PickyRpcs,
-  ReleaseId,
-  type Sleeve,
-  SleeveNotCurrent,
-  StorageFailed,
-  type Vote,
-  VoteId,
-} from "@picky/contracts";
-import { DateTime, Effect, Layer } from "effect";
-import { RpcTest } from "effect/rpc";
+import { AlbumKey, SleeveNotCurrent, StorageFailed, type Vote, VoteId } from "@picky/contracts";
+import { Effect, Layer } from "effect";
+import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
 import { CastVote } from "../src/commands/cast-vote.ts";
-import { UndoVote } from "../src/commands/undo-vote.ts";
-import { Api } from "../src/services/api.ts";
+import { Refresh } from "../src/commands/refresh.ts";
+import { RecordShown } from "../src/ui/record-shown.ts";
+import { SwipeSleeve } from "../src/ui/swipe.ts";
 import { CratePage, CratePageNoDeps } from "../src/views/crate-page.ts";
+import { at, crateAt, FakeService } from "./fixtures.ts";
 
-const sleeveOf = (id: number, title: string): Sleeve => ({
-  albumKey: AlbumKey.make(`fixture/${id}`),
-  release: {
-    source: { _tag: "Fixture", releaseId: ReleaseId.make(id) },
-    artist: "Null Island",
-    title,
-    year: 1979,
-    country: "France",
-    label: null,
-    catalogNumber: null,
-    pressing: null,
-    genres: [],
-    styles: ["Dub"],
-    coverUrl: null,
-  },
-  note: "A note.",
-  evidence: ["Style: Dub"],
-});
-
-const sleeves = [sleeveOf(1, "First"), sleeveOf(2, "Second")];
-
-const crateAt = (position: number): Crate => ({
-  mode: "fixture",
-  sleeve: sleeves[position] ?? null,
-  remaining: sleeves.length - position,
-  total: sleeves.length,
-});
-
-const like = HtmlLocator.role("button", { name: "Like" });
-const undo = HtmlLocator.role("button", { name: "Undo the last vote" });
+const button = (name: string) => HtmlLocator.role("button", { name });
 const heading = (name: string) => HtmlLocator.role("heading", { name });
+const like = button("Like");
+const undo = button("Undo the last vote");
+
 const earlierVote: Vote = {
   voteId: VoteId.make(1),
-  albumKey: AlbumKey.make("fixture/1"),
+  albumKey: AlbumKey.make("discogs/release/1"),
   artist: "Null Island",
   title: "First",
   verdict: "like",
-  castAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+  castAt: at,
 };
+const swipe = SwipeSleeve({ directions: ["left", "right"], distance: 70, velocity: 0.5 });
+const keyAt = (position: number) => ({
+  albumKey: crateAt(position).sleeve?.albumKey ?? AlbumKey.make("none"),
+});
 const noVotes = { liked: 0, passed: 0, recent: [] };
 
+const opened = Effect.gen(function* () {
+  const s = yield* HtmlScene.make(CratePageNoDeps, {});
+  return s
+    .loaded("crate", crateAt(0))
+    .loaded("history", noVotes)
+    .expectMount(swipe)
+    .mounted(RecordShown, keyAt(0));
+});
+
 describe("CratePage, without a service", () => {
-  it.effect("offers no vote until it knows the record", () =>
+  it.effect("takes no vote until it knows the record", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CratePageNoDeps, {});
       s.keepPending("crate").keepPending("history");
       s.fireDocument("keydown", { key: "ArrowRight" });
       assert.deepStrictEqual(s.pending, []);
-      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
-      s.expect(heading("First")).toExist().expect(like).toBeEnabled().expect(undo).toBeDisabled();
+      s.loaded("crate", crateAt(0))
+        .loaded("history", noVotes)
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(0));
+      s.expect(heading("First")).toExist().expect(undo).toBeDisabled();
     }),
   );
 
-  it.effect("says why a vote was refused, and lets the listener try again", () =>
+  it.effect("keeps the judged record up until it is saved and gone, and takes one vote for it", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(CratePageNoDeps, {});
-      s.loaded("crate", crateAt(0)).loaded("history", noVotes);
-      s.click(like).expectExact(CastVote).expect(like).toBeDisabled();
-      const refusal = new SleeveNotCurrent({ albumKey: AlbumKey.make("fixture/1") });
-      s.fail(CastVote, refusal)
-        .expect(HtmlLocator.role("alert"))
-        .toHaveText(refusal.message)
-        .expect(like)
-        .toBeEnabled();
-    }),
-  );
-
-  it.effect("holds every key and button back while a vote or an undo is on its way", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(CratePageNoDeps, {});
-      s.loaded("crate", crateAt(1)).loaded("history", { liked: 1, passed: 0, recent: [earlierVote] });
+      const s = yield* opened;
       s.click(like);
-      for (const key of ["u", "ArrowLeft", "ArrowRight"]) {
-        s.keepPending(CastVote).fireDocument("keydown", { key });
+      const count = s.pending.length;
+      for (const key of ["ArrowLeft", "ArrowRight", "u"]) {
+        s.keepPending(CastVote).keepPending(HtmlCommand.WaitForAnimations).fireDocument("keydown", { key });
       }
-      assert.strictEqual(s.pending.length, 1);
-      s.fail(CastVote, new StorageFailed({ operation: "save the vote" }));
+      assert.strictEqual(s.pending.length, count);
 
-      s.click(undo);
-      for (const key of ["ArrowLeft", "u"]) s.keepPending(UndoVote).fireDocument("keydown", { key });
-      assert.strictEqual(s.pending.length, 1);
-      s.fail(UndoVote, new StorageFailed({ operation: "undo the vote" }))
-        .expect(like)
-        .toBeEnabled();
+      // The crate has moved on, but the sleeve is still flying out.
+      s.keepPending(CastVote).keepPending(HtmlCommand.WaitForAnimations).click(button("Watch here"));
+      s.resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
+      s.expect(heading("First")).toExist();
+      s.resolve(HtmlCommand.WaitForAnimations, { found: true });
+      s.expect(heading("Second")).toExist().expectMount(swipe).mounted(RecordShown, keyAt(1));
+      s.expect(HtmlLocator.role("status")).toHaveText("Liked First.");
+      s.expect(button("Watch here")).toExist();
     }),
   );
 
-  it.effect("says so when the votes cannot be loaded, instead of showing none", () =>
+  it.effect("votes with a swipe to the side it went", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(CratePageNoDeps, {});
-      s.loaded("crate", crateAt(0)).loadFailed("history", new StorageFailed({ operation: "read the votes" }));
-      s.expect(HtmlLocator.role("alert")).toExist().expect(Locator.text("Likes unavailable")).toExist();
-      s.expect(Locator.text("0 liked")).toBeAbsent().expect(like).toBeEnabled();
+      const s = yield* opened;
+      s.mounted(SwipeSleeve, { _tag: "Started" }).mounted(SwipeSleeve, { _tag: "Cancelled" });
+      assert.deepStrictEqual(s.pending, []);
+      s.mounted(SwipeSleeve, { _tag: "Dismissed", direction: "left" });
+      s.resolve(CastVote, { ...earlierVote, verdict: "pass" })
+        .loaded("crate", crateAt(1))
+        .loaded("history", noVotes);
+      s.resolve(HtmlCommand.WaitForAnimations, { found: true });
+      s.expect(HtmlLocator.role("status"))
+        .toHaveText("Passed on First.")
+        .expectMount(swipe)
+        .mounted(RecordShown, keyAt(1));
     }),
   );
 
-  it.effect("tells a finished crate from an empty one", () =>
+  it.effect("brings the record back when a vote is refused, and looks again", () =>
+    Effect.gen(function* () {
+      const s = yield* opened;
+      const refusal = new SleeveNotCurrent({ albumKey: AlbumKey.make("discogs/release/1") });
+      s.click(like).resolve(HtmlCommand.WaitForAnimations, { found: true }).fail(CastVote, refusal);
+      s.expect(HtmlLocator.role("alert")).toHaveText(refusal.message);
+      s.expect(heading("First")).toExist().resolve(Refresh, undefined);
+      // The next try goes through.
+      s.click(like).resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
+      s.resolve(HtmlCommand.WaitForAnimations, { found: true });
+      s.expect(heading("Second")).toExist().expectMount(swipe).mounted(RecordShown, keyAt(1));
+    }),
+  );
+
+  it.effect("keeps the record on screen when the service stops answering", () =>
+    Effect.gen(function* () {
+      const s = yield* opened;
+      s.loadFailed("crate", new StorageFailed({ operation: "read the crate" }));
+      s.expect(heading("First")).toExist().expect(HtmlLocator.role("alert")).toExist();
+    }),
+  );
+
+  it.effect("does not play the next record because the last one was playing", () =>
+    Effect.gen(function* () {
+      const s = yield* opened;
+      const watch = button("Watch here");
+      s.click(watch);
+      // Another tab voted, so a refresh brings another record.
+      s.loaded("crate", crateAt(1)).expectMount(swipe).mounted(RecordShown, keyAt(1));
+      s.expect(heading("Second")).toExist().expect(watch).toExist();
+      // Coming back to the first one must not start it again either.
+      s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
+      s.expect(watch).toExist();
+      // Nor must an empty crate in between.
+      s.click(watch).expect(watch).toBeAbsent();
+      s.loaded("crate", crateAt(2)).mounted(RecordShown, { albumKey: null });
+      s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
+      s.expect(watch).toExist();
+    }),
+  );
+
+  it.effect("tells digging, a failed dig and a finished crate apart", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CratePageNoDeps, {});
-      s.loaded("crate", crateAt(2)).loaded("history", noVotes).expect(heading("That's the crate.")).toExist();
-      s.loaded("crate", { mode: "live", sleeve: null, remaining: 0, total: 0 })
-        .expect(heading("The crate is empty."))
-        .toExist();
+      const empty = { sleeve: null, remaining: 0, total: 0 };
+      const dig = { digging: true, last: null, nextTryAt: null };
+      s.loaded("history", noVotes)
+        .loaded("crate", crateAt(2, { ...empty, dig }))
+        .mounted(RecordShown, { albumKey: null });
+      s.expect(heading("Digging…")).toExist();
+      const last = { finishedAt: at, looked: 0, added: 0, problem: "Discogs is unavailable: it broke." };
+      s.loaded("crate", crateAt(2, { ...empty, dig: { digging: false, last, nextTryAt: at } }));
+      s.expect(Locator.text("Discogs is unavailable", { exact: false })).toExist();
+      s.expect(button("Dig now")).toBeEnabled();
+      s.loaded("crate", crateAt(2)).expect(heading("That’s the crate.")).toExist();
     }),
   );
 });
-
-/** A service in memory behind the real RPC client, so each call is encoded and decoded. */
-const FakeService = Layer.effect(
-  Api,
-  Effect.gen(function* () {
-    const votes: Array<Vote> = [];
-    return yield* RpcTest.makeClient(PickyRpcs).pipe(
-      Effect.provide(
-        PickyRpcs.toLayer({
-          openCrate: () => Effect.sync(() => crateAt(votes.length)),
-          voteHistory: () =>
-            Effect.sync(() => ({
-              liked: votes.filter(({ verdict }) => verdict === "like").length,
-              passed: votes.filter(({ verdict }) => verdict === "pass").length,
-              recent: votes.toReversed(),
-            })),
-          castVote: ({ albumKey, verdict }) =>
-            Effect.sync(() => {
-              const vote: Vote = {
-                voteId: VoteId.make(votes.length + 1),
-                albumKey,
-                artist: "Null Island",
-                title: sleeves[votes.length]?.release.title ?? "",
-                verdict,
-                castAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
-              };
-              votes.push(vote);
-              return vote;
-            }),
-          undoVote: () =>
-            Effect.sync(() => ({ albumKey: votes.pop()?.albumKey ?? AlbumKey.make("fixture/none") })),
-          searchCatalog: () => Effect.die("not expected"),
-          lookUpRelease: () => Effect.die("not expected"),
-          askAgent: () => Effect.die("not expected"),
-          serviceStatus: () => Effect.die("not expected"),
-        }),
-      ),
-    );
-  }),
-);
 
 layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: true })(
   "CratePage, with a service",
@@ -177,20 +162,48 @@ layer(FakeService.pipe(Layer.provideMerge(TestHost.layer())), { buildPerTest: tr
         yield* play.press("ArrowRight");
         yield* play.expect(heading("Second")).toExist();
         yield* play.expect(HtmlLocator.role("status")).toHaveText("Liked First.");
-        yield* play.click(HtmlLocator.role("button", { name: "Pass" }));
-        yield* play.expect(heading("That's the crate.")).toExist();
-        yield* play.click(undo);
+        yield* play.click(button("Pass"));
+        yield* play.expect(heading("That’s the crate.")).toExist();
+        yield* play.click(button("Undo the last vote"));
         yield* play.expect(heading("Second")).toExist();
-        yield* play.expect(Locator.text("1 liked")).toExist();
       }),
     );
 
-    it.effect("shows the evidence behind the note on request", () =>
+    it.effect("plays nothing until asked, then lets the listener change the video and close it", () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(CratePage, {});
+        yield* play.expect(heading("First")).toExist();
+        yield* play.expect(HtmlLocator.role("combobox")).toBeAbsent();
+        yield* play.click(button("Watch here"));
+        yield* play.expect(Locator.text("1 / 2 · 1:01 · Side A")).toExist();
+        yield* play.click(button("Try the next video"));
+        yield* play.press("Escape");
+        yield* play.expect(button("Watch here")).toExist();
+      }),
+    );
+
+    it.effect("shows what it understood of a direction, and clears it", () =>
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(CratePage, {});
+        yield* play.click(button("Tune the dig"));
+        yield* play.click(button("Japanese fusion"));
+        const understood = Locator.text("Looking for Soundtrack · Italy. Leaving out Disco", {
+          exact: false,
+        });
+        yield* play.expect(understood).toExist();
+        yield* play.click(button("Clear"));
+        yield* play.expect(understood).toBeAbsent();
+      }),
+    );
+
+    it.effect("shows the evidence on request, and follows a thread", () =>
       Effect.gen(function* () {
         const play = yield* HtmlPlay.make(CratePage, {});
         yield* play.expect(Locator.text("Style: Dub")).toBeAbsent();
-        yield* play.click(HtmlLocator.role("button", { name: "Why this record" }));
+        yield* play.click(button("Why this record"));
         yield* play.expect(Locator.text("Style: Dub")).toExist();
+        yield* play.click(button("More Dub"));
+        yield* play.expect(button("More Dub")).toHaveAttribute("aria-pressed", "true");
       }),
     );
   },

@@ -44,6 +44,15 @@ export class ReleaseNotFound extends Schema.TaggedError<ReleaseNotFound, { reado
   }
 }
 
+export class CollectionUnreadable extends Schema.TaggedError<
+  CollectionUnreadable,
+  { readonly brand: unique symbol }
+>()("CollectionUnreadable", {}, { httpApiStatus: 422 }) {
+  override get message() {
+    return "That file could not be read. It has to be a complete Discogs collection export, with the columns release_id, Artist and Title.";
+  }
+}
+
 export const UnavailableReason = Schema.Literals([
   "gateway-unreachable",
   "connector-missing",
