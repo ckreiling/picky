@@ -197,7 +197,7 @@ export const setThread = implement(
 
 export const steerDig = implement(
   Contracts.steerDig,
-  Effect.fnUntraced(function* ({ scope, text, votesLeft }) {
+  Effect.fnUntraced(function* ({ replaces, scope, text, votesLeft }) {
     const listeners = yield* ListenerStore;
     const direction =
       text === null
@@ -205,7 +205,13 @@ export const steerDig = implement(
         : { text, scope, reading: readDirection(text), ...(votesLeft !== undefined && { votesLeft }) };
     const digger = yield* Digger;
     const directionNow = Effect.map(listeners.listener, (listener) => listener.direction);
+    /** What a page shows can be older than the last change, and clearing that must not clear this. */
+    const check = (now: Contracts.Direction | null) =>
+      replaces === undefined || now === null || now.text === replaces
+        ? Effect.void
+        : Effect.fail(new Contracts.DirectionReplaced({ text: now.text }));
     const current = yield* directionNow;
+    yield* check(current);
     // The same words again, with nothing used of the votes they last for: a second press, not a wish.
     const isSame =
       current?.text === (text ?? undefined) &&
@@ -216,6 +222,7 @@ export const steerDig = implement(
     return yield* digger.retune(
       Effect.gen(function* () {
         const before = yield* directionNow;
+        yield* check(before);
         yield* listeners.steer(direction);
         return { direction: yield* directionNow, before };
       }),

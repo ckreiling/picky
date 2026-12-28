@@ -1,7 +1,9 @@
 import { type AlbumKey, Answer, type Crate, isMoodGuessed, type Match, shortName } from "@picky/contracts";
 import { Schema } from "effect";
+import { Component, Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
+import { FromTop } from "../ui/from-top.ts";
 import { icon } from "../ui/icon.ts";
 import { modal } from "./dialog.ts";
 import { joined } from "./facts.ts";
@@ -241,7 +243,10 @@ export const matchesDialog = <M>(
     const count = shown.answers.length + shown.kept.length;
     const more = sinceThen(shown, crate);
     return [
-      h.h2.key("title").children(matchCount(count)),
+      h.h2
+        .key("title")
+        .onMount(FromTop({ text: shown.text ?? "" }).pipe(Mount.map(() => Component.noop)))
+        .children(matchCount(count)),
       shown.text !== null && h.p.key("asked").attr("dir", "auto").children(`“${shown.text}”`),
       sleeve !== null &&
         h.p

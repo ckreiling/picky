@@ -29,7 +29,7 @@ import {
   Changed,
   Changes,
   closeTune,
-  everywhere,
+  clearing,
   noChanges,
   openTune,
   refuse,
@@ -155,11 +155,12 @@ export const TastePageNoDeps = Html.component({
         }),
       );
     };
+    const shown = Option.getOrUndefined(AsyncResult.value($.queries.taste))?.direction;
     return TastePageMessage.match(message, {
       ChoseStance: ({ stance, thread }) =>
         change({ _tag: "Thread", thread, stance }, stanceNotice(thread, stance)),
       ChoseEarlier: ({ earlier }) => change({ _tag: "Direction", to: earlier }, turnedText(earlier.text)),
-      ClearedDirection: () => change(everywhere, turnedText(null)),
+      ClearedDirection: () => change(clearing(shown), turnedText(null)),
       TookBack: () => {
         const { before } = $.model.changes;
         return before === null ? $.model : change(undoOf(before), null);
@@ -197,7 +198,8 @@ export const TastePageNoDeps = Html.component({
       ToggledAll: () => $.evolve({ all: !$.model.all }),
       OpenedTune: () => $.evolve({ changes: openTune($.model.changes) }),
       ClosedTune: () => $.evolve({ changes: closeTune($.model.changes) }),
-      AskedTune: (to) => change({ _tag: "Direction", to }, turnedText(to.text), "dialog"),
+      AskedTune: (to) =>
+        change(to.text === null ? clearing(shown) : { _tag: "Direction", to }, turnedText(to.text), "dialog"),
       CollectionChanged: ({ notice }) =>
         $.evolve({ collecting: false, collected: { text: notice, isProblem: false } }),
       Changed: (done) => $.evolve({ changes: answer($.model.changes, done) }),
@@ -256,8 +258,6 @@ export const TastePageNoDeps = Html.component({
                   h.button
                     .class("outlined")
                     .attr("type", "button")
-                    // After a failed read this may be an old one, and a newer one would go instead.
-                    .disabled(AsyncResult.isFailure(h.queries.taste))
                     .on("click", TastePageMessage.ClearedDirection())
                     .children("Clear it"),
                 ),
@@ -368,7 +368,6 @@ export const TastePageNoDeps = Html.component({
             open: model.changes.tuning,
             direction: taste.direction,
             busy: model.changes.submitted !== null,
-            behind: AsyncResult.isFailure(h.queries.taste),
             problem: model.changes.refusal,
           },
           onEmit: {

@@ -7,6 +7,7 @@ import {
   CollectionUnreadable,
   InferenceDisabled,
   ReleaseNotFound,
+  DirectionReplaced,
   SleeveGone,
   SleeveNotCurrent,
   StorageFailed,
@@ -168,13 +169,15 @@ export const steerDig = defineContract("steerDig", {
     scope: DirectionScope,
     /** Puts an earlier direction back with the votes it had left. */
     votesLeft: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: CRATE_VOTES }))),
+    /** The direction that the listener saw and wants gone. When it is another one by now, nothing changes. */
+    replaces: Schema.optionalKey(Schema.String),
   }),
   output: Schema.Struct({
     direction: Schema.NullOr(Direction),
     /** What it was until then, to go back to. */
     before: Schema.NullOr(Direction),
   }),
-  failure: StorageFailed,
+  failure: Schema.Union([DirectionReplaced, StorageFailed]),
 });
 
 export const digNow = defineContract("digNow", {

@@ -2,6 +2,7 @@ import { assert, describe, it, layer } from "@effect/vitest";
 import {
   AlbumKey,
   type Answer,
+  DirectionReplaced,
   type MoodHint,
   SleeveNotCurrent,
   StorageFailed,
@@ -19,6 +20,7 @@ import { Refresh } from "../src/commands/refresh.ts";
 import { SteerDig } from "../src/commands/steer-dig.ts";
 import { SetAside } from "../src/commands/set-aside.ts";
 import { SetThread } from "../src/commands/set-thread.ts";
+import { FromTop } from "../src/ui/from-top.ts";
 import { Overlay } from "../src/ui/overlay.ts";
 import { RecordShown } from "../src/ui/record-shown.ts";
 import { SwipeSleeve } from "../src/ui/swipe.ts";
@@ -414,8 +416,18 @@ describe("CratePage, without a service", () => {
         const failure = new StorageFailed({ operation: "read the crate" });
         s.resolve(SetThread, stopped).loadFailed("crate", failure).loaded("history", noVotes);
         s.expect(said).toHaveText("");
-        // What is asked for by now is not what the page shows, so clearing that would clear something else.
-        s.expect(button("Clear")).toBeDisabled();
+        // What is asked for by now may not be what the page shows, so Clear says which one it means.
+        s.click(button("Clear"));
+        assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+          text: null,
+          scope: "crate",
+          replaces: "dub",
+        });
+        const refusal = new DirectionReplaced({ text: "Japanese fusion" });
+        s.fail(SteerDig, refusal).loaded("history", noVotes);
+        s.loaded("crate", crateAt(0, { direction }))
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText(refusal.message);
         s.loaded("crate", crateAt(0)).subscription("CaughtUp", caughtUp);
         s.expect(stale).toBeAbsent();
       }),
@@ -465,6 +477,11 @@ describe("CratePage, without a service", () => {
         assert.deepStrictEqual(s.pending, []);
         s.loaded("crate", crateAt(0)).expectMount(swipe).mounted(RecordShown, keyAt(0));
       }
+      // Nor from Enter that is still down, which a browser takes for one press after the other.
+      s.fireDocument("keydown", { key: "Enter", repeat: true });
+      assert.isTrue(s.defaultPrevented);
+      s.fireDocument("keydown", { key: "Enter", repeat: false }).expectIgnored();
+      assert.isFalse(s.defaultPrevented);
       // One that began here counts.
       s.fire(buttons, "pointerdown").click(like);
       s.resolve(CastVote, earlierVote).loaded("crate", crateAt(1)).loaded("history", noVotes);
@@ -491,14 +508,15 @@ describe("CratePage, without a service", () => {
       const { steering } = crateAt(0);
       const answers = [dubAnswer(8, "Plain", [])];
       const s = yield* openedWith({ direction: lateNight, steering: { ...steering, answers } });
-      s.click(Locator.text("See 1 match"));
+      s.click(Locator.text("See 1 match")).mounted(FromTop({ text: lateNight.text }), undefined);
       const tile = button("Bring up Plain by Null Island");
       s.expect(tile).toBeEnabled();
       // Another tab turns the dig, and the same record fits that too.
       const direction = { ...lateNight, text: "deep dub" };
       s.loaded("crate", crateAt(0, { direction, steering: { ...steering, answers } }));
       s.expect(tile).toBeDisabled();
-      s.click(button("Show what fits now")).expect(tile).toBeEnabled();
+      s.click(button("Show what fits now"));
+      s.expect(tile).toBeEnabled();
       s.expect(Locator.text("“deep dub”", { exact: false })).toExist();
       s.loaded("crate", crateAt(0)).expect(tile).toBeDisabled();
       s.expect(Locator.text("You no longer ask for this.")).toExist();
@@ -568,7 +586,7 @@ describe("CratePage, without a service", () => {
       s.expect(Locator.text("2 to go · 3 fit, 2 may fit")).toExist();
       // It counts the same records that it opens.
       s.expect(Locator.text("4 with a guess at the mood")).toExist();
-      s.click(Locator.text("See 6 matches"));
+      s.click(Locator.text("See 6 matches")).mounted(FromTop({ text: lateNight.text }), undefined);
       const names = Locator.inside(HtmlLocator.role("listitem"), Locator.tag("strong"));
       const expectOrder = (titles: ReadonlyArray<string>) =>
         assert.deepStrictEqual(

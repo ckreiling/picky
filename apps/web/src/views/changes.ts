@@ -187,7 +187,13 @@ export const callFor = <M, N>(
       );
 };
 
-export const everywhere: Change = { _tag: "Direction", to: { text: null, scope: "crate" } };
+const everywhere: Change = { _tag: "Direction", to: { text: null, scope: "crate" } };
+
+/** Clears the direction the listener sees. When that is an old one by now, the service leaves the new one alone. */
+export const clearing = (shown: Direction | null | undefined): Change =>
+  shown === null || shown === undefined
+    ? everywhere
+    : { _tag: "Direction", to: { text: null, scope: "crate", replaces: shown.text } };
 
 /** What puts back what was there before, a direction with the votes it had left. */
 export const undoOf = (before: Before): Change => {

@@ -258,6 +258,12 @@ describe("digging in live mode", () => {
 
       const soundtrack = trails.find(({ thread }) => thread.id === "style:soundtrack")?.thread;
       assert(soundtrack !== undefined);
+      // A page that still shows an older direction clears that one or nothing, also when it asks twice.
+      const refused = yield* Effect.flip(
+        client.steerDig({ text: null, scope: "crate", replaces: "dub from Jamaica" }),
+      );
+      assert(refused._tag === "DirectionReplaced");
+      assert.include(refused.message, "Italian soundtracks");
       // Each change says what it replaced, however quickly it follows the last.
       const steered = yield* client.steerDig({ text: "Italian soundtracks", scope: "crate" });
       assert.deepInclude(steered.before, { votesLeft: 11 });

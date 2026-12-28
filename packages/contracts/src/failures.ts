@@ -34,6 +34,15 @@ export class SleeveGone extends Schema.TaggedError<SleeveGone, { readonly brand:
   }
 }
 
+export class DirectionReplaced extends Schema.TaggedError<
+  DirectionReplaced,
+  { readonly brand: unique symbol }
+>()("DirectionReplaced", { text: Schema.String }, { httpApiStatus: 409 }) {
+  override get message() {
+    return `You asked for “${this.text}” since then, so nothing was cleared.`;
+  }
+}
+
 export class VoteNotLatest extends Schema.TaggedError<VoteNotLatest, { readonly brand: unique symbol }>()(
   "VoteNotLatest",
   { voteId: VoteId },
