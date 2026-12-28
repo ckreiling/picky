@@ -227,7 +227,12 @@ export const matchesDialog = <M>(
   const tile = (shared: ReadonlyArray<string>, isBusy: boolean) => (answer: Answer) =>
     h.li.key(answer.albumKey).children(
       h.button
-        .attrs({ type: "button", "aria-label": `Bring up ${answer.title} by ${answer.artist}` })
+        .attrs({
+          type: "button",
+          "aria-label": `Bring up ${answer.title} by ${answer.artist}`,
+          // The label takes the place of the text inside, so what is known about it has to be named too.
+          "aria-describedby": `match-${answer.albumKey}`,
+        })
         // One that was judged or is on top by now keeps its place, so the others do too.
         .disabled(isBusy || !here.has(answer.albumKey))
         .on("click", options.onJump(answer))
@@ -235,7 +240,10 @@ export const matchesDialog = <M>(
           cover(h, answer),
           h.strong.attr("dir", "auto").children(shortName(answer.title)),
           h.span.attr("dir", "auto").children(shortName(answer.artist)),
-          h.span.class("tile-facts").children(captionOf(answer, shared)),
+          h.span
+            .class("tile-facts")
+            .attr("id", `match-${answer.albumKey}`)
+            .children(captionOf(answer, shared)),
         ),
     );
   const content = (shown: Wall) => {

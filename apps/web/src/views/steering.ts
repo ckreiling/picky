@@ -41,9 +41,7 @@ const missingText = ({ dig, steering: { kept } }: Crate) => {
   if (last === null || last.problem === null) {
     // The listener put those there, so the page only leads to them from the list.
     if (kept.length > 0)
-      return kept.length === 1
-        ? "The one that fits waits at the back"
-        : `${kept.length} that fit wait at the back`;
+      return kept.length === 1 ? "One match waits at the back" : `${kept.length} matches wait at the back`;
     return "Nothing in the crate fits yet";
   }
   return nextTryAt === null

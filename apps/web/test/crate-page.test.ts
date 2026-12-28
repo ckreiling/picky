@@ -681,8 +681,12 @@ describe("CratePage, without a service", () => {
       const { steering } = crateAt(0);
       const kept = [dubAnswer(8, "Plain", [])];
       const s = yield* openedWith({ direction: lateNight, steering: { ...steering, kept } });
-      s.expect(Locator.text("This record is not a match · The one that fits waits at the back")).toExist();
-      s.expect(button("See 1 match")).toExist();
+      s.expect(Locator.text("This record is not a match · One match waits at the back")).toExist();
+      s.click(button("See 1 match")).expectMount(FromTop({ text: lateNight.text }));
+      s.expect(button("Bring up Plain by Null Island")).toHaveAttribute(
+        "aria-describedby",
+        "match-discogs/release/8",
+      );
     }),
   );
 
