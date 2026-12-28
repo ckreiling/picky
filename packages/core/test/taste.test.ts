@@ -22,7 +22,7 @@ import {
 import { readDirection } from "../src/direction.ts";
 import { fixturePicks } from "../src/fixture.ts";
 import { type Found, writeNote } from "../src/notes.ts";
-import { planDig, type SearchPath } from "../src/plan.ts";
+import { describeQuery, planDig, type SearchPath } from "../src/plan.ts";
 import {
   judgementOf,
   knownAlbums,
@@ -1041,6 +1041,17 @@ describe("a mood", () => {
     assert.deepInclude(fact, { facts: ["Dub"], guesses: [], byMeaning: true });
     const loose = matchOf("piano", release(2), { lane: "asked", direction: "piano" });
     assert.deepInclude(loose, { facts: [], guesses: [], found: "a search for “piano” found it" });
+  });
+
+  it("leads to a note with only the words that were searched for", () => {
+    const text = "warm piano, no disco";
+    const asked = listener({ direction: direct(text) });
+    const [, plain] = planDig(asked, judgementOf(asked));
+    assert.isDefined(plain);
+    const found = foundBy({ lane: "asked", direction: text, query: describeQuery(plain.query) });
+    const { evidence, note } = writeNote(release(1), found, asked, judgementOf(asked));
+    assert.include(note, "Discogs lists this for “piano”");
+    assert.include(evidence, "Found by looking for: piano");
   });
 
   it("sorts what a search for the other words found", () => {

@@ -70,6 +70,8 @@ const LOW_ANSWERS = 3;
  */
 const MEANT = 3;
 const LOOKUPS_EACH = 2;
+/** What fits by its facts always has this many places, whatever else is looked for. */
+const FACTUAL = 2;
 /** How long the other finds wait for a search for the very name. Then they only leave places for it. */
 const NAME_FIRST = Duration.seconds(1);
 /** Release lookups in one dig. Discogs allows 60 requests a minute. */
@@ -181,6 +183,8 @@ const make = Effect.gen(function* () {
   const taste = yield* Ref.make(0);
   /** The direction that the last dig found nothing for. Votes do not send Picky after it again. */
   const dry = yield* Ref.make<string | null>(null);
+  /** The same, but a change of taste does not clear it. It only says what to look for first. */
+  const wasDry = yield* Ref.make<string | null>(null);
   /** What the running dig did so far. */
   const progress = yield* Ref.make<DigProgress | null>(null);
   /** Completed by the next change of taste, so a dig under way does not finish work that is of no use. */
@@ -277,6 +281,8 @@ const make = Effect.gen(function* () {
     const chooser = makeChooser(listener, judgement);
     /** The paths that were answered by the search by meaning. */
     const byMeaning = new Set<SearchPath>();
+    /** Looked up and turned away, because nothing spoke for them yet. A slower search may. */
+    const doubtful: Array<{ readonly release: Release; readonly candidate: Candidate }> = [];
     const silent: Array<{ readonly release: Release; readonly candidate: Candidate }> = [];
     /** Opens when there may be something to look up, or nothing more to wait for. */
     const news = yield* Latch.make(false);
@@ -312,15 +318,19 @@ const make = Effect.gen(function* () {
       started: 0,
       underway: 0,
     };
+    const forNames = Math.max(
+      0,
+      Math.min(Math.ceil(goal / 2), goal - FACTUAL - (catalog.hasMeaning && forMood.searches > 0 ? kept : 0)),
+    );
     let isMoodOpen = catalog.hasMeaning && forMood.searches > 0;
     /** The next find to look up, as far as there is a place left for it. */
     const nextCandidate = (): Candidate | undefined => {
       const left = goal - placed;
       // One more than are still wanted, because some turn out not to be good enough.
       if ((names > 0 && isPatient) || underway > left) return undefined;
-      const forNames = names > 0 ? Math.ceil(goal / 2) : 0;
-      const room = left - forNames;
-      const free = lookups - started - forNames * LOOKUPS_EACH;
+      const named = names > 0 ? forNames : 0;
+      const room = left - named;
+      const free = lookups - started - named * LOOKUPS_EACH;
       if (names > 0 && (underway >= room || free <= 0)) return undefined;
       const held = isMoodOpen ? Math.max(0, kept - forMood.placed) : 0;
       if (held === 0) return chooser.next();
@@ -366,9 +376,10 @@ const make = Effect.gen(function* () {
         // Another search stood in for it, and that one cannot find the same.
         if (trouble !== null) isWhole = false;
         chooser.add(path, releases, found.value.byMeaning);
-        if (path.isMood === true && found.value.byMeaning) {
+        if (path.isDirection === true && found.value.byMeaning) {
           const marked = yield* markMeant(chooser.meant());
-          forMood.placed += marked;
+          if (path.isMood === true) forMood.placed += marked;
+          yield* reconsider;
         }
       }
       yield* report;
@@ -459,6 +470,27 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.uninterruptible),
       );
 
+    const accept = Effect.fnUntraced(function* (release: Release, candidate: Candidate) {
+      if (known.has(release)) return true;
+      const pick = toPick(release, candidate);
+      if (candidate.path.isDirection === true && !answersPath(release, pick.origin)) return false;
+      known.add(release);
+      if (isComplete(release)) yield* put(pick, isMeant(candidate));
+      else if (release.coverUrl !== null) silent.push({ release, candidate });
+      return true;
+    });
+    /** Looks again at what was turned away, now that more is known about it. */
+    const reconsider = Effect.suspend(() =>
+      Effect.forEach(
+        doubtful.splice(0),
+        ({ candidate, release }) =>
+          Effect.map(accept(release, candidate), (isIn) => {
+            if (!isIn) doubtful.push({ candidate, release });
+          }),
+        { discard: true },
+      ),
+    );
+
     const consider = Effect.fnUntraced(function* (candidate: Candidate) {
       const { path } = candidate;
       const result = yield* catalog.lookUp(candidate.release.source.releaseId).pipe(Effect.result);
@@ -476,11 +508,7 @@ const make = Effect.gen(function* () {
       if (known.has(release) || judgement.isUnwanted(release)) return;
       if (!isVinylAlbum(release) || !isAsSearched(release, path)) return;
       if (isBackAtTheLeader(release, path, listener)) return;
-      const pick = toPick(release, candidate);
-      if (path.isDirection === true && !answersPath(release, pick.origin)) return;
-      known.add(release);
-      if (isComplete(release)) yield* put(pick, isMeant(candidate));
-      else if (release.coverUrl !== null) silent.push({ release, candidate });
+      if (!(yield* accept(release, candidate))) doubtful.push({ release, candidate });
     });
 
     const isDone = () => placed >= goal || tally.hasStopped;
@@ -630,26 +658,34 @@ const make = Effect.gen(function* () {
 
     /** The direction got no answer because a catalog did not work, so it is still owed one. */
     let isUnanswered = false;
+    /** The same for a thread that was just followed. */
+    let isFollowOwed = false;
+    /** Every search for the direction worked, and there is nothing new. */
+    let isExhausted = false;
+    const known = yield* Ref.get(followed);
+    const [newest] = followedBy(listener);
+    const isNew = ({ isDirection, lane, thread }: SearchPath) =>
+      lane === "asked" &&
+      isDirection !== true &&
+      newest !== undefined &&
+      thread?.id === newest &&
+      !known.includes(newest);
+    const noteFollow = Effect.fnUntraced(function* (isWhole: boolean) {
+      const now = yield* listeners.listener;
+      isFollowOwed = !isWhole && paths.some((path) => isNew(path) && !isThreadFull(path, now));
+    });
     /** With a direction, all that was asked for comes first and the rest gets what is left over. */
     const seek = Effect.gen(function* () {
       const before = yield* listeners.listener;
       const text = listener.direction?.text ?? null;
-      const known = yield* Ref.get(followed);
-      const [newest] = followedBy(listener);
-      const isNew = ({ isDirection, lane, thread }: SearchPath) =>
-        lane === "asked" &&
-        isDirection !== true &&
-        newest !== undefined &&
-        thread?.id === newest &&
-        !known.includes(newest);
       /** A thread that the listener just followed is as urgent as the direction. */
       const followNew = follow(
         paths.filter((path) => isNew(path) && !isThreadFull(path, before)),
         () => FOLLOWED,
         FOLLOWED * LOOKUPS_EACH,
-      );
+      ).pipe(Effect.flatMap(noteFollow));
       // When the direction has answers or cannot get any, the thread is what they wait for.
-      const isFollowFirst = countAnswers(before) >= LOW_ANSWERS || (yield* Ref.get(dry)) === text;
+      const isFollowFirst = countAnswers(before) >= LOW_ANSWERS || (yield* Ref.get(wasDry)) === text;
       if (isFollowFirst) yield* followNew;
       const placedBefore = tally.placed.length;
       const isWhole = yield* follow(
@@ -662,9 +698,13 @@ const make = Effect.gen(function* () {
         Math.ceil(MOST_LOOKUPS * ASKED_SHARE),
       );
       const now = yield* listeners.listener;
-      const isEmpty = tally.placed.length === placedBefore && countAnswers(now) < LOW_ANSWERS;
-      isUnanswered = isEmpty && !isWhole;
-      if (isWhole) yield* Ref.set(dry, isEmpty ? text : null);
+      const isShort = countAnswers(now) < LOW_ANSWERS;
+      isUnanswered = isShort && !isWhole;
+      isExhausted = isWhole && tally.placed.length === placedBefore;
+      if (isWhole) {
+        yield* Ref.set(dry, isExhausted && isShort ? text : null);
+        yield* Ref.set(wasDry, isExhausted && isShort ? text : null);
+      }
       if (!isFollowFirst) yield* followNew;
       const thin = paths.filter(
         (path) =>
@@ -685,7 +725,9 @@ const make = Effect.gen(function* () {
       const before = tally.placed.length;
       const asked = paths.filter(({ lane }) => lane === "asked");
       if (!isForLike)
-        yield* follow(asked, () => Math.ceil(goal * ASKED_SHARE), Math.ceil(MOST_LOOKUPS * ASKED_SHARE));
+        yield* follow(asked, () => Math.ceil(goal * ASKED_SHARE), Math.ceil(MOST_LOOKUPS * ASKED_SHARE)).pipe(
+          Effect.flatMap(noteFollow),
+        );
       yield* follow(
         paths.filter(({ lane }) => lane !== "asked"),
         () => (isForLike ? FEW : goal - (tally.placed.length - before)),
@@ -720,19 +762,22 @@ const make = Effect.gen(function* () {
         };
         yield* listeners.logDig(report);
         if (like !== undefined) yield* Ref.set(answered, like);
-        if (!isOutdated) yield* Ref.set(followed, followedBy(listener));
-        // Every search worked and found nothing for the direction, and enough waits. Asking again changes
-        // neither, unless the listener asked for just that.
-        const isExhausted =
-          seeking &&
+        if (!isOutdated)
+          yield* Ref.set(
+            followed,
+            followedBy(listener).filter((id) => !isFollowOwed || id !== newest),
+          );
+        const failed =
+          tally.hasStopped || isUnanswered || isFollowOwed || (report.added === 0 && problem !== null);
+        // There is nothing new for the direction, and enough waits. Asking again changes neither,
+        // unless the listener asked for just that.
+        const isSettled =
+          isExhausted &&
+          !failed &&
           !isOutdated &&
-          problem === null &&
-          (yield* Ref.get(dry)) === listener.direction?.text &&
           !(yield* Ref.get(isUrgent)) &&
           countFresh(yield* listeners.listener) >= LOW;
-        if (isExhausted) yield* Ref.set(owed, false);
-        const failed = tally.hasStopped || isUnanswered || (report.added === 0 && problem !== null);
-        if (failed || report.added === 0) yield* rest(failed);
+        if (failed || (report.added === 0 && !isSettled)) yield* rest(failed);
         else {
           yield* Ref.set(streak, { failed: false, length: 0 });
           yield* Ref.set(pause, null);

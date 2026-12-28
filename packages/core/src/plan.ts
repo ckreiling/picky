@@ -456,6 +456,7 @@ export const describeQuery = ({
   credit,
   genres = [],
   label,
+  plain,
   styles = [],
   text,
   years,
@@ -473,5 +474,5 @@ export const describeQuery = ({
           ? `${years.from}s`
           : `${years.from}–${years.to}`),
   ].filter((fact) => fact !== undefined && fact !== "");
-  return facts.length === 0 ? text : facts.join(", ");
+  return facts.length === 0 ? (plain ?? text) : facts.join(", ");
 };

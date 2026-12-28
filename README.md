@@ -117,7 +117,7 @@ Discogs finds records by fact: a style, a country, a year, a label, a player. Wi
 3. Run `bun run picky doctor --live`. It searches the catalog as a dig does, and fails if Discogs had to stand in.
 4. Restart Picky. The log says whether it searches by meaning.
 
-To see it work, tune the dig to something no tag says, such as "warm spiritual jazz, late at night". The records found by meaning come first, the panel at the top counts and lists them, and "Why this record" says how each was found. Without a catalog, moods are guessed from titles and tags alone, and the list says so. If Pinecone fails, Discogs stands in and the same line says why.
+To see it work, tune the dig to something no tag says, such as "warm spiritual jazz, late at night". The records found by meaning come first, the panel at the top counts and lists them, and "Why this record" says how each was found. Without a catalog, moods are guessed from titles and tags alone, and the list says so. If Pinecone fails, Discogs stands in and the line about the last dig, at the bottom of the crate, says why.
 
 Each document in the index stands for one Discogs release and has a `description` that Pinecone embeds. [`pinecone.ts`](packages/connectors/src/pinecone.ts) has the other fields.
 

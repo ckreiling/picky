@@ -334,7 +334,7 @@ export interface Candidate {
   readonly score: number;
 }
 
-/** How many albums a search for a mood may offer. After the closest ones it is only guessing. */
+/** How many albums count as close in meaning. After those a search is only guessing. */
 const MOST_MOODY = 12;
 
 interface Line {
@@ -342,6 +342,8 @@ interface Line {
   readonly releases: ReadonlyArray<Release>;
   /** Whether the search by meaning found these for a mood. */
   readonly isMeant: boolean;
+  /** What a search by meaning came closest to for the direction, with or without a mood. */
+  readonly closest: ReadonlyArray<AlbumKey>;
   taken: number;
 }
 
@@ -388,7 +390,7 @@ export const makeChooser = (listener: Listener, judgement: Judgement) => {
       }))
       .toSorted((a, b) => b.score - a.score);
 
-  /** The albums a search for a mood came closest to, each once, in its own order. */
+  /** The albums a search by meaning came closest to, each once, in its own order. */
   const closestOf = (releases: ReadonlyArray<Release>) => {
     const albums = new Set<string>();
     return releases.filter((release) => {
@@ -418,17 +420,20 @@ export const makeChooser = (listener: Listener, judgement: Judgement) => {
   };
 
   return {
-    /** The albums that a search for a mood came closest to so far. */
-    meant: () =>
-      new Set(
-        lines
-          .filter(({ isMeant }) => isMeant)
-          .flatMap((line) => line.releases.map(({ source }) => albumKeyOf(source))),
-      ),
+    /** The albums that a search by meaning came closest to so far, for the direction. */
+    meant: () => new Set(lines.flatMap(({ closest }) => closest)),
     /** Offers what one path found. */
     add: (path: SearchPath, releases: ReadonlyArray<Release>, byMeaning: boolean) => {
       const isMeant = path.isMood === true && byMeaning;
-      lines.push({ path, releases: isMeant ? closestOf(releases) : releases, isMeant, taken: 0 });
+      const near = path.isDirection === true && byMeaning ? closestOf(releases) : [];
+      lines.push({
+        path,
+        // For a mood only the closest count. A fact is right or wrong, however close the rest is.
+        releases: isMeant ? near : releases,
+        isMeant,
+        closest: near.map(({ source }) => albumKeyOf(source)),
+        taken: 0,
+      });
       // One search may spell a leader in a way that shows who another one meant.
       const all = lines.flatMap((line) => line.releases);
       leaderOf = makeLeaderKeys([...here, ...all].map(({ artist }) => artist));

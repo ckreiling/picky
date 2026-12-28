@@ -608,7 +608,9 @@ export const writeNote = (
   if (match !== undefined && listener.direction !== null) {
     // A mood was not part of what the catalog looked for, unless by meaning.
     const asked = listener.direction.text;
-    const text = quote(match.byMeaning ? asked : leftToFind(asked).join(" ") || asked);
+    const text = quote(
+      match.byMeaning ? asked : leftToFind(listener.direction.reading.search).join(" ") || asked,
+    );
     const catalog = release.source._tag === "Fixture" ? "The invented catalog" : "Discogs";
     return say(
       "asked",
