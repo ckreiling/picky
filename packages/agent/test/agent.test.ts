@@ -1,6 +1,7 @@
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { BunServices } from "@effect/platform-bun";
 import { assert, describe, it } from "@effect/vitest";
+import { UpstreamUnavailable } from "@picky/contracts";
 import {
   Capabilities,
   CrateStore,
@@ -106,8 +107,11 @@ describe("PickyAgent", () => {
       yield* before.stop;
 
       const restarted = makeScriptedModel();
-      const after = yield* start(filename, restarted);
-      // The stored answer comes back, so a retry after a lost reply is free.
+      const ready = Effect.fail(
+        new UpstreamUnavailable({ upstream: "OpenCode Go", reason: "gateway-unreachable" }),
+      );
+      const after = yield* start(filename, { ...restarted, ready });
+      // The stored answer comes back, so a retry after a lost reply is free and needs no connector.
       assert.deepStrictEqual(yield* after.agent.ask("What is next?", "request-0001"), answer);
       assert.strictEqual(restarted.requests(), 0);
       yield* after.stop;

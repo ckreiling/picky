@@ -151,10 +151,11 @@ const make = Effect.fnUntraced(function* (
       const entry = yield* attempt((context) =>
         root.commit((tx) => tx.entry(AssistantEntry, settled.answer), context),
       );
-      return (entry?.model ?? [])
+      const text = (entry?.model ?? [])
         .flatMap((message) => (message.role === "assistant" ? message.content : []))
         .map((part) => (part.type === "text" ? part.text : ""))
         .join("");
+      return text.trim() === "" ? yield* new AgentFailed({ reason: "empty-answer" }) : text;
     });
 
   /**
@@ -184,6 +185,12 @@ const make = Effect.fnUntraced(function* (
 
   const answer = Effect.fnUntraced(
     function* (message: string, requestId: string) {
+      const earlier = yield* attempt((context) =>
+        root.commit((tx) => tx.submissionByRequest(root.id, requestId), context),
+      );
+      if (earlier !== undefined && earlier.status !== "queued" && earlier.status !== "placed") {
+        return { answer: yield* answerOf(earlier), estimatedCostUsd: 0 };
+      }
       yield* ready;
       const before = yield* spent;
       const settled = yield* runToEnd(message, requestId);

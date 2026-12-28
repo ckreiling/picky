@@ -44,5 +44,6 @@ export const askOnce = Effect.fn("askOnce")(function* (
     return yield* new AgentFailed({ reason: "model-error" });
   }
   const text = answer.content.map((part) => (part.type === "text" ? part.text : "")).join("");
+  if (text.trim() === "") return yield* new AgentFailed({ reason: "empty-answer" });
   return { text, estimatedCostUsd: answer.usage.cost.total };
 });

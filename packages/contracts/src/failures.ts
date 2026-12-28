@@ -104,7 +104,16 @@ export class AgentBusy extends Schema.TaggedError<AgentBusy, { readonly brand: u
 
 export class AgentFailed extends Schema.TaggedError<AgentFailed, { readonly brand: unique symbol }>()(
   "AgentFailed",
-  { reason: Schema.Literals(["timeout", "model-error", "turn-limit", "interrupted", "storage"]) },
+  {
+    reason: Schema.Literals([
+      "timeout",
+      "model-error",
+      "turn-limit",
+      "empty-answer",
+      "interrupted",
+      "storage",
+    ]),
+  },
   { httpApiStatus: 502 },
 ) {
   override get message() {

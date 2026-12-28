@@ -41,6 +41,10 @@ const chunk = (delta: object, finish_reason: string | null = null) => ({
   choices: [{ index: 0, delta, finish_reason }],
 });
 
+/** Spends its whole allowance on reasoning. */
+const onlyReasoning = () =>
+  events(chunk({ role: "assistant", reasoning: "Too much thinking" }), chunk({}, "length"));
+
 const usage = {
   id: "synthetic",
   object: "chat.completion.chunk",
@@ -112,6 +116,50 @@ describe("the Console model", () => {
           assert.isFalse(names.some((name) => name.startsWith("x-stainless-")));
           assert.strictEqual(request.headers.get("user-agent"), "picky/0.1");
         }),
+    ),
+  );
+
+  it.live("gives the model its own reasoning back after a tool call, as DeepSeek requires", () => {
+    const call = {
+      index: 0,
+      id: "call-1",
+      type: "function",
+      function: { name: "openCrate", arguments: "{}" },
+    };
+    const answers = [
+      () =>
+        events(
+          chunk({ role: "assistant", reasoning: "Look in the crate first." }),
+          chunk({ tool_calls: [call] }),
+          chunk({}, "tool_calls"),
+        ),
+      () => events(chunk({ role: "assistant", content: "It is empty." }), chunk({}, "stop")),
+    ];
+    return withModel(
+      () => answers.shift()?.() ?? Response.error(),
+      (sent) =>
+        Effect.gen(function* () {
+          assert.strictEqual((yield* ask).answer, "It is empty.");
+          assert.strictEqual(sent.length, 2);
+          assert.include(
+            JSON.stringify(sent[1]?.body["messages"]),
+            '"reasoning_content":"Look in the crate first."',
+          );
+        }),
+    );
+  });
+
+  it.live("does not pass off an empty answer as one", () =>
+    withModel(onlyReasoning, () =>
+      Effect.gen(function* () {
+        assert.deepInclude(yield* Effect.flip(ask), { _tag: "AgentFailed", reason: "empty-answer" });
+        const model = makeConsoleModel({
+          baseUrl: Effect.succeed(Redacted.make(BASE_URL)),
+          fetch: () => Promise.resolve(onlyReasoning()),
+        });
+        const failure = yield* Effect.flip(askOnce(model, "Say hi"));
+        assert.deepInclude(failure, { _tag: "AgentFailed", reason: "empty-answer" });
+      }).pipe(Effect.provide(SecureRandom.layerWebCrypto)),
     ),
   );
 

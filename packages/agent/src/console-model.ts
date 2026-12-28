@@ -20,7 +20,9 @@ const model: Model<"openai-completions"> = {
   id: CONSOLE_MODEL,
   name: "DeepSeek V4.1 Flash",
   api: "openai-completions",
-  provider: "opencode-console",
+  // The client library knows this id. With it, reasoning goes back to the model
+  // in the field DeepSeek expects after a tool call. It fits both routes.
+  provider: "opencode-go",
   // The real one is found through the gateway for each request.
   baseUrl: "",
   input: ["text"],
